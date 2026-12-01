@@ -2,9 +2,11 @@ package cn.elonzh.hanppie.ui.robot.scene
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -55,9 +57,6 @@ internal fun RobotExperience(
     }
     val streamEnabled = active || (foreground && warming)
     val currentReady by rememberUpdatedState(ready.videoReady && now - ready.videoFrameAtEpochMillis <= 500)
-    LaunchedEffect(foreground, requested) {
-        if (foreground && requested && !model.remoteEnabled.value) model.enableRemote()
-    }
     val exit: () -> Unit = {
         interactive = false
         model.haltRemote()
@@ -99,12 +98,16 @@ internal fun RobotExperience(
             onCockpitChanged(false)
         }
     }
-    Box(modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val landscapeReady = maxWidth >= maxHeight
+        LaunchedEffect(foreground, requested, landscapeReady) {
+            if (foreground && requested && landscapeReady && !model.remoteEnabled.value) model.enableRemote()
+        }
         CompositionLocalProvider(LocalSceneEntryProgress provides travel.value) {
             RobotScene(RobotSceneState.from(state, now), Modifier.fillMaxSize(), horizontalFocus = 0f, quality = display.sceneQuality)
         }
         if (mediaStarted) key(media) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = reveal.value }) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = reveal.value }.background(Color.Black)) {
                 CompositionLocalProvider(LocalVideoPreview provides !active, LocalVideoStreamEnabled provides streamEnabled) { video(media) }
             }
         }

@@ -145,8 +145,8 @@ class AccessibilityLabelsUiTest {
                 repositoryLink.performScrollTo().assertHeightIsAtLeast(48.dp)
                     .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
                 picture("about", "about-settings-content")
-                if (onAllNodesWithTag("settings-back").fetchSemanticsNodes().isNotEmpty()) onNodeWithTag("settings-back").performClick()
-                onNodeWithTag("restore-default-settings").assertIsDisplayed().assertTextContains(tr(Res.string.restore_defaults))
+                category("general")
+                onNodeWithTag("restore-default-settings").performScrollTo().assertIsDisplayed().assertTextContains(tr(Res.string.restore_defaults))
                     .performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
                 cleanDescriptions(); picture("restore")
                 onNodeWithText(tr(Res.string.cancel)).performClick()

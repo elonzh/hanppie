@@ -126,7 +126,8 @@ class HostFeedbackUiTest {
                 }
                 onNodeWithTag("host-feedback-dismiss").performClick(); onNodeWithTag("host-feedback").assertDoesNotExist()
                 assertEquals("print('kept')", holder.document.value.source)
-                onNodeWithTag("navigate-2").performClick()
+                onNodeWithTag("connection-status").performClick()
+                onNodeWithTag("connection-diagnostics").performClick()
                 runOnIdle { holder.updateHostError(uiText(Res.string.no_application_can_open_this_file)) }
                 feedback(); capture("system-open-error")
                 assertTrue(saves.get() >= 2)

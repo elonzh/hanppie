@@ -4,12 +4,15 @@ import cn.elonzh.hanppie.ui.robot.telemetry.signalQualityLabel
 import androidx.compose.foundation.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -17,6 +20,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation3.runtime.NavEntry
@@ -29,9 +33,12 @@ import cn.elonzh.hanppie.robot.lab.ScriptRunPhase
 import cn.elonzh.hanppie.ui.chat.ChatPage
 import cn.elonzh.hanppie.ui.design.HanppieBrandAssets
 import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
+import cn.elonzh.hanppie.ui.design.HanppieTheme
+import cn.elonzh.hanppie.ui.design.LocalSystemBarDarkOverride
 import cn.elonzh.hanppie.ui.design.WorkbenchDialog
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIconButton
+import cn.elonzh.hanppie.ui.design.WorkbenchTopBar
 import cn.elonzh.hanppie.ui.design.icon
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.robot.device.ConnectionDetail
@@ -261,6 +268,11 @@ internal fun Console(
         focus.clearFocus(); keyboard?.hide()
         if (backStack.lastOrNull() !is UsageGuideRoute) backStack.add(UsageGuideRoute())
     }
+    fun openDiagnostics() {
+        focus.clearFocus(); keyboard?.hide()
+        if (backStack.lastOrNull() != DebugRoute) backStack.add(DebugRoute)
+    }
+    val chatHistoryOpen = rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.connected, currentRoute) {
         if (state.connected && manual) {
             manual = false
@@ -281,7 +293,7 @@ internal fun Console(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(state.productName, Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
                         WorkbenchIconButton(tr(Res.string.debug), WorkbenchGlyph.ACTIVITY,
-                            onClick = { connectionDetails = false; navigate(2) }, tag = "connection-diagnostics")
+                            onClick = { connectionDetails = false; openDiagnostics() }, quiet = true, tag = "connection-diagnostics")
                     }
                     Text(if (state.connected) tr(Res.string.connected) else state.status, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
                 }
@@ -319,6 +331,12 @@ internal fun Console(
             }
         }
     }
+    val systemBarDarkOverride = LocalSystemBarDarkOverride.current
+    val darkSceneBars = currentRoute == RobotRoute && (cockpitActive || currentHostError == null)
+    DisposableEffect(systemBarDarkOverride, darkSceneBars) {
+        systemBarDarkOverride?.value = if (darkSceneBars) true else null
+        onDispose { systemBarDarkOverride?.value = null }
+    }
     NavDisplay(
         backStack = backStack,
         modifier = Modifier.fillMaxSize(),
@@ -327,80 +345,130 @@ internal fun Console(
             NavEntry(key) {
                 val route = key as WorkbenchRoute
                     val routeTab = route.topLevelIndex
-                    BoxWithConstraints(Modifier.fillMaxSize().background(CanvasColor).safeDrawingPadding().imePadding()) {
+                    BoxWithConstraints(Modifier.fillMaxSize().background(CanvasColor)) {
+                        val density = LocalDensity.current
+                        val imeBottom = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+                        val availableHeight = (maxHeight - imeBottom).coerceAtLeast(0.dp)
                         val compact = maxWidth < HanppieDesignTokens.CompactBreakpoint
                         val useNavigationRail = !compact || maxWidth > maxHeight
-                        val shortWindow = maxHeight < 480.dp
+                        val shortWindow = availableHeight < 480.dp
+                        val compactHeader = compact || shortWindow
+                        val showNavigation = route != RobotRoute && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute
+                        val isFullBleed = route == RobotRoute
                         val workspacePage = route == ScriptRoute || route == ChatRoute || route == RobotAlbumRoute || route == RobotWifiRoute || route == RobotAddressingRoute || route == RobotCalibrationRoute || route == RobotFirmwareRoute || route == RobotArmRoute || route == RobotExtensionRoute || route is UsageGuideRoute
-                        val compressedHeight = maxHeight < 240.dp
+                        val compressedHeight = availableHeight < 240.dp
                         val compressedChat = route == ChatRoute && compressedHeight
-                        val compressedSettings = route == SettingsRoute && compressedHeight
                         val isConnectionGuide = route == ConnectionGuideRoute ||
                             route == DirectConnectionGuideRoute || route == RouterConnectionGuideRoute
+                        val railWidth = if (shortWindow) 68.dp else 80.dp
+                        val horizontalPadding = if (route == RobotRoute) 0.dp else if (compactHeader) HanppieDesignTokens.PagePaddingCompact
+                        else HanppieDesignTokens.PagePaddingExpanded
+                        val chatExpanded = (maxWidth - (if (showNavigation && useNavigationRail) railWidth else 0.dp) - horizontalPadding * 2) >= 840.dp
                         Row(Modifier.fillMaxSize()) {
-                            if (route != RobotRoute && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute && useNavigationRail) NavigationRail(color = MiuixTheme.colorScheme.surfaceVariant,
-                                defaultWindowInsetsPadding = false,
-                                header = { if (!shortWindow) Image(painterResource(HanppieBrandAssets.avatar), null,
-                                    Modifier.padding(vertical = 18.dp).size(36.dp)) }) {
+                            if (showNavigation && useNavigationRail) NavigationRail(color = HanppieTheme.colors.navContainer,
+                                defaultWindowInsetsPadding = true,
+                                minWidth = railWidth,
+                                header = if (shortWindow) null else {
+                                    { Image(painterResource(HanppieBrandAssets.avatar), null,
+                                        Modifier.padding(vertical = 12.dp).size(34.dp)) }
+                                }) {
                                 workbenchDestinations.forEach { destination ->
                                     val index = destination.route.topLevelIndex
-                                    val label = tr(destination.title)
-                                    IconButton(onClick = { navigate(index) },
-                                        modifier = Modifier.testTag("navigate-$index").padding(vertical = 4.dp).size(48.dp)
-                                            .background(if (routeTab == index) MiuixTheme.colorScheme.primary.copy(alpha = .14f)
-                                                else Color.Transparent, RoundedCornerShape(16.dp))
-                                            .semantics { contentDescription = label; selected = routeTab == index }) {
-                                        Icon(destination.glyph.icon, null, Modifier.size(24.dp), tint = Ink)
-                                    }
+                                    val isSelected = routeTab == index
+                                    WorkbenchNavRailItem(
+                                        selected = isSelected,
+                                        label = tr(destination.navLabel),
+                                        accessibleLabel = tr(destination.title),
+                                        glyph = destination.glyph,
+                                        compact = shortWindow,
+                                        tag = "navigate-$index",
+                                        onClick = { navigate(index) },
+                                    )
                                 }
                             }
-                            Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (!cockpitActive) currentHostError?.let { HostFeedback(it) { currentOnHostError(null) } }
+                            val bodyInsetsModifier = when {
+                                isFullBleed -> Modifier
+                                showNavigation && useNavigationRail -> Modifier.windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom)
+                                )
+                                showNavigation -> Modifier.windowInsetsPadding(WindowInsets.ime.only(WindowInsetsSides.Bottom))
+                                else -> Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                            }
+                            Column(Modifier.weight(1f).fillMaxHeight().then(bodyInsetsModifier), horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (!cockpitActive) currentHostError?.let {
+                                    Box(if (isFullBleed) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)) else Modifier) {
+                                        HostFeedback(it) { currentOnHostError(null) }
+                                    }
+                                }
+                                val hostBannerActive = !cockpitActive && currentHostError != null
                                 Column(Modifier.weight(1f)
+                                    .then(if (isFullBleed && hostBannerActive) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)) else Modifier)
+                                    .then(if (showNavigation && !useNavigationRail) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)) else Modifier)
                                     .then(if (workspacePage || route == RobotRoute) Modifier else Modifier.widthIn(max = HanppieDesignTokens.PageMaxWidth))
                                     .fillMaxWidth()
-                                    .padding(horizontal = if (route == RobotRoute) 0.dp else if (compact) HanppieDesignTokens.PagePaddingCompact
-                                    else HanppieDesignTokens.PagePaddingExpanded)
-                                    .padding(bottom = if (workspacePage && compressedHeight) 4.dp else if (workspacePage) HanppieDesignTokens.PagePaddingCompact else 0.dp)) {
-                                    if (routeTab != 1 && route != RobotRoute && route != RobotAlbumRoute && route != RobotWifiRoute && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute && route !is UsageGuideRoute && !isConnectionGuide && !compressedSettings) {
-                                        Row(Modifier.fillMaxWidth().height(if (compressedChat) 48.dp else 72.dp), verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(if (routeTab == 0) tr(Res.string.my_robot) else tr(workbenchDestinations.first { it.route.topLevelIndex == routeTab }.title),
-                                                modifier = Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold,
-                                                color = Ink, maxLines = 1,
-                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                    .padding(horizontal = horizontalPadding)
+                                    .padding(bottom = if (workspacePage && compressedHeight) 4.dp else if (workspacePage && shortWindow) 8.dp else if (workspacePage && compactHeader) 12.dp else if (workspacePage) 20.dp else 0.dp)) {
+                                    if (route == DebugRoute) {
+                                        WorkbenchTopBar(
+                                            title = tr(Res.string.debug),
+                                            compact = compactHeader,
+                                            dense = shortWindow,
+                                            onBack = ::goBack.takeIf { backStack.size > 1 },
+                                            backLabel = tr(Res.string.back),
+                                            backTag = "debug-back",
+                                            actions = {
                                                 ConnectionStatusChip(state) { connectionDetails = true }
-                                                if (routeTab == 2) {
-                                                    if (!state.connected) {
-                                                        Spacer(Modifier.width(8.dp))
-                                                        WorkbenchIconButton(
-                                                            tr(Res.string.manual_connection),
-                                                            WorkbenchGlyph.CONNECT,
-                                                            { manualAttempted = false; manual = true },
-                                                            tag = "manual-connect",
-                                                        )
-                                                    }
-                                                    if (diagnosticTab != RobotFilesDebugTab) {
-                                                        Spacer(Modifier.width(8.dp))
-                                                        WorkbenchIconButton(tr(Res.string.clear), WorkbenchGlyph.DELETE, model::clearLogs)
-                                                    }
+                                                if (!state.connected) {
+                                                    WorkbenchIconButton(
+                                                        tr(Res.string.manual_connection),
+                                                        WorkbenchGlyph.CONNECT,
+                                                        { manualAttempted = false; manual = true },
+                                                        quiet = true,
+                                                        tag = "manual-connect",
+                                                    )
                                                 }
-                                            }
-                                        }
+                                                if (diagnosticTab != RobotFilesDebugTab) {
+                                                    WorkbenchIconButton(
+                                                        tr(Res.string.clear),
+                                                        WorkbenchGlyph.DELETE,
+                                                        model::clearLogs,
+                                                        quiet = true,
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    } else if (routeTab != 1 && route != RobotRoute && route != SettingsRoute && route != RobotAlbumRoute && route != RobotWifiRoute && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute && route !is UsageGuideRoute && !isConnectionGuide) {
+                                        WorkbenchTopBar(
+                                            title = if (routeTab == 0) tr(Res.string.my_robot) else tr(workbenchDestinations.first { it.route.topLevelIndex == routeTab }.title),
+                                            compact = compactHeader,
+                                            dense = compressedChat,
+                                            actions = {
+                                                if (route == ChatRoute && !chatExpanded) {
+                                                    WorkbenchIconButton(
+                                                        label = tr(Res.string.conversations),
+                                                        glyph = WorkbenchGlyph.CHAT,
+                                                        onClick = { focus.clearFocus(); keyboard?.hide(); chatHistoryOpen.value = true },
+                                                        enabled = armChat.ready,
+                                                        quiet = true,
+                                                    )
+                                                }
+                                                ConnectionStatusChip(state) { connectionDetails = true }
+                                            },
+                                        )
                                     }
                                     if (route == ChatRoute && chatScriptUnavailable) {
                                         Text(tr(Res.string.chat_script_unavailable), Modifier.padding(vertical = 8.dp),
-                                            color = MiuixTheme.colorScheme.error, fontSize = 13.sp)
+                                            color = MiuixTheme.colorScheme.error, style = HanppieTheme.typography.bodySecondary)
                                     }
                                     when (route) {
                                         ChatRoute -> ChatPage(model, Modifier.weight(1f), onVoiceInput,
                                             onOpenScript = { scriptId ->
                                                 if (document.value.busy) return@ChatPage
                                                 if (document.value.dirty) pendingChatScript = scriptId else openChatScript(scriptId)
-                                            }, onSettings = { navigate(4) })
+                                            }, onSettings = { navigate(4) }, historyOpenState = chatHistoryOpen)
                                         SettingsRoute -> SettingsPage(model, Modifier.weight(1f), onSpeechSettings, onAlbum = ::openAlbum, onWifi = ::openWifi,
-                                            showRobotMaintenance = showRobotMaintenance, onAddressing = ::openAddressing, onCalibration = ::openCalibration, onFirmware = ::openFirmware, onArm = ::openArm, onExtensions = ::openExtensions, onGuide = ::openGuide)
+                                            showRobotMaintenance = showRobotMaintenance, onAddressing = ::openAddressing, onCalibration = ::openCalibration, onFirmware = ::openFirmware, onArm = ::openArm, onExtensions = ::openExtensions, onGuide = ::openGuide, onDiagnostics = ::openDiagnostics,
+                                            connectionState = state, onConnectionDetails = { connectionDetails = true }, compactHeader = compactHeader)
                                         is UsageGuideRoute -> UsageGuidePage(route.topic, route.step, Modifier.weight(1f),
                                             onBack = ::goBack,
                                             onSelect = { topic -> backStack[backStack.lastIndex] = UsageGuideRoute(topic) },
@@ -484,15 +552,30 @@ internal fun Console(
                                         )
                                     }
                                 }
-                                if (routeTab != 1 && route != RobotRoute) ScriptRunBanner(state, onOpen = { navigate(1) }, onStop = model::stop)
-                                if (route != RobotRoute && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute && !useNavigationRail) NavigationBar(Modifier.testTag("bottom-navigation"),
-                                    mode = NavigationBarDisplayMode.IconOnly,
-                                    color = MiuixTheme.colorScheme.surfaceVariant, defaultWindowInsetsPadding = false) {
-                                    workbenchDestinations.forEach { destination ->
-                                        val index = destination.route.topLevelIndex
-                                        val label = tr(destination.title)
-                                        NavigationBarItem(selected = routeTab == index, onClick = { navigate(index) },
-                                            icon = destination.glyph.icon, label = label)
+                                if (routeTab != 1 && route != RobotRoute) ScriptRunBanner(state, compact = shortWindow, onOpen = { navigate(1) }, onStop = model::stop)
+                                if (showNavigation && !useNavigationRail) Box(
+                                    Modifier.fillMaxWidth()
+                                        .background(HanppieTheme.colors.navContainer)
+                                        .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime).only(WindowInsetsSides.Bottom))
+                                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                                ) {
+                                    NavigationBar(
+                                        Modifier.testTag("bottom-navigation"),
+                                        mode = NavigationBarDisplayMode.IconAndText,
+                                        color = HanppieTheme.colors.navContainer,
+                                        defaultWindowInsetsPadding = false,
+                                    ) {
+                                        workbenchDestinations.forEach { destination ->
+                                            val index = destination.route.topLevelIndex
+                                            WorkbenchNavBarItem(
+                                                selected = routeTab == index,
+                                                label = tr(destination.navLabel),
+                                                accessibleLabel = tr(destination.title),
+                                                glyph = destination.glyph,
+                                                tag = "navigate-$index",
+                                                onClick = { navigate(index) },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -504,7 +587,97 @@ internal fun Console(
 }
 
 @Composable
-private fun ScriptRunBanner(state: ConsoleState, onOpen: () -> Unit, onStop: () -> Unit) {
+private fun RowScope.WorkbenchNavBarItem(
+    selected: Boolean,
+    label: String,
+    accessibleLabel: String,
+    glyph: WorkbenchGlyph,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val semantic = HanppieTheme.colors
+    val ink = if (selected) semantic.navActiveContent else semantic.navInactiveContent
+    Column(
+        modifier = Modifier.weight(1f)
+            .height(60.dp)
+            .testTag(tag)
+            .selectable(selected = selected, onClick = onClick, role = Role.Tab)
+            .semantics {
+                contentDescription = accessibleLabel
+                this.selected = selected
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier.width(48.dp)
+                .height(28.dp)
+                .clip(HanppieTheme.shapes.navIndicator)
+                .background(if (selected) semantic.navActiveIndicator else Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(glyph.icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = ink)
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = HanppieTheme.typography.label,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun WorkbenchNavRailItem(
+    selected: Boolean,
+    label: String,
+    accessibleLabel: String,
+    glyph: WorkbenchGlyph,
+    compact: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val semantic = HanppieTheme.colors
+    val ink = if (selected) semantic.navActiveContent else semantic.navInactiveContent
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .height(if (compact) 50.dp else 58.dp)
+            .padding(vertical = if (compact) 0.dp else 2.dp)
+            .testTag(tag)
+            .selectable(selected = selected, onClick = onClick, role = Role.Tab)
+            .semantics {
+                contentDescription = accessibleLabel
+                this.selected = selected
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier.width(if (compact) 44.dp else 48.dp)
+                .height(if (compact) 26.dp else 30.dp)
+                .clip(HanppieTheme.shapes.navIndicator)
+                .background(if (selected) semantic.navActiveIndicator else Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(glyph.icon, contentDescription = null, modifier = Modifier.size(if (compact) 19.dp else 21.dp), tint = ink)
+        }
+        Spacer(Modifier.height(if (compact) 2.dp else 3.dp))
+        Text(
+            text = label,
+            style = if (compact) HanppieTheme.typography.labelCompact else HanppieTheme.typography.label,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ScriptRunBanner(state: ConsoleState, compact: Boolean = false, onOpen: () -> Unit, onStop: () -> Unit) {
     var now by remember { mutableStateOf(kotlin.time.Clock.System.now().toEpochMilliseconds()) }
     val active = state.scriptRunPhase.active
     // A delivered stop command with no onboard confirmation stays in front of the user until the next run.
@@ -519,22 +692,26 @@ private fun ScriptRunBanner(state: ConsoleState, onOpen: () -> Unit, onStop: () 
     if (!active && !recentTerminal && !unconfirmedStop) return
     val elapsed = state.scriptStartedAtEpochMillis?.let { ((now - it).coerceAtLeast(0) / 1_000) }
     val elapsedText = elapsed?.let { "${it / 60}:${(it % 60).toString().padStart(2, '0')}" }
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 6.dp)
         .testTag("script-run-banner").clickable(role = Role.Button, onClick = onOpen),
         colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainerHigh),
         insideMargin = PaddingValues(0.dp)) {
         Column {
             if (state.scriptRunPhase.progressing) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(scriptRunColor(state.scriptRunPhase), RoundedCornerShape(50)))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(state.scriptTitle ?: tr(Res.string.script), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    Text(listOfNotNull(state.scriptStatus, elapsedText).joinToString(" · "), fontSize = 11.sp,
+                    val summaryParts = if (compact) {
+                        listOfNotNull(state.scriptStatus, elapsedText, state.scriptMessages.lastOrNull())
+                    } else listOfNotNull(state.scriptStatus, elapsedText)
+                    Text(summaryParts.joinToString(" · "), fontSize = 11.sp,
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    state.scriptMessages.lastOrNull()?.let {
+                    if (!compact) state.scriptMessages.lastOrNull()?.let {
                         Text(it, fontSize = 11.sp, maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary)

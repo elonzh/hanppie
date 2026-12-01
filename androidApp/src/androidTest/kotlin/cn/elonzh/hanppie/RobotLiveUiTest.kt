@@ -25,7 +25,8 @@ class RobotLiveUiTest {
         val appId = args.getString("robotAppId")
         assumeTrue(ip != null && appId != null)
         activity = launchMainActivityForTest()
-        rule.onNodeWithContentDescription("诊断").performClick()
+        rule.onNodeWithTag("connection-status").performClick()
+        rule.onNodeWithTag("connection-diagnostics").performClick()
         rule.waitUntil(10000) { rule.onAllNodesWithTag("manual-connect").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("manual-connect").performClick()
         rule.onNodeWithText("机器人 IPv4").performTextReplacement(ip!!)

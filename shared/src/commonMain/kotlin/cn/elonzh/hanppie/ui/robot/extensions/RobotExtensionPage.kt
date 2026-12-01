@@ -48,12 +48,15 @@ internal fun RobotExtensionPage(model: ConsoleController, modifier: Modifier = M
     }
     val colors = MiuixTheme.colorScheme
     Column(modifier.fillMaxSize().background(colors.background).testTag("extensions-page")) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            WorkbenchIconButton(tr(Res.string.back), WorkbenchGlyph.BACK, onClick = onBack, tag = "extensions-back")
-            Text(if (selected == null) tr(Res.string.extensions_title) else tr(Res.string.extensions_selected_title,
-                tr(Res.string.extensions_title), robotModuleName(selected.deviceId)), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        }
+        cn.elonzh.hanppie.ui.design.WorkbenchTopBar(
+            title = if (selected == null) tr(Res.string.extensions_title) else tr(Res.string.extensions_selected_title,
+                tr(Res.string.extensions_title), robotModuleName(selected.deviceId)),
+            modifier = Modifier.padding(horizontal = 12.dp),
+            compact = true,
+            onBack = onBack,
+            backLabel = tr(Res.string.back),
+            backTag = "extensions-back",
+        )
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("extensions-scroll"),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = HanppieDesignTokens.PageMaxWidth).fillMaxWidth().padding(HanppieDesignTokens.PagePaddingCompact),

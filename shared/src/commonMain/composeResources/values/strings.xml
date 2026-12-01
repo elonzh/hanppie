@@ -1730,4 +1730,11 @@
     <string name="robot_info_seconds">%1$d s</string>
     <string name="album_file_preview">Download to view this file</string>
     <string name="robot_info_version_unavailable">Version unavailable</string>
+    <string name="nav_media">Media</string>
+    <string name="about_guide_summary">Connection, control, script, and maintenance guides</string>
+    <string name="about_diagnostics_summary">Logs, telemetry, packets, and robot files</string>
+    <string name="editor_wrap_lines">Word wrap</string>
+    <string name="script_console_expand">Expand run log</string>
+    <string name="script_console_collapse">Collapse run log</string>
+    <string name="restore_defaults_summary">Reset language, appearance, and all app preferences</string>
 </resources>

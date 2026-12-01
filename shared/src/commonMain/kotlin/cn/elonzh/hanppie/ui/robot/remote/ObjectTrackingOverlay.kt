@@ -185,24 +185,25 @@ internal fun ObjectTrackingControls(state: TrackingState, enabled: Boolean, modi
             else -> Res.string.tracking_timeout
         }
     }
+    val report = state.report
+    val detail = when {
+        state.responseCode != null -> tr(Res.string.tracking_response_code, state.rejectedCommand?.toString(16) ?: "—", state.responseCode.toString())
+        report != null && report.error != 0 -> tr(Res.string.tracking_report_error_code, report.error.toString(), report.type.toString())
+        state.problem == TrackingProblem.UNSUPPORTED_REPORT && report != null -> tr(Res.string.tracking_report_unknown,
+            report.status.toString(), report.rectangles.map { it.info }.distinct().joinToString(limit = 3).ifEmpty { "—" })
+        else -> null
+    }
+    val hasHeader = status != null || detail != null
     Column(modifier
         .background(HanppieDesignTokens.RemoteHudSurface.copy(alpha = HanppieDesignTokens.RemoteHudAlpha), RoundedCornerShape(12.dp))
-        .padding(horizontal = 12.dp, vertical = 4.dp).testTag("tracking-controls"),
+        .padding(horizontal = 10.dp, vertical = if (hasHeader) 4.dp else 0.dp).testTag("tracking-controls"),
         horizontalAlignment = Alignment.CenterHorizontally) {
         status?.let {
-            Text(tr(it), Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            Text(tr(it), Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp)
         }
-        val report = state.report
-        val detail = when {
-            state.responseCode != null -> tr(Res.string.tracking_response_code, state.rejectedCommand?.toString(16) ?: "—", state.responseCode.toString())
-            report != null && report.error != 0 -> tr(Res.string.tracking_report_error_code, report.error.toString(), report.type.toString())
-            state.problem == TrackingProblem.UNSUPPORTED_REPORT && report != null -> tr(Res.string.tracking_report_unknown,
-                report.status.toString(), report.rectangles.map { it.info }.distinct().joinToString(limit = 3).ifEmpty { "—" })
-            else -> null
-        }
         detail?.let { Text(it, Modifier.testTag("tracking-report-detail"), color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp) }
-        Row(Modifier.width(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Row(Modifier.width(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (!state.blocksManualControl) HudTextButton(tr(if (phase == TrackingPhase.ERROR) Res.string.tracking_retry else Res.string.object_tracking), enabled, "tracking-start", modifier = Modifier.weight(1f), action = onStart)
             if (!state.blocksManualControl) additionalActions()
@@ -221,6 +222,6 @@ internal fun HudTextButton(label: String, enabled: Boolean, tag: String, descrip
         .clickable(enabled = enabled, role = Role.Button, onClick = action).padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center) {
         Text(label, color = if (enabled) HanppieDesignTokens.RemoteHudContent else HanppieDesignTokens.RemoteHudMuted,
-            fontSize = 14.sp, textAlign = TextAlign.Center)
+            fontSize = 13.sp, textAlign = TextAlign.Center)
     }
 }

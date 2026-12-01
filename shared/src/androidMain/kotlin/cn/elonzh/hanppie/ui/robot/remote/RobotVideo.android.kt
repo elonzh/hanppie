@@ -15,6 +15,7 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import cn.elonzh.hanppie.ui.i18n.uiText
@@ -545,7 +546,7 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
             if (activeDecoder != null) { model.stopMedia(); activeDecoder.close() }
         }
     }
-    Box(modifier) {
+    Box(modifier.background(Color.Black)) {
         VideoPicture(resolution.width, resolution.height, display.fillVideo) {
             AndroidView(factory = { viewContext -> SurfaceView(viewContext).apply {
                 surfaceView = this

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -79,6 +80,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
@@ -470,7 +473,6 @@ internal fun RemotePage(
             if (!enabled || !foreground || connected.busy || !landscapeReady || !manualActionsEnabled || vision.ownsGimbal || !pageFocused)
                 aimInput.stop()
         }
-        val compactHud = maxWidth < 800.dp
         LaunchedEffect(landscapeReady) { if (!landscapeReady) { firePointerHeld = false; pressureInput.retire(); model.stopFiring(); model.haltRemote() } }
         LaunchedEffect(landscapeReady, foreground, connected.connected) {
             keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire(); model.stopFiring()
@@ -503,8 +505,17 @@ internal fun RemotePage(
         }
         ChallengeFeedback(challenge, vision, videoFrame?.width ?: 1280, videoFrame?.height ?: 720,
             display.fillVideo, enabled && videoFresh, challengeSoundEnabled, challengeSoundFactory)
-        Row(Modifier.align(Alignment.TopStart).padding(HanppieDesignTokens.RemoteEdgePadding),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        BoxWithConstraints(Modifier.fillMaxSize().displayCutoutPadding()) hud@{
+        val hudWidth = maxWidth
+        val hudHeight = maxHeight
+        val compactHeight = hudHeight < HanppieDesignTokens.CompactHeightBreakpoint
+        val compactHudWidth = hudWidth < 800.dp
+        val edgeTop = if (compactHeight) 6.dp else HanppieDesignTokens.RemoteEdgePadding
+        val edgeHorizontal = if (compactHeight) 10.dp else HanppieDesignTokens.RemoteEdgePadding
+        val edgeBottom = if (compactHeight) HanppieDesignTokens.RemoteEdgePaddingCompact else 28.dp
+        val topControlSpacing = if (compactHeight) 4.dp else 8.dp
+        Row(Modifier.align(Alignment.TopStart).padding(start = edgeHorizontal, top = edgeTop),
+            horizontalArrangement = Arrangement.spacedBy(topControlSpacing), verticalAlignment = Alignment.CenterVertically) {
             onBack?.let { back -> HudIconButton(tr(Res.string.back_to_console), WorkbenchGlyph.BACK, enabled = navigationEnabled && foreground, action = back) }
             if (connected.canStop) HudIconButton(tr(Res.string.stop_script), WorkbenchGlyph.STOP, enabled = inputEnabled && foreground, action = model::stop)
             if (connected.connected && onHealth != null && navigationEnabled && foreground)
@@ -516,25 +527,32 @@ internal fun RemotePage(
                 model.clearRemoteInputs(); armMode = !armMode; focus.requestFocus()
             }, Modifier.heightIn(min = 48.dp).widthIn(max = 156.dp).testTag("remote-arm-toggle").semantics { selected = armMode },
                 enabled = enabled && !tracking.blocksManualControl && !vision.ownsPipeline && !challenge.ownsRound && !challengeChoosing && !connected.busy,
+                insideMargin = if (compactHeight) PaddingValues(horizontal = 10.dp, vertical = 8.dp) else ButtonDefaults.InsideMargin,
                 colors = if (armMode) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors(
-                    color = HanppieDesignTokens.RemoteHudSurface, contentColor = HanppieDesignTokens.RemoteHudContent)) {
-                Text(tr(Res.string.arm_control_label), fontSize = 14.sp)
+                    color = HanppieDesignTokens.RemoteHudSurface.copy(alpha = HanppieDesignTokens.RemoteHudAlpha),
+                    contentColor = HanppieDesignTokens.RemoteHudContent)) {
+                Text(tr(Res.string.arm_control_label), fontSize = if (compactHeight) 13.sp else 14.sp)
             }
         }
         RemoteMediaHud(mediaControls, connected.connected && foreground && navigationEnabled,
-            Modifier.align(Alignment.TopEnd).padding(HanppieDesignTokens.RemoteEdgePadding))
-        val leftHudWidth = (if (onBack != null) 48 else 0) + (if (connected.canStop) 56 else 0) +
-            (if (connected.connected && onHealth != null && navigationEnabled && foreground && health.issues.any { it.severity >= 2 }) 80 else 0)
-        val armHudWidth = if (hasArmControls) 164 else 0
-        val mediaHudWidth = 216
-        val hudOffset = if (compactHud) ((leftHudWidth + armHudWidth - mediaHudWidth) / 2).dp else 0.dp
+            Modifier.align(Alignment.TopEnd).padding(end = edgeHorizontal, top = edgeTop),
+            spacing = topControlSpacing)
+        val gap = topControlSpacing.value.toInt()
+        val leftHudWidth = (if (onBack != null) 48 else 0) + (if (connected.canStop) 48 + gap else 0) +
+            (if (connected.connected && onHealth != null && navigationEnabled && foreground && health.issues.any { it.severity >= 2 }) 72 + gap else 0)
+        val armHudWidth = if (hasArmControls) 156 + gap else 0
+        val mediaHudWidth = 4 * 48 + 3 * gap
+        val estimatedTelemetryWidth = 176f
+        val centeredFits = (hudWidth.value - estimatedTelemetryWidth) / 2f >=
+            maxOf(leftHudWidth + armHudWidth + edgeHorizontal.value + 8f, mediaHudWidth + edgeHorizontal.value + 8f)
+        val hudOffset = if (centeredFits) 0.dp else ((leftHudWidth + armHudWidth - mediaHudWidth) / 2).dp
         Card(Modifier.align(Alignment.TopCenter).offset(x = hudOffset)
-            .widthIn(max = (maxWidth - (leftHudWidth + armHudWidth + mediaHudWidth + 48).dp).coerceAtLeast(80.dp))
-            .padding(top = HanppieDesignTokens.RemoteEdgePadding)
+            .widthIn(max = (hudWidth - (leftHudWidth + armHudWidth + mediaHudWidth + edgeHorizontal.value.toInt() * 2 + 16).dp).coerceAtLeast(80.dp))
+            .padding(top = edgeTop)
             .testTag("remote-telemetry").then(reserveVisionSpace("telemetry")),
             colors = CardDefaults.defaultColors(color = HanppieDesignTokens.RemoteHudSurface.copy(alpha = HanppieDesignTokens.RemoteHudAlpha)),
             insideMargin = PaddingValues(0.dp)) {
-                Row(Modifier.padding(horizontal = if (compactHud) 8.dp else 12.dp, vertical = 0.dp),
+                Row(Modifier.padding(horizontal = if (compactHudWidth) 8.dp else 12.dp, vertical = 0.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -559,11 +577,12 @@ internal fun RemotePage(
         if (!landscapeReady) {
             Text(tr(Res.string.rotate_for_remote), Modifier.align(Alignment.Center).padding(24.dp),
                 color = colors.onSurface, style = MiuixTheme.textStyles.subtitle)
-            return@BoxWithConstraints
+            return@hud
         }
-        val captureMaxHeight = (maxHeight - 180.dp).coerceAtLeast(80.dp)
+        val captureMaxHeight = (hudHeight - 160.dp).coerceAtLeast(80.dp)
+        val taskRowTop = edgeTop + HanppieDesignTokens.TouchTarget + if (compactHeight) 4.dp else 12.dp
         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth()
-            .padding(top = 76.dp, start = HanppieDesignTokens.RemoteEdgePadding, end = HanppieDesignTokens.RemoteEdgePadding),
+            .padding(top = taskRowTop, start = edgeHorizontal, end = edgeHorizontal),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
             OnboardCaptureControls(model.robotCamera, connected.connected, inputEnabled && foreground,
                 captureMaxHeight,
@@ -602,15 +621,21 @@ internal fun RemotePage(
         }
         ChallengeDialogs(challengeChoosing, challenge, enabled && videoFresh && !connected.busy, challengeSoundEnabled,
             { challengeSoundEnabled = it },
-            (maxHeight - 144.dp).coerceAtLeast(128.dp), { challengeChoosing = false }, model::startChallenge, model::stopChallenge,
+            (hudHeight - 120.dp).coerceAtLeast(128.dp), { challengeChoosing = false }, model::startChallenge, model::stopChallenge,
             { model.dismissChallenge(); focus.requestFocus() })
-        val touchInset = (maxWidth * .06f).coerceIn(32.dp, 80.dp)
+        val stickSize = if (compactHeight) {
+            (hudHeight * 0.27f).coerceIn(HanppieDesignTokens.RemoteStickCompactMin, HanppieDesignTokens.RemoteStickCompactMax)
+        } else HanppieDesignTokens.RemoteStick
+        val touchInset = if (compactHeight) (hudWidth * 0.03f).coerceIn(16.dp, 40.dp) else (hudWidth * 0.06f).coerceIn(32.dp, 80.dp)
+        val touchGap = if (compactHeight) 4.dp else 8.dp
+        val captionTopPadding = if (compactHeight) 2.dp else 6.dp
+        val captionFontSize = if (compactHeight) 11.sp else 12.sp
         if (armMode) cn.elonzh.hanppie.ui.robot.arm.RobotArmControls(model.robotArm,
             enabled && !connected.busy, videoFresh,
-            Modifier.align(Alignment.BottomCenter).padding(start = HanppieDesignTokens.RemoteEdgePadding, end = HanppieDesignTokens.RemoteEdgePadding, bottom = 20.dp), showPosition = display.showArmPosition)
+            Modifier.align(Alignment.BottomCenter).padding(start = edgeHorizontal, end = edgeHorizontal, bottom = edgeBottom), showPosition = display.showArmPosition)
         if (!keyboardHints && !armMode) {
-            Column(Modifier.align(Alignment.BottomStart).padding(start = touchInset, bottom = 32.dp).testTag("remote-touch-left").then(reserveVisionSpace("left")),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.align(Alignment.BottomStart).padding(start = touchInset, bottom = edgeBottom).testTag("remote-touch-left").then(reserveVisionSpace("left")),
+                verticalArrangement = Arrangement.spacedBy(touchGap)) {
                 Row(Modifier.testTag("remote-gear-bar").drawBehind {
                     val height = 28.dp.toPx()
                     drawRoundRect(HanppieDesignTokens.RemoteHudSurface.copy(alpha = .55f),
@@ -634,14 +659,22 @@ internal fun RemotePage(
                     key(control.inputSensitivities) {
                         Stick(tr(Res.string.chassis),
                             foreground && enabled && !challenge.blocksControl && !challengeChoosing, { keyboardHints = false; focus.requestFocus() }, control.joystickDeadZone,
-                            tr(Res.string.chassis)) { left = it }
+                            tr(Res.string.chassis), stickSize, captionTopPadding, captionFontSize) { left = it }
                     }
 
                 }
             }
-            Column(Modifier.align(Alignment.BottomEnd).padding(end = touchInset, bottom = 32.dp).testTag("remote-touch-right").then(reserveVisionSpace("right")),
-                horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.align(Alignment.BottomEnd).padding(end = touchInset, bottom = edgeBottom).testTag("remote-touch-right").then(reserveVisionSpace("right")),
+                horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(touchGap)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.testTag("remote-ammo").then(reserveVisionSpace("ammo"))) {
+                        HudIconButton(tr(Res.string.switch_ammo),
+                            WorkbenchGlyph.PACKETS,
+                            artwork = if (gelSelected) Res.drawable.official_ammo_gel else Res.drawable.official_ammo_infrared,
+                            enabled = enabled && !challenge.ownsRound && !challengeChoosing, stateLabel = if (gelSelected) tr(Res.string.gel) else tr(Res.string.ir)) {
+                            model.switchAmmo(); focus.requestFocus()
+                        }
+                    }
                     if (!pressureMode) HudIconButton(if (gelSelected) tr(Res.string.fire_one_gel_bead) else tr(Res.string.fire_infrared),
                         WorkbenchGlyph.CROSSHAIR, enabled = enabled && manualActionsEnabled && !gunCooling.ownsCooling && !connected.busy, selected = firePointerHeld,
                         onPressChange = { held ->
@@ -661,31 +694,23 @@ internal fun RemotePage(
                 key(control.inputSensitivities) {
                     Stick("${tr(Res.string.gimbal)} · ${control.gimbalSpeed}°/s", foreground && enabled && !challenge.blocksControl && !challengeChoosing,
                         { aimInput.stop(); keyboardHints = false; focus.requestFocus() }, control.joystickDeadZone,
-                        tr(Res.string.gimbal)) { right = it }
-                }
-            }
-            Box(Modifier.align(Alignment.BottomEnd).padding(end = touchInset + 76.dp, bottom = 180.dp).testTag("remote-ammo").then(reserveVisionSpace("ammo"))) {
-                HudIconButton(tr(Res.string.switch_ammo),
-                    WorkbenchGlyph.PACKETS,
-                    artwork = if (gelSelected) Res.drawable.official_ammo_gel else Res.drawable.official_ammo_infrared,
-                    enabled = enabled && !challenge.ownsRound && !challengeChoosing, stateLabel = if (gelSelected) tr(Res.string.gel) else tr(Res.string.ir)) {
-                    model.switchAmmo(); focus.requestFocus()
+                        tr(Res.string.gimbal), stickSize, captionTopPadding, captionFontSize) { right = it }
                 }
             }
         }
         if (keyboardHints && !armMode && !challenge.ownsRound) {
-            Text(keyboardHint(control.shortcuts), Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp)
+            Text(keyboardHint(control.shortcuts), Modifier.align(Alignment.BottomCenter).padding(bottom = if (compactHeight) 8.dp else 18.dp)
                 .widthIn(max = 380.dp).background(HanppieDesignTokens.RemoteHudSurface.copy(alpha = .72f),
                     androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp)
                 .testTag("keyboard-hints"), color = HanppieDesignTokens.RemoteHudMuted, fontSize = 10.sp, maxLines = 2)
         }
-        if (!armMode) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = if (keyboardHints) 76.dp else 28.dp)
+        if (!armMode) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = if (keyboardHints) (if (compactHeight) 56.dp else 76.dp) else edgeBottom)
             .then(reserveVisionSpace("aim-input")), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
             GunCoolingControls(gunCooling, enabled && manualActionsEnabled && !connected.busy) {
                 model.coolGun(); focus.requestFocus()
             }
-            Row(Modifier.widthIn(max = 420.dp), verticalAlignment = Alignment.Bottom,
+            Row(Modifier.widthIn(max = 420.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PushToTalkControls(model.pushToTalk, talk,
                 enabled && foreground && !challenge.blocksControl && !challengeChoosing,
@@ -710,6 +735,7 @@ internal fun RemotePage(
             }
         }
         WorkbenchToast(mediaState.notice?.resolve()) { mediaControls.notice(null) }
+        }
 
     }
 }
@@ -752,11 +778,15 @@ private fun SignalIndicator(quality: Int?) {
 }
 
 @Composable private fun Stick(label: String, enabled: Boolean, claimFocus: () -> Unit,
-                              deadZone: Double = .12, semanticLabel: String = label, update: (Offset) -> Unit) {
+                              deadZone: Double = .12, semanticLabel: String = label,
+                              stickSize: Dp = HanppieDesignTokens.RemoteStick,
+                              captionTopPadding: Dp = 6.dp,
+                              captionFontSize: TextUnit = 12.sp,
+                              update: (Offset) -> Unit) {
     var position by remember(enabled) { mutableStateOf(Offset.Zero) }
     val callback by rememberUpdatedState(update)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.size(HanppieDesignTokens.RemoteStick).semantics { contentDescription = tr(Res.string.value_joystick,semanticLabel); if (!enabled) disabled() }
+        Canvas(Modifier.size(stickSize).semantics { contentDescription = tr(Res.string.value_joystick,semanticLabel); if (!enabled) disabled() }
             .pointerInput(enabled) {
                 if (enabled) awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed=false)
@@ -791,8 +821,8 @@ private fun SignalIndicator(quality: Int?) {
             drawCircle(Color(0xffb8cbd4).copy(alpha = if (enabled) .8f else .45f), thumbRadius, thumbCenter,
                 style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
         }
-        Text(label, color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp,
-            modifier = Modifier.width(HanppieDesignTokens.RemoteStick).padding(top = 6.dp)
+        Text(label, color = HanppieDesignTokens.RemoteHudContent, fontSize = captionFontSize,
+            modifier = Modifier.width(stickSize).padding(top = captionTopPadding)
                 .background(HanppieDesignTokens.RemoteHudSurface.copy(alpha = .8f), RoundedCornerShape(4.dp))
                 .padding(horizontal = 4.dp, vertical = 2.dp).testTag("remote-stick-caption"),
             textAlign = TextAlign.Center)
@@ -805,7 +835,7 @@ private fun SignalIndicator(quality: Int?) {
     val colors = MiuixTheme.colorScheme
     val surface = if (selected) colors.primary else HanppieDesignTokens.RemoteHudSurface.copy(alpha = .60f)
     val ink = when {
-        symbol == WorkbenchGlyph.RECORD || symbol == WorkbenchGlyph.STOP -> Color(0xffff7165)
+        symbol == WorkbenchGlyph.RECORD || symbol == WorkbenchGlyph.STOP -> cn.elonzh.hanppie.ui.design.HanppieTheme.colors.hudDanger
         selected -> colors.onPrimary
         else -> HanppieDesignTokens.RemoteHudContent
     }

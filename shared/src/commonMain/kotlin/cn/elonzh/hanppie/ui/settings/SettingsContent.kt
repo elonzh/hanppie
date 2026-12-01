@@ -120,6 +120,13 @@ import cn.elonzh.hanppie.resources.testing_model_configuration
 import cn.elonzh.hanppie.resources.thinking_depth
 import cn.elonzh.hanppie.resources.video_resolution
 import cn.elonzh.hanppie.robot.media.VideoResolution
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import cn.elonzh.hanppie.resources.restore_defaults
+import cn.elonzh.hanppie.resources.restore_defaults_summary
+import cn.elonzh.hanppie.ui.design.HanppieTheme
+import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.app.ConsoleController
 import cn.elonzh.hanppie.ui.design.WorkbenchDialog
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
@@ -142,7 +149,12 @@ import kotlin.math.roundToInt
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun GeneralSettingsContent(model: ConsoleController, onSpeechSettings: (() -> Unit)?) {
+internal fun GeneralSettingsContent(
+    model: ConsoleController,
+    onSpeechSettings: (() -> Unit)?,
+    onRestoreDefaults: (() -> Unit)? = null,
+    restoreDefaultsEnabled: Boolean = true,
+) {
     SettingsDropdown(tr(Res.string.language), "language", Localization.choice,
         listOf("system" to tr(Res.string.system_default)) + cn.elonzh.hanppie.ui.i18n.AppLanguage.entries.map { it.preference to it.nativeName }) { id ->
         model.voiceInput.cancel()
@@ -151,6 +163,41 @@ internal fun GeneralSettingsContent(model: ConsoleController, onSpeechSettings: 
     AppearanceSetting()
     DataDirectorySetting()
     if (onSpeechSettings != null) Button(onSpeechSettings) { Text(tr(Res.string.speech_services)) }
+    if (onRestoreDefaults != null) {
+        val colors = MiuixTheme.colorScheme
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(HanppieTheme.shapes.card),
+            colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .testTag("restore-default-settings")
+                    .clickable(enabled = restoreDefaultsEnabled, role = Role.Button, onClick = onRestoreDefaults)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val tint = colors.error.copy(alpha = if (restoreDefaultsEnabled) 1f else 0.38f)
+                WorkbenchIcon(WorkbenchGlyph.REFRESH, tint, Modifier.size(20.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        tr(Res.string.restore_defaults),
+                        style = HanppieTheme.typography.cardTitle,
+                        color = tint,
+                    )
+                    Text(
+                        tr(Res.string.restore_defaults_summary),
+                        style = HanppieTheme.typography.caption,
+                        color = colors.onSurfaceVariantSummary.copy(alpha = if (restoreDefaultsEnabled) 1f else 0.38f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

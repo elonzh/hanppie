@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.ui.app.ConsoleController
+import cn.elonzh.hanppie.ui.design.HanppieTheme
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.i18n.tr
@@ -28,11 +29,23 @@ internal fun RobotHealthAlertButton(model: ConsoleController, onOpen: () -> Unit
     if (count == 0) return
     val colors = MiuixTheme.colorScheme
     val label = tr(Res.string.health_open_alerts, count)
-    Row(Modifier.width(72.dp).heightIn(min = 48.dp).testTag("health-alert-open").clip(RoundedCornerShape(12.dp))
-        .background(colors.errorContainer).clickable(role = Role.Button, onClick = onOpen)
-        .semantics { contentDescription = label }.padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-        WorkbenchIcon(WorkbenchGlyph.ACTIVITY, colors.onErrorContainer, Modifier.size(20.dp))
-        Text(count.toString(), color = colors.onErrorContainer, maxLines = 1)
+    Box(
+        Modifier.heightIn(min = HanppieTheme.sizes.touchTarget).testTag("health-alert-open")
+            .clickable(role = Role.Button, onClick = onOpen)
+            .semantics { contentDescription = label }
+            .padding(horizontal = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.height(HanppieTheme.sizes.scenePillHeight)
+                .clip(HanppieTheme.shapes.pill)
+                .background(colors.errorContainer)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        ) {
+            WorkbenchIcon(WorkbenchGlyph.ACTIVITY, colors.onErrorContainer, Modifier.size(16.dp))
+            Text(count.toString(), style = HanppieTheme.typography.caption, color = colors.onErrorContainer, maxLines = 1)
+        }
     }
 }

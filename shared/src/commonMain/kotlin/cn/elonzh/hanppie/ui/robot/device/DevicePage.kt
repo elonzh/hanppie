@@ -1,9 +1,9 @@
 package cn.elonzh.hanppie.ui.robot.device
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,11 +15,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.ui.app.ConsoleController
 import cn.elonzh.hanppie.ui.app.ConsoleState
+import cn.elonzh.hanppie.ui.design.HanppieTheme
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.i18n.tr
@@ -42,64 +44,163 @@ internal fun DevicePage(model: ConsoleController, state: ConsoleState, compact: 
     LaunchedEffect(state.connected) {
         while (state.connected) { now = Clock.System.now().toEpochMilliseconds(); delay(250) }
     }
+    val sceneColors = HanppieTheme.colors
     BoxWithConstraints(modifier.fillMaxSize().testTag("device-page")) {
+        val narrow = maxWidth < 520.dp
         val dense = compact || maxHeight < 480.dp
-        val inset = if (dense) 16.dp else 28.dp
+        val inset = if (dense || narrow) HanppieTheme.spacing.lg else 28.dp
         if (showScene) RobotScene(RobotSceneState.from(state, now), Modifier.matchParentSize(), quality = display.sceneQuality)
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-            Color.Black.copy(alpha = .42f), Color.Transparent, Color.Transparent, Color.Black.copy(alpha = .52f)))))
-        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = inset, vertical = if (dense) 10.dp else 20.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("HANPPIE", fontSize = 10.sp, letterSpacing = 3.sp, color = Color.White.copy(alpha = .65f))
-                Text(state.productName, fontSize = if (dense) 18.sp else 22.sp, fontWeight = FontWeight.Medium, color = Color.White)
+            sceneColors.sceneScrimTop, Color.Transparent, Color.Transparent, sceneColors.sceneScrimBottom))))
+        Row(
+            Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(
+                    start = inset,
+                    end = (inset - 6.dp).coerceAtLeast(8.dp),
+                    top = if (dense) 6.dp else 16.dp,
+                    bottom = if (dense) 6.dp else 16.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (narrow) 6.dp else 10.dp),
+        ) {
+            if (narrow) {
+                Text(
+                    state.productName,
+                    Modifier.weight(1f),
+                    style = HanppieTheme.typography.subPageTitleCompact.copy(fontSize = 17.sp),
+                    color = sceneColors.sceneContent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("HANPPIE", style = HanppieTheme.typography.overline, color = sceneColors.sceneMuted.copy(alpha = 0.72f))
+                    Text(
+                        state.productName,
+                        style = if (dense) HanppieTheme.typography.subPageTitleCompact else HanppieTheme.typography.pageTitleCompact,
+                        fontWeight = FontWeight.Medium,
+                        color = sceneColors.sceneContent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Spacer(Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (narrow) 0.dp else 2.dp)) {
                 if (state.connected && onHealth != null) RobotHealthAlertButton(model, onHealth)
-                ConnectionStatusChip(state, Color.White.copy(alpha = .78f), sceneStyle = true, connectionMode = connectionMode, onClick = onConnectionDetails)
-                if (onGuide != null && !preparing) HomeLink(tr(Res.string.guide_title), WorkbenchGlyph.GUIDE,
-                    Modifier.background(Color.Black.copy(alpha = .65f), RoundedCornerShape(12.dp))
-                        .testTag("home-user-guide"), onClick = onGuide)
-                HomeLink(tr(Res.string.settings), WorkbenchGlyph.SETTINGS, Modifier.testTag("navigate-4"), iconOnly = true) { onNavigate(4) }
+                ConnectionStatusChip(state, sceneColors.sceneContent, sceneStyle = true, connectionMode = connectionMode, onClick = onConnectionDetails)
+                if (onGuide != null && !preparing) HomeGlassAction(
+                    label = tr(Res.string.guide_title),
+                    symbol = WorkbenchGlyph.GUIDE,
+                    modifier = Modifier.testTag("home-user-guide"),
+                    iconOnly = narrow,
+                    onClick = onGuide,
+                )
+                HomeGlassAction(
+                    label = tr(Res.string.settings),
+                    symbol = WorkbenchGlyph.SETTINGS,
+                    modifier = Modifier.testTag("navigate-4"),
+                    iconOnly = true,
+                    onClick = { onNavigate(4) },
+                )
             }
         }
-        Column(Modifier.align(Alignment.BottomCenter).padding(bottom = if (dense) 16.dp else 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (dense) 8.dp else 20.dp)) {
-                HomeLink(tr(Res.string.script), WorkbenchGlyph.CODE, Modifier.testTag("navigate-1")) { onNavigate(1) }
-                HomeAction(
-                    label = when { state.connected -> tr(Res.string.fullscreen_cockpit)
-                        state.connecting -> tr(Res.string.connecting); else -> tr(Res.string.automatic_connection) },
-                    symbol = if (state.connected) WorkbenchGlyph.CROSSHAIR else WorkbenchGlyph.CONNECT,
-                    tag = if (state.connected) "enter-remote" else "auto-connect",
-                    enabled = !preparing && !state.connecting && !state.busy,
-                    onClick = if (state.connected) onRemote else model::discover)
-                HomeLink(tr(Res.string.chat), WorkbenchGlyph.CHAT, Modifier.testTag("navigate-3")) { onNavigate(3) }
+        Column(Modifier.align(Alignment.BottomCenter)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(horizontal = inset, vertical = if (dense) 12.dp else 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (narrow) 10.dp else 6.dp)) {
+            val actionLabel = when {
+                state.connected -> tr(Res.string.fullscreen_cockpit)
+                state.connecting -> tr(Res.string.connecting)
+                else -> tr(Res.string.automatic_connection)
             }
-
+            val actionSymbol = if (state.connected) WorkbenchGlyph.CROSSHAIR else WorkbenchGlyph.CONNECT
+            val actionTag = if (state.connected) "enter-remote" else "auto-connect"
+            val actionEnabled = !preparing && !state.connecting && !state.busy
+            val actionClick = if (state.connected) onRemote else model::discover
+            if (narrow) {
+                HomeAction(actionLabel, actionSymbol, actionTag, actionEnabled, actionClick)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    HomeLink(tr(Res.string.script), WorkbenchGlyph.CODE, Modifier.testTag("navigate-1")) { onNavigate(1) }
+                    HomeLink(tr(Res.string.chat), WorkbenchGlyph.CHAT, Modifier.testTag("navigate-3")) { onNavigate(3) }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (dense) 8.dp else 20.dp)) {
+                    HomeLink(tr(Res.string.script), WorkbenchGlyph.CODE, Modifier.testTag("navigate-1")) { onNavigate(1) }
+                    HomeAction(actionLabel, actionSymbol, actionTag, actionEnabled, actionClick)
+                    HomeLink(tr(Res.string.chat), WorkbenchGlyph.CHAT, Modifier.testTag("navigate-3")) { onNavigate(3) }
+                }
+            }
         }
+    }
+}
 
+@Composable
+private fun HomeGlassAction(
+    label: String,
+    symbol: WorkbenchGlyph,
+    modifier: Modifier = Modifier,
+    iconOnly: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val sceneColors = HanppieTheme.colors
+    Box(
+        modifier.widthIn(min = HanppieTheme.sizes.touchTarget)
+            .height(HanppieTheme.sizes.touchTarget)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(horizontal = if (iconOnly) 0.dp else 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.height(HanppieTheme.sizes.scenePillHeight)
+                .then(if (iconOnly) Modifier.width(HanppieTheme.sizes.scenePillHeight) else Modifier)
+                .clip(HanppieTheme.shapes.pill)
+                .background(sceneColors.sceneGlass)
+                .border(1.dp, sceneColors.sceneGlassBorder, HanppieTheme.shapes.pill)
+                .padding(horizontal = if (iconOnly) 0.dp else 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            WorkbenchIcon(symbol, sceneColors.sceneContent, Modifier.size(17.dp))
+            if (!iconOnly) Text(label, style = HanppieTheme.typography.caption, fontWeight = FontWeight.Medium, color = sceneColors.sceneContent, maxLines = 1)
+        }
     }
 }
 
 @Composable
 private fun HomeLink(label: String, symbol: WorkbenchGlyph, modifier: Modifier = Modifier, iconOnly: Boolean = false, onClick: () -> Unit) {
-    Row(modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick)
-        .semantics { contentDescription = label }.padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        WorkbenchIcon(symbol, Color.White.copy(alpha = .72f), Modifier.size(17.dp))
-        if (!iconOnly) Text(label, color = Color.White.copy(alpha = .82f), fontSize = 12.sp, maxLines = 1)
+    val sceneColors = HanppieTheme.colors
+    Row(
+        modifier.widthIn(min = HanppieTheme.sizes.touchTarget)
+            .height(HanppieTheme.sizes.touchTarget)
+            .clip(HanppieTheme.shapes.control)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        WorkbenchIcon(symbol, sceneColors.sceneMuted, Modifier.size(17.dp))
+        if (!iconOnly) Text(label, style = HanppieTheme.typography.caption, fontWeight = FontWeight.Medium, color = sceneColors.sceneContent, maxLines = 1)
     }
 }
 
 @Composable
 private fun HomeAction(label: String, symbol: WorkbenchGlyph, tag: String, enabled: Boolean, onClick: () -> Unit) {
-    Row(Modifier.widthIn(min = 184.dp).heightIn(min = 48.dp).testTag(tag).clip(RoundedCornerShape(22.dp))
-        .background(Color(0xffe97635).copy(alpha = .95f))
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 24.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
-        WorkbenchIcon(symbol, Color(0xff201a16), Modifier.size(18.dp))
-        Text(label, color = Color(0xff201a16), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    val sceneColors = HanppieTheme.colors
+    Row(
+        Modifier.widthIn(min = 184.dp)
+            .heightIn(min = HanppieTheme.sizes.touchTarget)
+            .testTag(tag)
+            .clip(HanppieTheme.shapes.pill)
+            .background(sceneColors.sceneAccent.copy(alpha = if (enabled) .96f else .55f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+    ) {
+        WorkbenchIcon(symbol, sceneColors.sceneOnAccent, Modifier.size(18.dp))
+        Text(label, style = HanppieTheme.typography.body, fontWeight = FontWeight.Medium, color = sceneColors.sceneOnAccent)
     }
 }

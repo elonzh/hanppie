@@ -1,6 +1,7 @@
 package cn.elonzh.hanppie.ui.scripts
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,17 +32,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.Res
 import cn.elonzh.hanppie.resources.run_log
+import cn.elonzh.hanppie.resources.script_console_collapse
+import cn.elonzh.hanppie.resources.script_console_expand
 import cn.elonzh.hanppie.resources.waiting_for_script_output
 import cn.elonzh.hanppie.robot.lab.ScriptRunPhase
 import cn.elonzh.hanppie.ui.app.ConsoleState
 import cn.elonzh.hanppie.ui.design.DesktopListScrollbar
+import cn.elonzh.hanppie.ui.design.HanppieTheme
+import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
+import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.i18n.tr
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Card
@@ -55,11 +62,64 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * The script console: run phase, elapsed time, and the onboard output of the current run.
  *
  * It is the same panel on every screen size; wide layouts place it beside the editor and phones put it
- * below, so a run never replaces the editor with a separate log page.
+ * below (collapsible to a single status strip when idle so the code viewport stays spacious).
  */
 @Composable
-internal fun ScriptConsolePanel(state: ConsoleState, modifier: Modifier = Modifier) {
+internal fun ScriptConsolePanel(
+    state: ConsoleState,
+    modifier: Modifier = Modifier,
+    collapsed: Boolean = false,
+    onToggleExpand: (() -> Unit)? = null,
+) {
     val lines = state.scriptMessages
+    if (collapsed) {
+        val statusColor = scriptRunColor(state.scriptRunPhase)
+        val expandLabel = tr(Res.string.script_console_expand)
+        Card(
+            modifier = modifier.fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .testTag("script-console")
+                .then(
+                    if (onToggleExpand != null) Modifier.clickable(role = Role.Button, onClick = onToggleExpand)
+                        .semantics { contentDescription = expandLabel }
+                    else Modifier
+                ),
+            colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(8.dp).background(statusColor, HanppieTheme.shapes.pill))
+                Text(
+                    state.scriptStatus,
+                    modifier = Modifier.testTag("script-run-status"),
+                    style = HanppieTheme.typography.bodySecondary,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "·  ${tr(Res.string.run_log)} (${lines.size})",
+                    modifier = Modifier.weight(1f),
+                    style = HanppieTheme.typography.caption,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (onToggleExpand != null) {
+                    WorkbenchIcon(
+                        WorkbenchGlyph.CHEVRON_UP,
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
     val listState = rememberLazyListState()
     LaunchedEffect(lines.size) {
         if (lines.isNotEmpty()) listState.animateScrollToItem(lines.lastIndex)
@@ -69,9 +129,9 @@ internal fun ScriptConsolePanel(state: ConsoleState, modifier: Modifier = Modifi
         val tight = maxHeight < 220.dp
         Card(Modifier.fillMaxSize().testTag("script-console"),
             colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer)) {
-            Column(Modifier.fillMaxSize().padding(if (tight) 12.dp else 16.dp),
-                verticalArrangement = Arrangement.spacedBy(if (tight) 6.dp else 10.dp)) {
-                ScriptRunStatusRow(state, tight)
+            Column(Modifier.fillMaxSize().padding(if (tight) 10.dp else 14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (tight) 6.dp else 8.dp)) {
+                ScriptRunStatusRow(state, tight, onToggleExpand)
                 if (state.scriptRunPhase.progressing) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
                 }
@@ -82,31 +142,43 @@ internal fun ScriptConsolePanel(state: ConsoleState, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun ScriptRunStatusRow(state: ConsoleState, tight: Boolean) {
+private fun ScriptRunStatusRow(state: ConsoleState, tight: Boolean, onCollapse: (() -> Unit)? = null) {
     val color = scriptRunColor(state.scriptRunPhase)
     val elapsedText = rememberScriptElapsedText(state)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(if (tight) 8.dp else 10.dp).background(color, RoundedCornerShape(50)))
+            Box(Modifier.size(if (tight) 8.dp else 9.dp).background(color, HanppieTheme.shapes.pill))
             Spacer(Modifier.width(8.dp))
             SelectionContainer(Modifier.weight(1f)) {
                 Text(
                     state.scriptStatus,
                     modifier = Modifier.heightIn(max = 80.dp).verticalScroll(rememberScrollState())
                         .testTag("script-run-status"),
-                    fontSize = if (tight) 13.sp else 15.sp,
+                    style = if (tight) HanppieTheme.typography.bodySecondary else HanppieTheme.typography.cardTitle,
                     fontWeight = FontWeight.SemiBold,
                     color = color,
                 )
             }
             elapsedText?.let {
-                Text(it, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                Text(it, style = HanppieTheme.typography.codeMeta,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+            if (onCollapse != null) {
+                val collapseLabel = tr(Res.string.script_console_collapse)
+                Box(
+                    Modifier.padding(start = 6.dp)
+                        .size(28.dp)
+                        .clickable(role = Role.Button, onClick = onCollapse)
+                        .semantics { contentDescription = collapseLabel },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    WorkbenchIcon(WorkbenchGlyph.CHEVRON_DOWN, MiuixTheme.colorScheme.onSurfaceVariantSummary, Modifier.size(16.dp))
+                }
             }
         }
         if (tight) return@Column
         state.scriptTitle?.let {
-            Text(it, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            Text(it, style = HanppieTheme.typography.caption, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -121,14 +193,15 @@ private fun ScriptRunLog(
 ) {
     Column(modifier.testTag("script-run-log")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(tr(Res.string.run_log), Modifier.weight(1f), fontSize = if (tight) 13.sp else 15.sp,
+            Text(tr(Res.string.run_log), Modifier.weight(1f),
+                style = if (tight) HanppieTheme.typography.bodySecondary else HanppieTheme.typography.cardTitle,
                 fontWeight = FontWeight.SemiBold)
-            Text(lines.size.toString(), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            Text(lines.size.toString(), style = HanppieTheme.typography.caption, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
-        Spacer(Modifier.height(if (tight) 6.dp else 10.dp))
+        Spacer(Modifier.height(if (tight) 6.dp else 8.dp))
         if (lines.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(tr(Res.string.waiting_for_script_output), fontSize = 12.sp,
+                Text(tr(Res.string.waiting_for_script_output), style = HanppieTheme.typography.caption,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }
         } else {
@@ -142,8 +215,7 @@ private fun ScriptRunLog(
                             Text(
                                 text = line,
                                 modifier = Modifier.fillMaxWidth(),
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
+                                style = HanppieTheme.typography.codeCompact,
                                 fontFamily = FontFamily.Monospace,
                                 color = if (isError) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurface,
                             )
@@ -187,7 +259,7 @@ internal fun rememberScriptElapsedText(state: ConsoleState): String? {
 
 @Composable
 internal fun scriptRunColor(phase: ScriptRunPhase) = when (phase) {
-    ScriptRunPhase.COMPLETED -> androidx.compose.ui.graphics.Color(0xff32aa78)
+    ScriptRunPhase.COMPLETED -> HanppieTheme.colors.success
     ScriptRunPhase.FAILED, ScriptRunPhase.UNKNOWN, ScriptRunPhase.STOP_UNCONFIRMED -> MiuixTheme.colorScheme.error
     else -> MiuixTheme.colorScheme.primary
 }

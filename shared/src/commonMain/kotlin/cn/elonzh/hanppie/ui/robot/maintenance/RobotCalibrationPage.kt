@@ -128,10 +128,15 @@ internal fun RobotCalibrationPage(model: ConsoleController, modifier: Modifier =
         }
     }
     Column(modifier.fillMaxSize().testTag("robot-calibration-page"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().testTag("calibration-header"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            WorkbenchIconButton(tr(Res.string.back), WorkbenchGlyph.BACK, onBack, enabled = !ui.canceling, tag = "calibration-back")
-            Text(tr(Res.string.calibration_title), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        }
+        cn.elonzh.hanppie.ui.design.WorkbenchTopBar(
+            title = tr(Res.string.calibration_title),
+            modifier = Modifier.testTag("calibration-header"),
+            compact = true,
+            onBack = onBack,
+            backLabel = tr(Res.string.back),
+            backEnabled = !ui.canceling,
+            backTag = "calibration-back",
+        )
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("calibration-body"),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ui.error?.let { Text(it.resolve(), Modifier.testTag("calibration-error"), fontSize = 15.sp, color = MiuixTheme.colorScheme.error) }

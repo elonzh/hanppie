@@ -67,7 +67,14 @@ import top.yukonga.miuix.kmp.window.WindowListPopup
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun ChatPage(model: ConsoleController, modifier: Modifier = Modifier, onVoiceInput: (() -> Unit)? = null, onOpenScript: (String) -> Unit = {}, onSettings: () -> Unit = {}) {
+internal fun ChatPage(
+    model: ConsoleController,
+    modifier: Modifier = Modifier,
+    onVoiceInput: (() -> Unit)? = null,
+    onOpenScript: (String) -> Unit = {},
+    onSettings: () -> Unit = {},
+    historyOpenState: MutableState<Boolean>? = null,
+) {
     val state by model.chat.state.collectAsState()
     val config by model.modelSettings.collectAsState()
     val microphone by model.voiceInput.state.collectAsState()
@@ -95,7 +102,9 @@ internal fun ChatPage(model: ConsoleController, modifier: Modifier = Modifier, o
     val composerFocus = remember { FocusRequester() }
     val surfaceFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { surfaceFocus.requestFocus() }
-    var historyOpen by rememberSaveable { mutableStateOf(false) }
+    val internalHistoryOpen = rememberSaveable { mutableStateOf(false) }
+    val historyState = historyOpenState ?: internalHistoryOpen
+    var historyOpen by historyState
     var renameTarget by remember { mutableStateOf<AgentSession?>(null) }
     var renameTitle by rememberSaveable { mutableStateOf("") }
     fun submit(): Boolean {
@@ -202,6 +211,8 @@ internal fun ChatPage(model: ConsoleController, modifier: Modifier = Modifier, o
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val expanded = maxWidth >= 840.dp
         val shortWindow = maxHeight < 220.dp
+        val localHistoryControl = historyOpenState == null
+        val inlineHistoryButton = localHistoryControl && !expanded && maxHeight < cn.elonzh.hanppie.ui.design.HanppieDesignTokens.CompactHeightBreakpoint
         val compactHistoryListHeightLimit = (maxHeight - 220.dp).coerceIn(120.dp, 420.dp)
         if (historyOpen && !expanded) {
             WorkbenchDialog(show = true, onDismissRequest = { historyOpen = false }, title = tr(Res.string.conversations)) {
@@ -241,8 +252,8 @@ internal fun ChatPage(model: ConsoleController, modifier: Modifier = Modifier, o
             enabled = state.ready,
             fillAvailableHeight = true,
             modifier = Modifier.width(280.dp).fillMaxHeight())
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (!expanded && !shortWindow) Row(Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(if (inlineHistoryButton) 6.dp else 10.dp)) {
+        if (localHistoryControl && !expanded && !inlineHistoryButton) Row(Modifier.fillMaxWidth()) {
             ComposerIcon(tr(Res.string.conversations), WorkbenchGlyph.CHAT,
                 enabled = state.ready) { historyOpen = true }
         }
@@ -352,7 +363,7 @@ internal fun ChatPage(model: ConsoleController, modifier: Modifier = Modifier, o
             Modifier.heightIn(max = 80.dp).verticalScroll(rememberScrollState()).testTag("voice-input-status"), fontSize = 13.sp)
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-            if (!expanded && shortWindow) ComposerIcon(tr(Res.string.conversations), WorkbenchGlyph.CHAT,
+            if (inlineHistoryButton) ComposerIcon(tr(Res.string.conversations), WorkbenchGlyph.CHAT,
                 enabled = state.ready) { focus.clearFocus(); keyboard?.hide(); historyOpen = true }
             TextField(composerValue, { value ->
                 if (value.text.length <= 12000) {

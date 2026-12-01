@@ -111,7 +111,11 @@ class DesignUiTest {
             onNodeWithText("连接状态").assertIsDisplayed()
             onAllNodesWithText("添加或更换机器人").onLast().assertIsDisplayed()
             onAllNodes(isRoot()).onLast().performTouchInput { click(Offset(4f, 4f)) }
-            onNodeWithContentDescription("诊断").performClick()
+            onNodeWithTag("navigate-2").assertDoesNotExist()
+            onNodeWithTag("navigate-4").performClick()
+            onNodeWithTag("settings-category-about").performScrollTo().performClick()
+            onNodeWithTag("about-diagnostics").assertIsDisplayed().performClick()
+            onNodeWithTag("debug-back").assertIsDisplayed()
             onNodeWithTag("diagnostic-scrollbar").assertIsDisplayed()
             onNodeWithTag("diagnostic-output").performScrollToIndex(150)
             onNodeWithText("测试日志 150").assertIsDisplayed()
@@ -183,6 +187,58 @@ class DesignUiTest {
             runOnIdle { appearance.update(AppearanceSettings(NightMode.DARK)) }
             saveDesignSnapshot("design-desktop-1440-dark", onRoot(), 1440, 900)
         } finally { model.close(); Localization.initialize("zh", null) }
+    }
+
+    @Test fun phonePortraitNavigationAndShortLandscapeRailAllDestinationsFit() = runDesktopComposeUiTest(width = 369, height = 822) {
+        Localization.initialize("zh", null)
+        val model = testConsoleModel()
+        model.state.value = model.state.value.copy(connected = true, battery = 77)
+        try {
+            setContent { TestWorkbenchTheme { Console(model, mutableStateOf(EditorDocument())) } }
+            onNodeWithTag("device-page").assertIsDisplayed()
+            onNodeWithTag("enter-remote").assertIsDisplayed()
+            onNodeWithTag("bottom-navigation").assertDoesNotExist()
+            val script = onNodeWithTag("navigate-1").fetchSemanticsNode().boundsInRoot
+            val chat = onNodeWithTag("navigate-3").fetchSemanticsNode().boundsInRoot
+            assertEquals(script.center.y, chat.center.y)
+            assertTrue(script.left >= 0f && chat.right <= 369f)
+            saveDesignSnapshot("phone-portrait-home", onRoot(), 369, 822)
+            onNodeWithTag("navigate-4").performClick()
+            onNodeWithTag("bottom-navigation").assertIsDisplayed()
+            onNodeWithTag("navigate-2").assertDoesNotExist()
+            for (index in listOf(0, 1, 3, 5, 4)) {
+                onNodeWithTag("navigate-$index").assertIsDisplayed()
+            }
+            onNodeWithTag("settings-category-general").assertIsDisplayed()
+            onNodeWithTag("settings-category-control").assertIsDisplayed()
+            saveDesignSnapshot("phone-portrait-settings", onRoot(), 369, 822)
+            onNodeWithTag("settings-category-about").performScrollTo().performClick()
+            onNodeWithTag("about-diagnostics").assertIsDisplayed().performClick()
+            onNodeWithTag("debug-tabs").assertIsDisplayed()
+            onNodeWithTag("debug-back").assertIsDisplayed().performClick()
+            onNodeWithTag("about-diagnostics").assertIsDisplayed()
+            onNodeWithContentDescription("对话").performClick()
+            onNodeWithTag("chat-input").assertIsDisplayed()
+            saveDesignSnapshot("phone-portrait-chat", onRoot(), 369, 822)
+            onNodeWithContentDescription("脚本").performClick()
+            onNodeWithTag("script-library").assertIsDisplayed()
+            saveDesignSnapshot("phone-portrait-script", onRoot(), 369, 822)
+        } finally { model.close() }
+    }
+
+    @Test fun shortLandscapePhoneNavigationRailShowsAllFiveLabeledDestinations() = runDesktopComposeUiTest(width = 822, height = 369) {
+        Localization.initialize("zh", null)
+        val model = testConsoleModel()
+        try {
+            setContent { TestWorkbenchTheme { Console(model, mutableStateOf(EditorDocument())) } }
+            onNodeWithTag("navigate-4").performClick()
+            onNodeWithTag("navigate-2").assertDoesNotExist()
+            for (index in listOf(0, 1, 3, 5, 4)) {
+                val item = onNodeWithTag("navigate-$index").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue(item.top >= 0f && item.bottom <= 369f, "Rail item $index clipped: $item")
+            }
+            saveDesignSnapshot("phone-landscape-settings-rail", onRoot(), 822, 369)
+        } finally { model.close() }
     }
 }
 

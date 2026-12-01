@@ -61,15 +61,13 @@ internal fun ConnectionGuidePage(
         contentPadding = PaddingValues(bottom = if (compact) 88.dp else 24.dp),
     ) {
         item {
-            Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
-                WorkbenchIconButton(tr(Res.string.back), WorkbenchGlyph.BACK, onBack, tag = "connection-guide-back")
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    tr(if (mode == null) Res.string.connect_robot else if (mode == ConnectionGuideMode.DIRECT) Res.string.direct_mode else Res.string.router_mode),
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            cn.elonzh.hanppie.ui.design.WorkbenchTopBar(
+                title = tr(if (mode == null) Res.string.connect_robot else if (mode == ConnectionGuideMode.DIRECT) Res.string.direct_mode else Res.string.router_mode),
+                compact = compact,
+                onBack = onBack,
+                backLabel = tr(Res.string.back),
+                backTag = "connection-guide-back",
+            )
         }
         if (mode == null) {
             item { ConnectionModeSelection(compact, onSelectMode) }
@@ -360,9 +358,8 @@ private fun RouterQrCode(payload: String?, modifier: Modifier = Modifier) {
             Text(
                 tr(Res.string.enter_router_credentials),
                 modifier = Modifier.padding(18.dp),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-                color = Color(0xff59636b),
+                style = cn.elonzh.hanppie.ui.design.HanppieTheme.typography.bodySecondary,
+                color = cn.elonzh.hanppie.ui.design.HanppieDesignTokens.Light.MutedInk,
             )
         } else {
             Image(

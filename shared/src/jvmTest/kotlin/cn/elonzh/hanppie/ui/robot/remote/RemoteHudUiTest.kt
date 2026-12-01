@@ -81,4 +81,36 @@ class RemoteHudUiTest {
             rule.onNodeWithText("水弹").assertDoesNotExist()
         } finally { model.close() }
     }
+
+    @Test fun compactPhoneLandscapeHudHasNoOverlaps() {
+        for ((width, height) in listOf(640 to 360, 822 to 369)) {
+            val model = testConsoleModel()
+            model.state.value = model.state.value.copy(connected = true, battery = 74, signalQuality = 80)
+            try {
+                rule.setContent { TestWorkbenchTheme {
+                    Box(Modifier.requiredSize(width.dp, height.dp)) {
+                        RemotePage(model, onBack = {}, videoContent = {}, manageSession = false)
+                    }
+                } }
+                rule.runOnIdle { model.remoteEnabled.value = true }
+                val telemetry = rule.onNodeWithTag("remote-telemetry").fetchSemanticsNode().boundsInRoot
+                val media = rule.onNodeWithTag("remote-media-hud").fetchSemanticsNode().boundsInRoot
+                val capture = rule.onNodeWithTag("onboard-capture-open").fetchSemanticsNode().boundsInRoot
+                val tracking = rule.onNodeWithTag("tracking-controls").fetchSemanticsNode().boundsInRoot
+                val zoom = rule.onNodeWithTag("camera-zoom").fetchSemanticsNode().boundsInRoot
+                val crosshair = rule.onNodeWithTag("remote-crosshair").fetchSemanticsNode().boundsInRoot
+                val leftTouch = rule.onNodeWithTag("remote-touch-left").fetchSemanticsNode().boundsInRoot
+                val rightTouch = rule.onNodeWithTag("remote-touch-right").fetchSemanticsNode().boundsInRoot
+                val ammo = rule.onNodeWithTag("remote-ammo").fetchSemanticsNode().boundsInRoot
+                val fire = rule.onNodeWithContentDescription("红外开火").fetchSemanticsNode().boundsInRoot
+                assertTrue(telemetry.right <= media.left, "${width}x$height: telemetry overlaps media")
+                assertTrue(tracking.top >= telemetry.bottom, "${width}x$height: tracking overlaps telemetry")
+                assertFalse(capture.overlaps(leftTouch), "${width}x$height: capture overlaps left touch controls")
+                assertFalse(zoom.overlaps(rightTouch), "${width}x$height: zoom overlaps right touch controls")
+                assertFalse(tracking.overlaps(crosshair), "${width}x$height: tracking overlaps crosshair")
+                assertTrue(ammo.right + 20f <= fire.left, "${width}x$height: ammo too close to fire")
+                assertTrue(leftTouch.bottom <= height && rightTouch.bottom <= height, "${width}x$height: touch clipped")
+            } finally { model.close() }
+        }
+    }
 }

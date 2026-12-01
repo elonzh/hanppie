@@ -129,10 +129,15 @@ internal fun RobotFirmwarePage(model: ConsoleController, modifier: Modifier = Mo
         }
     }
     Column(modifier.fillMaxSize().testTag("robot-firmware-page"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().testTag("firmware-header"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            WorkbenchIconButton(tr(Res.string.back), WorkbenchGlyph.BACK, onBack, enabled = !ui.interrupting, tag = "firmware-back")
-            Text(tr(Res.string.firmware_title), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        }
+        cn.elonzh.hanppie.ui.design.WorkbenchTopBar(
+            title = tr(Res.string.firmware_title),
+            modifier = Modifier.testTag("firmware-header"),
+            compact = true,
+            onBack = onBack,
+            backLabel = tr(Res.string.back),
+            backEnabled = !ui.interrupting,
+            backTag = "firmware-back",
+        )
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("firmware-body"),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = HanppieDesignTokens.PageMaxWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {

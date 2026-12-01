@@ -2,8 +2,7 @@ package cn.elonzh.hanppie.ui.code
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.luminance
-import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
+import cn.elonzh.hanppie.ui.design.HanppieTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
@@ -15,13 +14,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 @Composable
 internal fun rememberPythonHighlight(cursor: Int = -1): PythonHighlight {
     val colors = MiuixTheme.colorScheme
-    return remember(colors, cursor) {
-        val dark = colors.surface.luminance() < .179f
+    val semantic = HanppieTheme.colors
+    return remember(colors, semantic, cursor) {
         PythonHighlight(
-            if (dark) HanppieDesignTokens.Dark.CodeKeyword else HanppieDesignTokens.Light.CodeKeyword,
-            if (dark) HanppieDesignTokens.Dark.CodeString else HanppieDesignTokens.Light.CodeString,
+            semantic.codeKeyword,
+            semantic.codeString,
             colors.onSurfaceVariantSummary,
-            if (dark) HanppieDesignTokens.Dark.CodeNumber else HanppieDesignTokens.Light.CodeNumber,
+            semantic.codeNumber,
             cursor, colors.primary.copy(alpha = .22f),
         )
     }

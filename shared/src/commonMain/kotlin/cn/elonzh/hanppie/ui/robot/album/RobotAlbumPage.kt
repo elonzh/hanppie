@@ -83,17 +83,27 @@ internal fun RobotAlbumPage(model: ConsoleController, modifier: Modifier = Modif
     DisposableEffect(controller) { onDispose { controller.showRemotePreviews(emptyList()); controller.showLocalPreviews(emptyList()) } }
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().testTag("robot-album-page"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (showBack) WorkbenchIconButton(tr(Res.string.back), WorkbenchGlyph.BACK, onBack, tag = "album-back")
-                Text(tr(Res.string.robot_album), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                val refreshing = if (localTab) state.localLoading else state.operation == AlbumOperation.REFRESH
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    if (refreshing) CircularProgressIndicator(Modifier.size(24.dp).testTag("album-refresh-loading"))
-                    else WorkbenchIconButton(tr(Res.string.refresh), WorkbenchGlyph.REFRESH,
-                        { if (localTab) controller.loadLocal() else controller.refresh() },
-                        enabled = localTab || state.connected && !state.busy && !state.nativeBusy, tag = "album-refresh")
-                }
-            }
+            WorkbenchTopBar(
+                title = tr(Res.string.robot_album),
+                compact = true,
+                onBack = onBack.takeIf { showBack },
+                backLabel = tr(Res.string.back),
+                backTag = "album-back",
+                actions = {
+                    val refreshing = if (localTab) state.localLoading else state.operation == AlbumOperation.REFRESH
+                    Box(Modifier.size(HanppieTheme.sizes.touchTarget), contentAlignment = Alignment.Center) {
+                        if (refreshing) CircularProgressIndicator(Modifier.size(22.dp).testTag("album-refresh-loading"))
+                        else WorkbenchIconButton(
+                            label = tr(Res.string.refresh),
+                            glyph = WorkbenchGlyph.REFRESH,
+                            onClick = { if (localTab) controller.loadLocal() else controller.refresh() },
+                            enabled = localTab || state.connected && !state.busy && !state.nativeBusy,
+                            quiet = true,
+                            tag = "album-refresh",
+                        )
+                    }
+                },
+            )
             TabRow(listOf(tr(Res.string.album_onboard), tr(Res.string.album_downloaded)), if (localTab) 1 else 0,
                 { localTab = it == 1; if (localTab) controller.loadLocal() },
                 modifier = Modifier.fillMaxWidth().testTag("album-tabs"), height = 48.dp)

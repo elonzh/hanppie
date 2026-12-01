@@ -89,10 +89,14 @@ internal fun RobotWifiPage(model: ConsoleController, modifier: Modifier = Modifi
         }
     }
     Column(modifier.fillMaxSize().testTag("robot-wifi-page"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            WorkbenchIconButton(tr(Res.string.back), WorkbenchGlyph.BACK, onBack, enabled = !state.busy, tag = "wifi-back")
-            Text(tr(Res.string.robot_wifi), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        }
+        cn.elonzh.hanppie.ui.design.WorkbenchTopBar(
+            title = tr(Res.string.robot_wifi),
+            compact = true,
+            onBack = onBack,
+            backLabel = tr(Res.string.back),
+            backEnabled = !state.busy,
+            backTag = "wifi-back",
+        )
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("wifi-body"), verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(bottom = 16.dp)) {
             state.error?.let { error -> item { Text(error.resolve(), Modifier.testTag("wifi-error"), fontSize = 14.sp, color = MiuixTheme.colorScheme.error) } }

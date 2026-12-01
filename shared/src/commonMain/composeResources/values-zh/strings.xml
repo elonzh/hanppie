@@ -1730,4 +1730,11 @@
     <string name="robot_info_seconds">%1$d 秒</string>
     <string name="album_file_preview">下载后即可查看文件</string>
     <string name="robot_info_version_unavailable">未提供版本信息</string>
+    <string name="nav_media">媒体库</string>
+    <string name="about_guide_summary">连接、操控、脚本与维护说明</string>
+    <string name="about_diagnostics_summary">连接日志、遥测、报文与机器人文件</string>
+    <string name="editor_wrap_lines">自动换行</string>
+    <string name="script_console_expand">展开运行日志</string>
+    <string name="script_console_collapse">收起运行日志</string>
+    <string name="restore_defaults_summary">还原语言、外观及全部应用配置</string>
 </resources>

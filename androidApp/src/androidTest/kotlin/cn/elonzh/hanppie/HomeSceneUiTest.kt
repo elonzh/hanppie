@@ -16,13 +16,12 @@ class HomeSceneUiTest {
     private val rule = createAndroidComposeRule<MainActivity>()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(localeRule).around(rule)
 
-    @Test(timeout = 60_000) fun landscapePreviewSurvivesNavigationBackgroundAndReverseLandscape() {
+    @Test(timeout = 60_000) fun previewSurvivesPortraitLandscapeNavigationAndBackground() {
         // Filament has a continuous frame loop; manual time lets UI assertions reach idle.
         // Native compositor output is checked separately with the normally running app.
         rule.mainClock.autoAdvance = false
         awaitPreview()
-        org.junit.Assert.assertEquals(Configuration.ORIENTATION_LANDSCAPE, rule.activity.resources.configuration.orientation)
-        org.junit.Assert.assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, rule.activity.requestedOrientation)
+        org.junit.Assert.assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, rule.activity.requestedOrientation)
         rule.onNodeWithTag("auto-connect").assertIsDisplayed()
         rule.onNodeWithTag("robot-scene-viewport").performTouchInput {
             swipe(center, center.copy(x = center.x + 80f))
@@ -38,11 +37,15 @@ class HomeSceneUiTest {
         rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         awaitPreview()
-        rule.runOnUiThread { rule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE }
+        rule.runOnUiThread { rule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
         rule.waitUntil(10_000) { rule.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
         awaitPreview()
         settleFrames()
-        rule.runOnUiThread { rule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
+        rule.runOnUiThread { rule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+        rule.waitUntil(10_000) { rule.activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
+        awaitPreview()
+        settleFrames()
+        rule.runOnUiThread { rule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
     private fun settleFrames() {

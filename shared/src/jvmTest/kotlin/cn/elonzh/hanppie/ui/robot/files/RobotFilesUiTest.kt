@@ -88,6 +88,9 @@ class RobotFilesUiTest {
             WorkbenchGlyph.ARROW_UP to "arrow-up",
             WorkbenchGlyph.ARROW_DOWN to "arrow-down",
             WorkbenchGlyph.GUIDE to "book-open",
+            WorkbenchGlyph.CHEVRON_DOWN to "chevron-down",
+            WorkbenchGlyph.CHEVRON_UP to "chevron-up",
+            WorkbenchGlyph.WRAP_TEXT to "text-wrap",
         )
 
         assertEquals(WorkbenchGlyph.entries.toSet(), expected.keys)

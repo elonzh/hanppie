@@ -18,7 +18,7 @@ internal data object RobotRoute : WorkbenchRoute { override val topLevelIndex = 
 internal data object ScriptRoute : WorkbenchRoute { override val topLevelIndex = 1 }
 
 @Serializable
-internal data object DebugRoute : WorkbenchRoute { override val topLevelIndex = 2 }
+internal data object DebugRoute : WorkbenchRoute { override val topLevelIndex = 4 }
 
 @Serializable
 internal data object ChatRoute : WorkbenchRoute { override val topLevelIndex = 3 }
@@ -62,14 +62,18 @@ internal data object DirectConnectionGuideRoute : WorkbenchRoute { override val 
 @Serializable
 internal data object RouterConnectionGuideRoute : WorkbenchRoute { override val topLevelIndex = 0 }
 
-internal data class WorkbenchDestination(val route: WorkbenchRoute, val title: StringResource, val glyph: WorkbenchGlyph)
+internal data class WorkbenchDestination(
+    val route: WorkbenchRoute,
+    val title: StringResource,
+    val glyph: WorkbenchGlyph,
+    val navLabel: StringResource = title,
+)
 
 internal val workbenchDestinations = listOf(
     WorkbenchDestination(RobotRoute, Res.string.robot, WorkbenchGlyph.ROBOT),
     WorkbenchDestination(ScriptRoute, Res.string.script, WorkbenchGlyph.CODE),
     WorkbenchDestination(ChatRoute, Res.string.chat, WorkbenchGlyph.CHAT),
-    WorkbenchDestination(RobotAlbumRoute, Res.string.robot_album, WorkbenchGlyph.FOLDER),
-    WorkbenchDestination(DebugRoute, Res.string.debug, WorkbenchGlyph.ACTIVITY),
+    WorkbenchDestination(RobotAlbumRoute, Res.string.robot_album, WorkbenchGlyph.FOLDER, navLabel = Res.string.nav_media),
     WorkbenchDestination(SettingsRoute, Res.string.settings, WorkbenchGlyph.SETTINGS),
 )
 

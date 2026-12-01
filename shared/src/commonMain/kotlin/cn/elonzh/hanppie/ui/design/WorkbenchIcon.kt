@@ -1,5 +1,6 @@
 package cn.elonzh.hanppie.ui.design
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,7 +32,9 @@ import com.composables.icons.lucide.Signal
 import com.composables.icons.lucide.SignalLow
 import com.composables.icons.lucide.SignalMedium
 import com.composables.icons.lucide.SignalZero
+import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.Circle
 import com.composables.icons.lucide.CodeXml
 import com.composables.icons.lucide.Copy
@@ -58,6 +61,7 @@ import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.SendHorizontal
 import com.composables.icons.lucide.SlidersHorizontal
 import com.composables.icons.lucide.Square
+import com.composables.icons.lucide.TextWrap
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Upload
 import com.composables.icons.lucide.Video
@@ -69,14 +73,13 @@ import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.GripVertical
 import com.composables.icons.lucide.Wifi
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal enum class WorkbenchGlyph {
-    BACK, ADD, IMPORT, EXPORT, UPLOAD, DOWNLOAD, SAVE, EDIT, DELETE, STOP, ACTIVITY, CHEVRON_RIGHT,
+    BACK, ADD, IMPORT, EXPORT, UPLOAD, DOWNLOAD, SAVE, EDIT, DELETE, STOP, ACTIVITY, CHEVRON_RIGHT, CHEVRON_DOWN, CHEVRON_UP,
     FILE, FILE_TEXT, FOLDER, REFRESH, MORE, OPEN, VIDEO, VIDEO_OFF, SPEAKER, MUTED, CAMERA, RECORD,
     CROSSHAIR, SEARCH, CONNECT, WIFI, ROUTER, BATTERY, SIGNAL, SIGNAL_LOW, SIGNAL_MEDIUM, SIGNAL_UNKNOWN, PACKETS, MICROPHONE, SEND, ROBOT, CODE, CHAT, SETTINGS,
-    PLAY, PAUSE, GRIP_VERTICAL, INFO, COPY, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, GUIDE,
+    PLAY, PAUSE, GRIP_VERTICAL, INFO, COPY, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, GUIDE, WRAP_TEXT,
 }
 
 internal val WorkbenchGlyph.icon: ImageVector get() = when (this) {
@@ -93,6 +96,8 @@ internal val WorkbenchGlyph.icon: ImageVector get() = when (this) {
     WorkbenchGlyph.STOP -> Lucide.Square
     WorkbenchGlyph.ACTIVITY -> Lucide.Activity
     WorkbenchGlyph.CHEVRON_RIGHT -> Lucide.ChevronRight
+    WorkbenchGlyph.CHEVRON_DOWN -> Lucide.ChevronDown
+    WorkbenchGlyph.CHEVRON_UP -> Lucide.ChevronUp
     WorkbenchGlyph.FILE -> Lucide.File
     WorkbenchGlyph.FILE_TEXT -> Lucide.FileText
     WorkbenchGlyph.FOLDER -> Lucide.Folder
@@ -131,6 +136,7 @@ internal val WorkbenchGlyph.icon: ImageVector get() = when (this) {
     WorkbenchGlyph.ARROW_RIGHT -> Lucide.ArrowRight
     WorkbenchGlyph.ARROW_UP -> Lucide.ArrowUp
     WorkbenchGlyph.ARROW_DOWN -> Lucide.ArrowDown
+    WorkbenchGlyph.WRAP_TEXT -> Lucide.TextWrap
 }
 
 @Composable
@@ -141,6 +147,7 @@ internal fun WorkbenchIconButton(
     enabled: Boolean = true,
     primary: Boolean = false,
     danger: Boolean = false,
+    quiet: Boolean = false,
     tag: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -148,26 +155,37 @@ internal fun WorkbenchIconButton(
     val background = when {
         danger -> colors.errorContainer
         primary -> colors.primary
+        quiet -> Color.Transparent
         else -> colors.surfaceContainerHigh
     }
     val ink = when {
         danger -> colors.onErrorContainer
         primary -> colors.onPrimary
-        else -> colors.onSurfaceVariantSummary
+        quiet -> colors.onSurfaceVariantActions
+        else -> colors.onSurfaceVariantActions
     }.copy(alpha = if (enabled) 1f else .38f)
+    val visualSize = if (primary || danger) HanppieTheme.sizes.toolbarPrimaryVisual else HanppieTheme.sizes.toolbarVisual
+    val iconSize = if (quiet) HanppieTheme.sizes.toolbarCompactIcon else HanppieTheme.sizes.toolbarIcon
     val tagged = if (tag == null) modifier else modifier.testTag(tag)
-    IconButton(
-        onClick = onClick,
-        enabled = enabled,
-        cornerRadius = 14.dp,
-        modifier = tagged.size(48.dp).semantics {
-            contentDescription = label
-            role = Role.Button
-            if (!enabled) disabled()
-        },
-        backgroundColor = background.copy(alpha = if (enabled) 1f else .35f),
+    Box(
+        modifier = tagged.size(HanppieTheme.sizes.touchTarget)
+            .clip(HanppieTheme.shapes.iconButton)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+                if (!enabled) disabled()
+            },
+        contentAlignment = Alignment.Center,
     ) {
-        WorkbenchIcon(glyph, ink)
+        Box(
+            Modifier.size(visualSize)
+                .clip(HanppieTheme.shapes.iconButton)
+                .background(if (background == Color.Transparent) Color.Transparent else background.copy(alpha = if (enabled) 1f else .35f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            WorkbenchIcon(glyph, ink, Modifier.size(iconSize))
+        }
     }
 }
 /**

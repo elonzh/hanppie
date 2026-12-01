@@ -109,11 +109,14 @@ internal fun RobotArmPage(model: ConsoleController, modifier: Modifier = Modifie
     }
     val colors = MiuixTheme.colorScheme
     Column(modifier.fillMaxSize().background(colors.background).testTag("arm-page")) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            WorkbenchIconButton(tr(Res.string.back), WorkbenchGlyph.BACK, onClick = onBack, tag = "arm-back")
-            Text(tr(Res.string.arm_title), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        }
+        cn.elonzh.hanppie.ui.design.WorkbenchTopBar(
+            title = tr(Res.string.arm_title),
+            modifier = Modifier.padding(horizontal = 12.dp),
+            compact = true,
+            onBack = onBack,
+            backLabel = tr(Res.string.back),
+            backTag = "arm-back",
+        )
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("arm-scroll"),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = HanppieDesignTokens.PageMaxWidth).fillMaxWidth().padding(HanppieDesignTokens.PagePaddingCompact),

@@ -36,7 +36,9 @@ class PhoneUiTest {
         rule.onNodeWithText("新脚本 · 未保存").assertExists()
         screenshot("script-keyboard")
         rule.runOnUiThread { rule.activity.window.insetsController?.hide(android.view.WindowInsets.Type.ime()) }
-        rule.onNodeWithContentDescription("诊断").performClick()
+        rule.onNodeWithContentDescription("设置").performClick()
+        rule.onNodeWithTag("settings-category-about").performScrollTo().performClick()
+        rule.onNodeWithTag("about-diagnostics").performClick()
         rule.onNodeWithText("暂无记录").assertIsDisplayed()
         screenshot("diagnostics")
         rule.onNodeWithContentDescription("对话").performClick()

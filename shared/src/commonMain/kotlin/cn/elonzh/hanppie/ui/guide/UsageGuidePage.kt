@@ -20,6 +20,7 @@ import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.design.WorkbenchIconButton
+import cn.elonzh.hanppie.ui.design.WorkbenchTopBar
 import cn.elonzh.hanppie.ui.i18n.tr
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
@@ -36,14 +37,19 @@ internal fun UsageGuidePage(
 ) {
     Column(modifier.fillMaxSize().testTag("usage-guide-page"), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                WorkbenchIconButton(tr(if (topic == null) Res.string.back else Res.string.guide_index), WorkbenchGlyph.BACK,
-                    { if (topic == null) onBack() else onSelect(null) }, tag = "usage-guide-back")
-                Text(tr(topic?.title ?: Res.string.guide_title), Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                if (topic != null && stepIndex > 0) WorkbenchIconButton(tr(Res.string.guide_restart), WorkbenchGlyph.REFRESH,
-                    { onStep(0) }, tag = "usage-guide-restart")
-            }
+            WorkbenchTopBar(
+                title = tr(topic?.title ?: Res.string.guide_title),
+                compact = true,
+                onBack = { if (topic == null) onBack() else onSelect(null) },
+                backLabel = tr(if (topic == null) Res.string.back else Res.string.guide_index),
+                backTag = "usage-guide-back",
+                actions = {
+                    if (topic != null && stepIndex > 0) {
+                        WorkbenchIconButton(tr(Res.string.guide_restart), WorkbenchGlyph.REFRESH,
+                            { onStep(0) }, quiet = true, tag = "usage-guide-restart")
+                    }
+                },
+            )
             key(topic, stepIndex) {
                 val scroll = rememberScrollState()
                 val scope = rememberCoroutineScope()

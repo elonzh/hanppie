@@ -28,9 +28,14 @@ internal fun AimInputControls(input: GimbalAimInput, state: AimInputState, enabl
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Button(onToggle,
             Modifier.heightIn(min = 48.dp).testTag("aim-gyro-toggle").semantics { selected = state.active },
-            enabled = enabled, colors = if (state.active) ButtonDefaults.buttonColorsPrimary()
-            else ButtonDefaults.buttonColors(color = HanppieDesignTokens.RemoteHudSurface, contentColor = HanppieDesignTokens.RemoteHudContent)) {
-            Text(tr(if (state.active) Res.string.aim_gyro_stop else Res.string.aim_gyro_start), fontSize = 14.sp)
+            enabled = enabled,
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = if (state.active) ButtonDefaults.buttonColorsPrimary()
+            else ButtonDefaults.buttonColors(
+                color = HanppieDesignTokens.RemoteHudSurface.copy(alpha = HanppieDesignTokens.RemoteHudAlpha),
+                contentColor = HanppieDesignTokens.RemoteHudContent,
+            )) {
+            Text(tr(if (state.active) Res.string.aim_gyro_stop else Res.string.aim_gyro_start), fontSize = 13.sp)
         }
         val label = when {
             state.problem != null -> when (state.problem) {

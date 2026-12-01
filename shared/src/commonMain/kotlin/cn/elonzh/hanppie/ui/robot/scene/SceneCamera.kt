@@ -9,6 +9,7 @@ internal data class SceneCameraPose(val eye: Position, val target: Position, val
 internal fun sceneCamera(
     azimuth: Float, elevation: Float, distance: Float, focus: Float,
     progress: Float, yaw: Float, pitch: Float, chassisYaw: Float, appearance: RobotAppearance,
+    aspect: Float = 16f / 9f,
 ): SceneCameraPose {
     fun radians(value: Float) = value * PI.toFloat() / 180f
     fun mix(a: Position, b: Position, t: Float) = Position(
@@ -17,12 +18,19 @@ internal fun sceneCamera(
         val a = radians(-angle)
         return Position(point.x * cos(a) + point.z * sin(a), point.y, -point.x * sin(a) + point.z * cos(a))
     }
+    val portraitBlend = if (aspect < 1f) ((1f - aspect.coerceIn(0.42f, 1f)) / 0.58f).coerceIn(0f, 1f) else 0f
+    val effectiveDistance = (distance * (1f + 0.25f * portraitBlend)).coerceAtMost(3.9f)
+    val baseFov = 35.0 + 15.0 * portraitBlend
     val a = radians(azimuth)
     val e = radians(elevation)
-    val target = Position(-focus * distance * cos(a), .48f, focus * distance * sin(a))
-    val eye = Position(target.x + distance * cos(e) * sin(a), target.y + distance * sin(e), target.z + distance * cos(e) * cos(a))
+    val target = Position(-focus * effectiveDistance * cos(a), .48f, focus * effectiveDistance * sin(a))
+    val eye = Position(
+        target.x + effectiveDistance * cos(e) * sin(a),
+        target.y + effectiveDistance * sin(e),
+        target.z + effectiveDistance * cos(e) * cos(a),
+    )
     val t = progress.coerceIn(0f, 1f)
-    if (t == 0f) return SceneCameraPose(eye, target, 35.0)
+    if (t == 0f) return SceneCameraPose(eye, target, baseFov)
     val turret = appearance == RobotAppearance.TURRET
     val p = radians(if (turret) pitch else 0f)
     // Original camera and pitch pivot, in the model's display coordinates.
@@ -34,7 +42,7 @@ internal fun sceneCamera(
     val end = Position(lens.x + forward.x * .08f, lens.y + forward.y * .08f, lens.z + forward.z * .08f)
     // First orbit above and behind the robot, then advance along its viewing direction.
     val orbitAngle = radians(azimuth + (nearestYaw(azimuth, 180f - chassisYaw - if (turret) yaw else 0f) - azimuth) * (t / .58f).coerceAtMost(1f))
-    val orbitEye = Position(sin(orbitAngle) * distance, eye.y + .35f * sin(t * PI.toFloat()), cos(orbitAngle) * distance)
+    val orbitEye = Position(sin(orbitAngle) * effectiveDistance, eye.y + .35f * sin(t * PI.toFloat()), cos(orbitAngle) * effectiveDistance)
     val cameraEye = if (t < .58f) mix(eye, orbitEye, (t / .20f).coerceAtMost(1f)) else {
         val u = (t - .58f) / .42f
         val q0 = mix(orbitEye, approach, u)
@@ -42,5 +50,5 @@ internal fun sceneCamera(
         mix(q0, q1, u)
     }
     val viewTarget = Position(lens.x + forward.x * 2f, lens.y + forward.y * 2f, lens.z + forward.z * 2f)
-    return SceneCameraPose(cameraEye, mix(target, viewTarget, ((t - .45f) / .55f).coerceIn(0f, 1f)), 35.0 + 25.0 * t)
+    return SceneCameraPose(cameraEye, mix(target, viewTarget, ((t - .45f) / .55f).coerceIn(0f, 1f)), baseFov + (60.0 - baseFov) * t)
 }

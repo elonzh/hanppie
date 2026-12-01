@@ -30,19 +30,38 @@ import cn.elonzh.hanppie.ui.app.PlatformBackHandler
 import cn.elonzh.hanppie.ui.design.WorkbenchIconButton
 import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.ui.app.ConsoleController
+import cn.elonzh.hanppie.ui.app.ConsoleState
+import cn.elonzh.hanppie.ui.design.HanppieTheme
 import cn.elonzh.hanppie.ui.design.WorkbenchDialog
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
+import cn.elonzh.hanppie.ui.design.WorkbenchTopBar
 import cn.elonzh.hanppie.ui.i18n.Localization
 import cn.elonzh.hanppie.ui.i18n.tr
+import cn.elonzh.hanppie.ui.robot.device.ConnectionStatusChip
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun SettingsPage(model: ConsoleController, modifier: Modifier = Modifier, onSpeechSettings: (() -> Unit)? = null,
-    onAlbum: (() -> Unit)? = null, onWifi: (() -> Unit)? = null, showRobotMaintenance: Boolean = false,
-    onAddressing: (() -> Unit)? = null, onCalibration: (() -> Unit)? = null, onFirmware: (() -> Unit)? = null, onArm: (() -> Unit)? = null, onExtensions: (() -> Unit)? = null, onGuide: (() -> Unit)? = null) {
+internal fun SettingsPage(
+    model: ConsoleController,
+    modifier: Modifier = Modifier,
+    onSpeechSettings: (() -> Unit)? = null,
+    onAlbum: (() -> Unit)? = null,
+    onWifi: (() -> Unit)? = null,
+    showRobotMaintenance: Boolean = false,
+    onAddressing: (() -> Unit)? = null,
+    onCalibration: (() -> Unit)? = null,
+    onFirmware: (() -> Unit)? = null,
+    onArm: (() -> Unit)? = null,
+    onExtensions: (() -> Unit)? = null,
+    onGuide: (() -> Unit)? = null,
+    onDiagnostics: (() -> Unit)? = null,
+    connectionState: ConsoleState? = null,
+    onConnectionDetails: (() -> Unit)? = null,
+    compactHeader: Boolean = false,
+) {
     val media by model.mediaSettings.collectAsState()
     val control by model.controlSettings.collectAsState()
     val chat by model.chat.state.collectAsState()
@@ -107,74 +126,140 @@ internal fun SettingsPage(model: ConsoleController, modifier: Modifier = Modifie
         val wide = maxWidth >= categoryWidth + 480.dp * LocalDensity.current.fontScale + 16.dp
         val activeCategory = selectedCategory ?: if (wide) SettingsCategory.GENERAL else null
         val shortWindow = maxHeight < 240.dp
+        val compactHeight = maxHeight < HanppieDesignTokens.CompactHeightBreakpoint
         val backToCategories = { capturing = null; detail = null; selectedCategory = null }
         val backInSettings = { if (detail != null) detail = null else backToCategories() }
         PlatformBackHandler(enabled = (detail != null || !wide && selectedCategory != null) && !confirmDefaults && capturing == null,
             onBack = backInSettings)
         PlatformBackHandler(enabled = capturing != null, onBack = { capturing = null })
-        Row(Modifier.fillMaxSize().padding(bottom = if (shortWindow) 4.dp else 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (wide || activeCategory == null) {
-                Column((if (wide) Modifier.width(categoryWidth) else Modifier.fillMaxWidth()).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SettingsCategory.entries.forEach { category ->
-                            val summary = when (category) {
-                                SettingsCategory.GENERAL -> "${tr(Res.string.language)} · ${appearance.settings.nightMode.label()}"
-                                SettingsCategory.MODEL -> tr(Res.string.settings_model_summary)
-                                SettingsCategory.DISPLAY -> tr(Res.string.display_settings_summary)
-                                SettingsCategory.MEDIA -> "${media.videoResolution.label} · ${media.speakerVolume}%"
-                                SettingsCategory.ROBOT -> tr(Res.string.robot_maintenance_summary)
-                                SettingsCategory.CONTROL -> tr(Res.string.control_settings_summary)
-                                SettingsCategory.LIGHTS -> tr(Res.string.settings_lights_summary)
-                                SettingsCategory.SHORTCUTS -> tr(Res.string.keyboard_shortcuts_summary)
-                                SettingsCategory.ABOUT -> "v${buildInfo.versionName} · ${tr(Res.string.about_summary)}"
-                            }
-                            SettingsCategoryRow(category, summary, wide && activeCategory == category) {
-                                capturing = null
-                                detail = null
-                                model.settingsMessage.value = null
-                                selectedCategory = category
+
+        val showSingleTopBar = when {
+            !wide -> !shortWindow || activeCategory != null
+            else -> connectionState != null || detail != null
+        }
+        val topBarTitle = when {
+            detail != null -> tr(detail!!.title)
+            !wide && activeCategory != null -> tr(activeCategory.title)
+            else -> tr(Res.string.settings)
+        }
+        val topBarBack = if (detail != null || (!wide && activeCategory != null)) backInSettings else null
+        val showSaveInTopBar = !wide && activeCategory?.canSave == true && detail == null
+
+        Column(Modifier.fillMaxSize().padding(bottom = if (shortWindow) 4.dp else if (compactHeight) 8.dp else 16.dp)) {
+            if (showSingleTopBar) {
+                WorkbenchTopBar(
+                    title = topBarTitle,
+                    compact = compactHeader || !wide || compactHeight,
+                    dense = shortWindow,
+                    onBack = topBarBack,
+                    backLabel = tr(Res.string.back),
+                    backTag = "settings-back",
+                    actions = {
+                        if (showSaveInTopBar) {
+                            SettingsSaveAction(
+                                enabled = !settingsBusy && !chat.running,
+                                onClick = model::saveSettings,
+                            )
+                        } else if (connectionState != null && onConnectionDetails != null && topBarBack == null) {
+                            ConnectionStatusChip(connectionState, onClick = onConnectionDetails)
+                        }
+                    },
+                )
+            }
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (wide || activeCategory == null) {
+                    val categoryGroups = listOf(
+                        listOf(SettingsCategory.GENERAL, SettingsCategory.MODEL, SettingsCategory.DISPLAY, SettingsCategory.MEDIA),
+                        listOf(SettingsCategory.ROBOT, SettingsCategory.CONTROL, SettingsCategory.LIGHTS, SettingsCategory.SHORTCUTS),
+                        listOf(SettingsCategory.ABOUT),
+                    )
+                    Column(
+                        (if (wide) Modifier.width(categoryWidth) else Modifier.fillMaxWidth())
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 12.dp),
+                    ) {
+                        categoryGroups.forEach { group ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card),
+                                colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                    group.forEachIndexed { idx, category ->
+                                        val summary = when (category) {
+                                            SettingsCategory.GENERAL -> "${tr(Res.string.language)} · ${appearance.settings.nightMode.label()}"
+                                            SettingsCategory.MODEL -> tr(Res.string.settings_model_summary)
+                                            SettingsCategory.DISPLAY -> tr(Res.string.display_settings_summary)
+                                            SettingsCategory.MEDIA -> "${media.videoResolution.label} · ${media.speakerVolume}%"
+                                            SettingsCategory.ROBOT -> tr(Res.string.robot_maintenance_summary)
+                                            SettingsCategory.CONTROL -> tr(Res.string.control_settings_summary)
+                                            SettingsCategory.LIGHTS -> tr(Res.string.settings_lights_summary)
+                                            SettingsCategory.SHORTCUTS -> tr(Res.string.keyboard_shortcuts_summary)
+                                            SettingsCategory.ABOUT -> "v${buildInfo.versionName} · ${tr(Res.string.about_summary)}"
+                                        }
+                                        if (idx > 0) {
+                                            Box(
+                                                Modifier.fillMaxWidth()
+                                                    .padding(horizontal = 16.dp)
+                                                    .height(1.dp)
+                                                    .background(MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.45f)),
+                                            )
+                                        }
+                                        SettingsCategoryRow(category, summary, wide && activeCategory == category) {
+                                            capturing = null
+                                            detail = null
+                                            model.settingsMessage.value = null
+                                            selectedCategory = category
+                                        }
+                                    }
+                                }
                             }
                         }
-                    }
-                    Button({ confirmDefaults = true }, enabled = !settingsBusy && !chat.running,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .testTag("restore-default-settings")) {
-                        Text(tr(Res.string.restore_defaults))
                     }
                 }
-            }
-            if (activeCategory != null) {
-                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(if (shortWindow) 8.dp else 12.dp)) {
-                    Row(Modifier.widthIn(max = HanppieDesignTokens.SettingsFormMaxWidth).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (!wide || detail != null) WorkbenchIconButton(tr(Res.string.back), WorkbenchGlyph.BACK,
-                            backInSettings, tag = "settings-back")
-                        Text(tr(detail?.title ?: activeCategory.title), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                        if (activeCategory.canSave && detail == null) {
-                            Button(model::saveSettings, colors = ButtonDefaults.buttonColorsPrimary(),
-                                enabled = !settingsBusy && !chat.running,
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("settings-save")) {
-                                Text(tr(Res.string.save_settings))
+                if (activeCategory != null) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(if (shortWindow) 8.dp else 12.dp)) {
+                        if (wide && detail == null) {
+                            Row(
+                                Modifier.widthIn(max = HanppieDesignTokens.SettingsFormMaxWidth).fillMaxWidth()
+                                    .heightIn(min = HanppieTheme.sizes.touchTarget),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    tr(activeCategory.title),
+                                    Modifier.weight(1f),
+                                    style = HanppieTheme.typography.subPageTitleExpanded,
+                                )
+                                if (activeCategory.canSave) {
+                                    SettingsSaveAction(
+                                        enabled = !settingsBusy && !chat.running,
+                                        onClick = model::saveSettings,
+                                    )
+                                }
                             }
                         }
-                    }
-                    key(activeCategory, detail) {
-                        Column(Modifier.weight(1f).widthIn(max = HanppieDesignTokens.SettingsFormMaxWidth).fillMaxWidth().testTag("settings-detail-${activeCategory.id}")
-                            .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (settingsMessage?.resource in listOf(Res.string.settings_load_failed, Res.string.settings_save_failed)) settingsMessage?.let { SettingsNotice(it.resolve(),
-                                error = it.resource == Res.string.settings_load_failed || it.resource == Res.string.settings_save_failed) }
-                            if (detail != null) SettingsDetailContent(model, detail!!, onAlbum) else when (activeCategory) {
-                                SettingsCategory.GENERAL -> GeneralSettingsContent(model, onSpeechSettings)
-                                SettingsCategory.MODEL -> ModelSettingsContent(model)
-                                SettingsCategory.DISPLAY -> DisplaySettingsContent(model) { calibratingReticle = true }
-                                SettingsCategory.MEDIA -> MediaSettingsContent(model, { detail = SettingsDetail.CAMERA }, { detail = SettingsDetail.AUDIO })
-                                SettingsCategory.ROBOT -> RobotMaintenanceContent(model, { detail = it }, onWifi, onAddressing, onCalibration, onFirmware, onArm, onExtensions)
-                                SettingsCategory.CONTROL -> ControlSettingsContent(model) { detail = SettingsDetail.MOTION }
-                                SettingsCategory.LIGHTS -> LightsSettingsContent(model)
-                                SettingsCategory.SHORTCUTS -> ShortcutsSettingsContent(model, capturing) { capturing = it; shortcutFocus.requestFocus() }
-                                SettingsCategory.ABOUT -> AboutSettingsContent(buildInfo = buildInfo, onGuide = onGuide)
+                        key(activeCategory, detail) {
+                            Column(Modifier.weight(1f).widthIn(max = HanppieDesignTokens.SettingsFormMaxWidth).fillMaxWidth().testTag("settings-detail-${activeCategory.id}")
+                                .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (settingsMessage?.resource in listOf(Res.string.settings_load_failed, Res.string.settings_save_failed)) settingsMessage?.let { SettingsNotice(it.resolve(),
+                                    error = it.resource == Res.string.settings_load_failed || it.resource == Res.string.settings_save_failed) }
+                                if (detail != null) SettingsDetailContent(model, detail!!, onAlbum) else when (activeCategory) {
+                                    SettingsCategory.GENERAL -> GeneralSettingsContent(
+                                        model = model,
+                                        onSpeechSettings = onSpeechSettings,
+                                        onRestoreDefaults = { confirmDefaults = true },
+                                        restoreDefaultsEnabled = !settingsBusy && !chat.running,
+                                    )
+                                    SettingsCategory.MODEL -> ModelSettingsContent(model)
+                                    SettingsCategory.DISPLAY -> DisplaySettingsContent(model) { calibratingReticle = true }
+                                    SettingsCategory.MEDIA -> MediaSettingsContent(model, { detail = SettingsDetail.CAMERA }, { detail = SettingsDetail.AUDIO })
+                                    SettingsCategory.ROBOT -> RobotMaintenanceContent(model, { detail = it }, onWifi, onAddressing, onCalibration, onFirmware, onArm, onExtensions)
+                                    SettingsCategory.CONTROL -> ControlSettingsContent(model) { detail = SettingsDetail.MOTION }
+                                    SettingsCategory.LIGHTS -> LightsSettingsContent(model)
+                                    SettingsCategory.SHORTCUTS -> ShortcutsSettingsContent(model, capturing) { capturing = it; shortcutFocus.requestFocus() }
+                                    SettingsCategory.ABOUT -> AboutSettingsContent(buildInfo = buildInfo, onGuide = onGuide, onDiagnostics = onDiagnostics)
+                                }
                             }
                         }
                     }
@@ -205,17 +290,47 @@ private enum class SettingsCategory(
 }
 
 @Composable
+private fun SettingsSaveAction(enabled: Boolean, onClick: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    val background = if (enabled) colors.primary else colors.disabledPrimaryButton
+    val content = if (enabled) colors.onPrimary else colors.disabledOnPrimaryButton
+    Box(
+        Modifier.heightIn(min = HanppieTheme.sizes.touchTarget)
+            .testTag("settings-save")
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.height(HanppieTheme.sizes.toolbarVisual)
+                .clip(HanppieTheme.shapes.pill)
+                .background(background)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                tr(Res.string.save_settings),
+                style = HanppieTheme.typography.bodySecondary,
+                fontWeight = FontWeight.Medium,
+                color = content,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SettingsCategoryRow(category: SettingsCategory, summary: String, selected: Boolean, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().testTag("settings-category-${category.id}")
-        .clip(RoundedCornerShape(HanppieDesignTokens.ControlRadius))
         .background(if (selected) MiuixTheme.colorScheme.secondaryContainer else Color.Transparent)
         .semantics { this.selected = selected }
-        .clickable(role = Role.Button, onClick = onClick).heightIn(min = 64.dp).padding(12.dp),
+        .clickable(role = Role.Button, onClick = onClick)
+        .heightIn(min = 56.dp)
+        .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            WorkbenchIcon(category.glyph, MiuixTheme.colorScheme.onSurfaceVariantSummary, Modifier.size(22.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(tr(category.title), fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text(summary, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            WorkbenchIcon(category.glyph, MiuixTheme.colorScheme.onSurfaceVariantActions, Modifier.size(20.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(tr(category.title), style = HanppieTheme.typography.cardTitle, color = MiuixTheme.colorScheme.onSurface)
+                Text(summary, style = HanppieTheme.typography.caption, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     minLines = 2, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             Box(Modifier.size(18.dp)) {

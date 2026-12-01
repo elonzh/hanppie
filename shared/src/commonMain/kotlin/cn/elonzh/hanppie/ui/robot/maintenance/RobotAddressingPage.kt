@@ -129,10 +129,15 @@ internal fun RobotAddressingPage(model: ConsoleController, modifier: Modifier = 
         }
     }
     Column(modifier.fillMaxSize().testTag("robot-addressing-page"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().testTag("addressing-header"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            WorkbenchIconButton(tr(Res.string.back), WorkbenchGlyph.BACK, onBack, enabled = !ui.ending, tag = "addressing-back")
-            Text(tr(Res.string.addressing_title), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        }
+        cn.elonzh.hanppie.ui.design.WorkbenchTopBar(
+            title = tr(Res.string.addressing_title),
+            modifier = Modifier.testTag("addressing-header"),
+            compact = true,
+            onBack = onBack,
+            backLabel = tr(Res.string.back),
+            backEnabled = !ui.ending,
+            backTag = "addressing-back",
+        )
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("addressing-body"),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!task.blocksControl && ui.recovery == null) task.problem?.let { Text(tr(addressingProblemText(it)),

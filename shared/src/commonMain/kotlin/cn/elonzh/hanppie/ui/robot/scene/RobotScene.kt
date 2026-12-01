@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -212,58 +213,61 @@ private fun RobotSceneRenderer(
         animateFloatAsState(target, tween(100)).value
     }
     val entry = LocalSceneEntryProgress.current
-    val cameraPose = sceneCamera(azimuth, elevation, distance, horizontalFocus, entry, yaw, pitch, chassisYaw, state.appearance)
-    SideEffect {
-        camera.target = cameraPose.target
-        camera.eye = cameraPose.eye
-        camera.projection = Projection.Perspective(fovDegrees = cameraPose.fov, near = .025, far = 180.0)
-    }
-    val environment = rememberKTXEnvironment(engine = engine, initialIntensity = 30_000f,
-        onError = { onError() }) { Res.readBytes("files/scene/studio-ibl.ktx") }
-    val workshop = rememberGltfAsset(engine = engine, onError = { onError() }) {
-        Res.readBytes("files/models/workshop.glb")
-    }
-    var workshopReady by remember { mutableStateOf(false) }
-    var modelReady by remember(state.appearance) { mutableStateOf(false) }
-    LaunchedEffect(modelReady, workshopReady, environment.indirectLightState.reflections) {
-        if (modelReady && workshopReady && environment.indirectLightState.reflections != null) onReady()
-    }
-    val scene = rememberFilamentScene(engine = engine, indirectLightState = environment.indirectLightState) {
-        GltfInstance(asset = workshop, castShadows = true, onCreate = { workshopReady = true })
-        // Keep soft PCSS shadows without light-space perspective warping.
-        DirectionalLight(direction = Direction(-0.5f, -1f, -0.6f),
-            intensity = LightIntensity.LuminousPower(65_000f),
-            shadow = ShadowConfig(
-                mapSize = when (quality) { cn.elonzh.hanppie.ui.settings.SceneQuality.LOW -> 512; cn.elonzh.hanppie.ui.settings.SceneQuality.MEDIUM -> 1024; else -> 2048 },
-                normalBias = 0.005f,
-                shadowFar = 8f,
-                lispsm = false,
-                bulbRadius = 1.5f
-            )
-        )
-        PointLight(position = Position(2f, 1.5f, 2f), color = LinearColor(.85f, .92f, 1f),
-            intensity = LightIntensity.LuminousPower(12_000f), falloff = 8f)
-        key(state.appearance) {
-            val asset = rememberGltfAsset(engine = engine, onError = { onError() }) {
-                Res.readBytes("files/models/${state.appearance.asset}.glb")
-            }
-            val halfHeading = -chassisYaw * PI.toFloat() / 360f
-            GltfInstance(asset = asset, rotation = Rotation(0f, sin(halfHeading), 0f, cos(halfHeading)), castShadows = true, onCreate = {
-                modelReady = true
-            }, onUpdate = {
-                if (state.appearance == RobotAppearance.TURRET) {
-                    // Independent pose curves authored with the GLB. No automatic animation playback.
-                    instance.animator.applyAnimation(0, ((yaw % 360f) + 360f) / 90f)
-                    instance.animator.applyAnimation(1, (pitch + 180f) / 90f)
-                }
-                val wheelOffset = if (state.appearance == RobotAppearance.TURRET) 2 else 0
-                wheels.forEachIndexed { index, angle -> instance.animator.applyAnimation(wheelOffset + index, ((angle % 360f + 360f) % 360f) / 90f) }
-                instance.animator.updateBoneMatrices()
-            })
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val aspect = if (maxHeight > 0.dp) maxWidth / maxHeight else 16f / 9f
+        val cameraPose = sceneCamera(azimuth, elevation, distance, horizontalFocus, entry, yaw, pitch, chassisYaw, state.appearance, aspect)
+        SideEffect {
+            camera.target = cameraPose.target
+            camera.eye = cameraPose.eye
+            camera.projection = Projection.Perspective(fovDegrees = cameraPose.fov, near = .025, far = 180.0)
         }
+        val environment = rememberKTXEnvironment(engine = engine, initialIntensity = 30_000f,
+            onError = { onError() }) { Res.readBytes("files/scene/studio-ibl.ktx") }
+        val workshop = rememberGltfAsset(engine = engine, onError = { onError() }) {
+            Res.readBytes("files/models/workshop.glb")
+        }
+        var workshopReady by remember { mutableStateOf(false) }
+        var modelReady by remember(state.appearance) { mutableStateOf(false) }
+        LaunchedEffect(modelReady, workshopReady, environment.indirectLightState.reflections) {
+            if (modelReady && workshopReady && environment.indirectLightState.reflections != null) onReady()
+        }
+        val scene = rememberFilamentScene(engine = engine, indirectLightState = environment.indirectLightState) {
+            GltfInstance(asset = workshop, castShadows = true, onCreate = { workshopReady = true })
+            // Keep soft PCSS shadows without light-space perspective warping.
+            DirectionalLight(direction = Direction(-0.5f, -1f, -0.6f),
+                intensity = LightIntensity.LuminousPower(65_000f),
+                shadow = ShadowConfig(
+                    mapSize = when (quality) { cn.elonzh.hanppie.ui.settings.SceneQuality.LOW -> 512; cn.elonzh.hanppie.ui.settings.SceneQuality.MEDIUM -> 1024; else -> 2048 },
+                    normalBias = 0.005f,
+                    shadowFar = 8f,
+                    lispsm = false,
+                    bulbRadius = 1.5f
+                )
+            )
+            PointLight(position = Position(2f, 1.5f, 2f), color = LinearColor(.85f, .92f, 1f),
+                intensity = LightIntensity.LuminousPower(12_000f), falloff = 8f)
+            key(state.appearance) {
+                val asset = rememberGltfAsset(engine = engine, onError = { onError() }) {
+                    Res.readBytes("files/models/${state.appearance.asset}.glb")
+                }
+                val halfHeading = -chassisYaw * PI.toFloat() / 360f
+                GltfInstance(asset = asset, rotation = Rotation(0f, sin(halfHeading), 0f, cos(halfHeading)), castShadows = true, onCreate = {
+                    modelReady = true
+                }, onUpdate = {
+                    if (state.appearance == RobotAppearance.TURRET) {
+                        // Independent pose curves authored with the GLB. No automatic animation playback.
+                        instance.animator.applyAnimation(0, ((yaw % 360f) + 360f) / 90f)
+                        instance.animator.applyAnimation(1, (pitch + 180f) / 90f)
+                    }
+                    val wheelOffset = if (state.appearance == RobotAppearance.TURRET) 2 else 0
+                    wheels.forEachIndexed { index, angle -> instance.animator.applyAnimation(wheelOffset + index, ((angle % 360f + 360f) % 360f) / 90f) }
+                    instance.animator.updateBoneMatrices()
+                })
+            }
+        }
+        // Alpha-capable surfaces use TextureView on Android, preserving Compose clipping and transitions.
+        FilamentView(scene = scene, cameraState = camera, modifier = Modifier.fillMaxSize(), transparent = LocalRobotSceneTransparency.current, screenSpaceRefractionEnabled = true, shadows = Shadows.Pcss(),
+            postProcessing = PostProcessing(antiAliasing = AntiAliasing(fxaaEnabled = true, msaaEnabled = quality == cn.elonzh.hanppie.ui.settings.SceneQuality.HIGH),
+                ambientOcclusion = if (quality == cn.elonzh.hanppie.ui.settings.SceneQuality.LOW) null else AmbientOcclusion()))
     }
-    // Alpha-capable surfaces use TextureView on Android, preserving Compose clipping and transitions.
-    FilamentView(scene = scene, cameraState = camera, modifier = Modifier.fillMaxSize(), transparent = LocalRobotSceneTransparency.current, screenSpaceRefractionEnabled = true, shadows = Shadows.Pcss(),
-        postProcessing = PostProcessing(antiAliasing = AntiAliasing(fxaaEnabled = true, msaaEnabled = quality == cn.elonzh.hanppie.ui.settings.SceneQuality.HIGH),
-            ambientOcclusion = if (quality == cn.elonzh.hanppie.ui.settings.SceneQuality.LOW) null else AmbientOcclusion()))
 }

@@ -27,6 +27,7 @@ import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.ui.app.HanppieBuildInfo
 import cn.elonzh.hanppie.ui.app.getPlatformBuildInfo
 import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
+import cn.elonzh.hanppie.ui.design.HanppieTheme
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.i18n.tr
@@ -44,6 +45,7 @@ internal fun AboutSettingsContent(
     modifier: Modifier = Modifier,
     buildInfo: HanppieBuildInfo = remember { getPlatformBuildInfo() },
     onGuide: (() -> Unit)? = null,
+    onDiagnostics: (() -> Unit)? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     val clipboardManager = LocalClipboardManager.current
@@ -54,10 +56,41 @@ internal fun AboutSettingsContent(
         modifier = modifier.fillMaxWidth().testTag("about-settings-content"),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (onGuide != null) Button(onGuide, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("about-user-guide")) {
-            WorkbenchIcon(WorkbenchGlyph.GUIDE)
-            Spacer(Modifier.width(12.dp))
-            Text(tr(Res.string.guide_title))
+        if (onGuide != null || onDiagnostics != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card),
+                colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    if (onGuide != null) {
+                        AboutEntryRow(
+                            title = tr(Res.string.guide_title),
+                            summary = tr(Res.string.about_guide_summary),
+                            glyph = WorkbenchGlyph.GUIDE,
+                            tag = "about-user-guide",
+                            onClick = onGuide,
+                        )
+                    }
+                    if (onGuide != null && onDiagnostics != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .height(1.dp)
+                                .background(MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.5f)),
+                        )
+                    }
+                    if (onDiagnostics != null) {
+                        AboutEntryRow(
+                            title = tr(Res.string.debug),
+                            summary = tr(Res.string.about_diagnostics_summary),
+                            glyph = WorkbenchGlyph.ACTIVITY,
+                            tag = "about-diagnostics",
+                            onClick = onDiagnostics,
+                        )
+                    }
+                }
+            }
         }
         // 1. Hero Brand Card
         Card(
@@ -251,6 +284,39 @@ internal fun AboutSettingsContent(
 }
 
 @Composable
+private fun AboutEntryRow(
+    title: String,
+    summary: String,
+    glyph: WorkbenchGlyph,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .testTag(tag)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        WorkbenchIcon(glyph, MiuixTheme.colorScheme.onSurfaceVariantActions, Modifier.size(20.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = HanppieTheme.typography.cardTitle, color = MiuixTheme.colorScheme.onSurface)
+            Text(
+                summary,
+                style = HanppieTheme.typography.caption,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        WorkbenchIcon(WorkbenchGlyph.CHEVRON_RIGHT, MiuixTheme.colorScheme.onSurfaceVariantSummary, Modifier.size(18.dp))
+    }
+}
+
+@Composable
 private fun AboutInfoRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
@@ -259,12 +325,12 @@ private fun AboutInfoRow(label: String, value: String) {
     ) {
         Text(
             text = label,
-            fontSize = 13.sp,
+            style = HanppieTheme.typography.bodySecondary,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
         Text(
             text = value,
-            fontSize = 13.sp,
+            style = HanppieTheme.typography.bodySecondary,
             fontWeight = FontWeight.Medium,
             color = MiuixTheme.colorScheme.onSurface,
             textAlign = TextAlign.End,

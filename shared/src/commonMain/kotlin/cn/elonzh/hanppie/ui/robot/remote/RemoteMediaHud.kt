@@ -11,9 +11,14 @@ import cn.elonzh.hanppie.ui.i18n.tr
 
 /** Media actions belong to the interactive cockpit, above its full-window input surface. */
 @Composable
-internal fun RemoteMediaHud(controls: RemoteMediaController, enabled: Boolean, modifier: Modifier = Modifier) {
+internal fun RemoteMediaHud(
+    controls: RemoteMediaController,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    spacing: androidx.compose.ui.unit.Dp = 8.dp,
+) {
     val media by controls.state.collectAsState()
-    Row(modifier.testTag("remote-media-hud"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(modifier.testTag("remote-media-hud"), horizontalArrangement = Arrangement.spacedBy(spacing)) {
         HudIconButton(tr(if (media.playing) Res.string.stop_video else Res.string.start_video),
             if (media.playing) WorkbenchGlyph.VIDEO else WorkbenchGlyph.VIDEO_OFF,
             enabled && !media.saving, modifier = Modifier.testTag("remote-video-toggle"), action = controls::toggleVideo)
