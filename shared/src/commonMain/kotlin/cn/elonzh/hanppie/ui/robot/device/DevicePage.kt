@@ -212,22 +212,14 @@ private fun HeroIdentityAndAction(
         )
 
         if (summaryText != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start),
-            ) {
-                if (actionPhase == HomeActionPhase.CONNECTING && LocalHomeAmbientMotion.current) {
-                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                }
-                Text(
-                    text = summaryText,
-                    style = HanppieTheme.typography.bodySecondary,
-                    color = if (isErrorSummary) colors.error else colors.onSurfaceVariantSummary,
-                    textAlign = textAlign,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                text = summaryText,
+                style = HanppieTheme.typography.bodySecondary,
+                color = if (isErrorSummary) colors.error else colors.onSurfaceVariantSummary,
+                textAlign = textAlign,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
         Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
