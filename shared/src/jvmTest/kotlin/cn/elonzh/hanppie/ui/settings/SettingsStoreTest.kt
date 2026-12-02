@@ -21,7 +21,6 @@ class SettingsStoreTest {
         override suspend fun saveLanguage(language: String) = Unit
         override suspend fun saveAppearance(appearance: AppearanceSettings) = Unit
         override suspend fun saveWindowPosition(position: SavedWindowPosition) = Unit
-        override suspend fun saveSpeechService(service: String) = Unit
     }
 
     @Test fun olderSettingsUseDefaultControlSensitivity() {
@@ -89,7 +88,6 @@ class SettingsStoreTest {
             store.save(expected)
             store.saveLanguage("en")
             store.saveAppearance(AppearanceSettings(NightMode.DARK))
-            store.saveSpeechService("test.service/.Recognizer")
             store.saveWindowPosition(SavedWindowPosition(-320f, 72f))
             val connection = ConnectionPreferences(
                 appId = "ABCDEF12",
@@ -100,7 +98,7 @@ class SettingsStoreTest {
             store.saveConnection(connection)
 
             assertEquals(expected, store.load())
-            assertEquals(UiPreferences("en", AppearanceSettings(NightMode.DARK), "test.service/.Recognizer", SavedWindowPosition(-320f, 72f)), store.loadUi())
+            assertEquals(UiPreferences("en", AppearanceSettings(NightMode.DARK), SavedWindowPosition(-320f, 72f)), store.loadUi())
             for (language in listOf("zh", "en", "system")) {
                 store.saveLanguage(language)
                 assertEquals(language, store.loadUi().language)
@@ -110,7 +108,7 @@ class SettingsStoreTest {
                 assertEquals("system", store.loadUi().language)
                 // Exercise preferences written by the removed catalogs, not a second settings store.
                 dataStore.edit { it[stringPreferencesKey("language")] = language }
-                assertEquals(UiPreferences("system", AppearanceSettings(NightMode.DARK), "test.service/.Recognizer", SavedWindowPosition(-320f, 72f)), store.loadUi())
+                assertEquals(UiPreferences("system", AppearanceSettings(NightMode.DARK), SavedWindowPosition(-320f, 72f)), store.loadUi())
             }
             assertEquals(expected, store.load())
             assertEquals(connection.copy(appId = "abcdef12", robots = listOf(connection.robots.single().copy(appId = "abcdef12"))), store.loadConnection())

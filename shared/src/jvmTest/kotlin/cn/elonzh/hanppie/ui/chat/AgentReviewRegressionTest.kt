@@ -31,8 +31,6 @@ import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.scripts.StoredScript
 import cn.elonzh.hanppie.ui.settings.ModelProviderPreset
 import cn.elonzh.hanppie.ui.settings.ModelSettings
-import cn.elonzh.hanppie.ui.speech.SpeechInput
-import cn.elonzh.hanppie.ui.speech.SpeechInputState
 import java.nio.file.Files
 import kotlin.test.*
 import kotlinx.coroutines.CompletableDeferred
@@ -273,44 +271,24 @@ class AgentReviewRegressionTest {
     }
 
     @Test
-    fun deleteConversationConfirmsAndSpeechDictationCancelsOnSessionSwitch() = runDesktopComposeUiTest(width = 1000, height = 700) {
+    fun deleteConversationConfirmsBeforeDeletion() = runDesktopComposeUiTest(width = 1000, height = 700) {
         Localization.initialize("en", "en")
         val history = TestSessionHistory()
         val s1 = runBlocking { history.create("First chat") }
         val s2 = runBlocking { history.create("Second chat") }
-        var cancelCalls = 0
-        val speech = object : SpeechInput {
-            override val state = MutableStateFlow(SpeechInputState())
-            override fun start() { state.value = state.value.copy(active = true, processing = false) }
-            override fun finish() { state.value = state.value.copy(processing = true) }
-            override fun cancel() { cancelCalls++; state.value = state.value.copy(active = false, processing = false) }
-            override fun consumeResult() { state.value = state.value.copy(result = "") }
-            override fun dismissError() { state.value = state.value.copy(error = null) }
-            override fun close() = cancel()
-        }
-        val model = testConsoleModel(sessionHistory = history, voiceInput = speech)
+        val model = testConsoleModel(sessionHistory = history)
         try {
             setContent {
                 TestWorkbenchTheme {
-                    ChatPage(model, Modifier.fillMaxSize(), onVoiceInput = { speech.start() })
+                    ChatPage(model, Modifier.fillMaxSize())
                 }
             }
             waitUntil(timeoutMillis = 5_000) { model.chat.state.value.ready && model.chat.state.value.sessions.size == 2 }
             val initialId = model.chat.state.value.sessionId
             val other = if (initialId == s1.id) s2 else s1
 
-            // Start voice dictation in initial session, then switch conversation -> dictation must cancel and late result discarded.
-            onNodeWithTag("voice-input").performClick()
-            waitForIdle()
-            assertTrue(speech.state.value.active)
-
             onNodeWithText(other.title).performClick()
             waitUntil(timeoutMillis = 5_000) { model.chat.state.value.sessionId == other.id }
-            assertTrue(cancelCalls >= 1, "Switching conversations must cancel active speech dictation")
-
-            runOnUiThread { speech.state.value = speech.state.value.copy(result = "stale dictation", resultId = 1) }
-            waitForIdle()
-            assertEquals("", model.chat.state.value.draft, "Stale dictation result from prior session must not leak into new session")
 
             // Deleting a conversation must show confirmation dialog first.
             onAllNodesWithContentDescription(tr(Res.string.conversation_actions)).onFirst().performClick()
@@ -412,7 +390,7 @@ class AgentReviewRegressionTest {
     }
 
     @Test
-    fun unsentNewChatDraftSurvivesViewingActiveRunAndDictationRejectsStaleGeneration(): Unit = runBlocking {
+    fun unsentNewChatDraftSurvivesViewingActiveRun(): Unit = runBlocking {
         val gate = CompletableDeferred<Unit>()
         val history = TestSessionHistory()
         val sessionA = history.create("运行中对话")
@@ -434,8 +412,7 @@ class AgentReviewRegressionTest {
 
             // Start drafting a new conversation while A runs, then jump back to A, then return to new draft.
             assertTrue(agent.newSession())
-            val draftState = withTimeout(5_000) { agent.state.first { it.sessionId == null } }
-            val originalGen = draftState.draftGeneration
+            withTimeout(5_000) { agent.state.first { it.sessionId == null } }
             agent.updateDraft("未发送的新草稿")
             assertEquals("未发送的新草稿", agent.state.value.draft)
 
@@ -445,12 +422,6 @@ class AgentReviewRegressionTest {
             assertTrue(agent.newSession())
             val returned = withTimeout(5_000) { agent.state.first { it.sessionId == null } }
             assertEquals("未发送的新草稿", returned.draft, "Unsent new-chat draft must survive viewing the active run")
-            // Stale dictation generation captured before switching away must be rejected.
-            assertFalse(agent.acceptDictation(null, originalGen, "过期的语音识别"))
-            assertEquals("未发送的新草稿", agent.state.value.draft)
-            // Current generation is accepted.
-            assertTrue(agent.acceptDictation(null, returned.draftGeneration, "有效语音"))
-            assertEquals("未发送的新草稿\n有效语音", agent.state.value.draft)
 
             gate.complete(Unit)
             withTimeout(5_000) { agent.state.first { !it.running } }

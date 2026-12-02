@@ -102,8 +102,6 @@ import cn.elonzh.hanppie.ui.settings.ModelSettings
 import cn.elonzh.hanppie.ui.settings.NightMode
 import cn.elonzh.hanppie.ui.settings.SettingsDropdown
 import cn.elonzh.hanppie.ui.settings.SettingsPage
-import cn.elonzh.hanppie.ui.speech.SpeechInput
-import cn.elonzh.hanppie.ui.speech.SpeechInputState
 import kotlinx.serialization.json.Json
 import org.junit.Before
 import org.junit.Rule
@@ -296,40 +294,6 @@ class ConsoleUiTest {
             rule.onNodeWithTag("remote-surface").performKeyInput { keyUp(androidx.compose.ui.input.key.Key.DirectionRight) }
             rule.waitUntil(3000) { model.remoteInput.value.all { it == 0.0 } }
             snapshot("desktop-game-controls")
-        } finally { model.close() }
-    }
-
-    @Test fun voiceRecognitionFillsDraftAndStopsOnNavigation() {
-        val input = object : SpeechInput {
-            override val state = kotlinx.coroutines.flow.MutableStateFlow(SpeechInputState())
-            override fun start() { state.value = state.value.copy(active = true) }
-            override fun finish() { state.value = state.value.copy(active = false, result = "看看连接状态", resultId = 1) }
-            override fun cancel() { state.value = state.value.copy(active = false) }
-            override fun consumeResult() { state.value = state.value.copy(result = "") }
-            override fun dismissError() { state.value = state.value.copy(error = null) }
-            override fun close() { cancel() }
-        }
-        val model = testConsoleModel(input)
-        try {
-            rule.setContent { WorkbenchTheme {
-                Box(Modifier.requiredSize(393.dp, 740.dp)) {
-                    Console(model, mutableStateOf(EditorDocument()), onVoiceInput = input::start)
-                }
-            } }
-            rule.onNodeWithContentDescription("对话").performClick()
-            rule.onNodeWithContentDescription("语音输入").performClick()
-            rule.onNodeWithContentDescription("发送").assertIsNotEnabled()
-            rule.onNodeWithContentDescription("结束录音").performClick()
-            rule.waitUntil { rule.onAllNodesWithText("看看连接状态").fetchSemanticsNodes().isNotEmpty() }
-            assertTrue(model.chat.state.value.lines.isEmpty())
-            rule.runOnIdle { model.chat.state.value = model.chat.state.value.copy(
-                replyRevision = 1, lastReply = "目前未连接机器人。", lines = listOf(ChatLine(ChatRole.ASSISTANT, "目前未连接机器人。"))) }
-            rule.waitUntil(5000) { rule.onAllNodesWithText("目前未连接机器人。").fetchSemanticsNodes().isNotEmpty() }
-            snapshot("phone-chat-voice")
-            rule.onNodeWithContentDescription("设备").performClick()
-            rule.onNodeWithContentDescription("对话").performClick()
-            rule.waitForIdle()
-            assertTrue(!input.state.value.active)
         } finally { model.close() }
     }
 

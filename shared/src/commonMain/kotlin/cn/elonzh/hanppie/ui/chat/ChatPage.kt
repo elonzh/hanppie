@@ -70,55 +70,18 @@ import top.yukonga.miuix.kmp.window.WindowListPopup
 internal fun ChatPage(
     model: ConsoleController,
     modifier: Modifier = Modifier,
-    onVoiceInput: (() -> Unit)? = null,
     onOpenScript: (String) -> Unit = {},
     onSettings: () -> Unit = {},
     historyOpenState: MutableState<Boolean>? = null,
 ) {
     val state by model.chat.state.collectAsState()
     val config by model.modelSettings.collectAsState()
-    val microphone by model.voiceInput.state.collectAsState()
     var composerValue by remember(state.sessionId) { mutableStateOf(TextFieldValue(state.draft)) }
-    var dictationOrigin by remember { mutableStateOf<Pair<String?, Long>?>(null) }
-    DisposableEffect(model) {
-        model.voicePageActive = true
-        onDispose {
-            model.voicePageActive = false
-            dictationOrigin = null
-            model.voiceInput.cancel()
-        }
-    }
     LaunchedEffect(state.sessionId, state.draft) {
         // Collection can lag a local edit; never replace it with an older collected draft.
         val draft = model.chat.state.value.draft
         if (composerValue.text != draft) {
             composerValue = TextFieldValue(draft, TextRange(draft.length))
-        }
-    }
-    LaunchedEffect(microphone.active) {
-        if (microphone.active && dictationOrigin == null) {
-            val current = model.chat.state.value
-            dictationOrigin = current.sessionId to current.draftGeneration
-        }
-    }
-    LaunchedEffect(state.sessionId, state.draftGeneration) {
-        val origin = dictationOrigin
-        val current = state.sessionId to state.draftGeneration
-        if (origin != null && origin != current) {
-            dictationOrigin = null
-            if (microphone.active || microphone.processing) {
-                model.voiceInput.cancel()
-            }
-        }
-    }
-    LaunchedEffect(microphone.resultId) {
-        if (microphone.result.isNotBlank()) {
-            val origin = dictationOrigin
-            if (origin != null) {
-                model.chat.acceptDictation(origin.first, origin.second, microphone.result)
-            }
-            model.voiceInput.consumeResult()
-            dictationOrigin = null
         }
     }
     val focus = LocalFocusManager.current
@@ -135,7 +98,7 @@ internal fun ChatPage(
     fun sendDraft(): Boolean {
         val current = model.chat.state.value
         val message = current.draft
-        if (current.canSend && message.isNotBlank() && !microphone.active) {
+        if (current.canSend && message.isNotBlank()) {
             if (config.apiKey.isBlank()) {
                 focus.clearFocus()
                 keyboard?.hide()
@@ -260,19 +223,9 @@ internal fun ChatPage(
         val inlineHistoryButton = localHistoryControl && !expanded && maxHeight < cn.elonzh.hanppie.ui.design.HanppieDesignTokens.CompactHeightBreakpoint
         val compactHistoryListHeightLimit = (maxHeight - 220.dp).coerceIn(120.dp, 420.dp)
         val switchConversation: (String) -> Unit = { id ->
-            if (id != state.sessionId) {
-                dictationOrigin = null
-                if (microphone.active || microphone.processing) {
-                    model.voiceInput.cancel()
-                }
-            }
             model.chat.openSession(id)
         }
         val startNewConversation: () -> Unit = {
-            dictationOrigin = null
-            if (microphone.active || microphone.processing) {
-                model.voiceInput.cancel()
-            }
             model.chat.newSession()
         }
         if (historyOpen && !expanded) {
@@ -433,22 +386,6 @@ internal fun ChatPage(
                 }
             }
         }
-        microphone.error?.let { error ->
-            Row(Modifier.fillMaxWidth().testTag("voice-input-feedback"), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SelectionContainer(Modifier.weight(1f)) {
-                    Text(error.resolve(), Modifier.heightIn(max = 80.dp).verticalScroll(rememberScrollState())
-                        .testTag("voice-input-error"), color = MiuixTheme.colorScheme.error, fontSize = 13.sp)
-                }
-                Button(model.voiceInput::dismissError, Modifier.heightIn(min = 48.dp).testTag("voice-input-error-close")) {
-                    Text(tr(Res.string.close))
-                }
-            }
-        }
-        if (microphone.active) Text(listOf(tr(if (microphone.processing) Res.string.recognizing else Res.string.listening),
-            microphone.partial).filter { it.isNotBlank() }.joinToString("\n"),
-            Modifier.heightIn(max = 80.dp).verticalScroll(rememberScrollState()).testTag("voice-input-status"), fontSize = 13.sp)
-
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             if (inlineHistoryButton) ComposerIcon(tr(Res.string.conversations), WorkbenchGlyph.CHAT,
                 enabled = state.canBrowseSessions) { focus.clearFocus(); keyboard?.hide(); historyOpen = true }
@@ -464,29 +401,11 @@ internal fun ChatPage(
                         if (model.chat.state.value.viewingActiveRun) true else sendDraft()
                     } else false
                 },
-                label = tr(Res.string.message), maxLines = if (shortWindow) 1 else 4, enabled = !microphone.active)
+                label = tr(Res.string.message), maxLines = if (shortWindow) 1 else 4)
 
-            if (onVoiceInput != null) ComposerIcon(
-                if (!microphone.active) tr(Res.string.voice_input) else if (microphone.processing) tr(Res.string.cancel_recognition) else tr(Res.string.finish_recording),
-                if (microphone.active) WorkbenchGlyph.STOP else WorkbenchGlyph.MICROPHONE, enabled = state.canBrowseSessions,
-                modifier = Modifier.testTag("voice-input"),
-            ) {
-                if (microphone.active) {
-                    if (microphone.processing) {
-                        dictationOrigin = null
-                        model.voiceInput.cancel()
-                    } else {
-                        model.voiceInput.finish()
-                    }
-                } else {
-                    val current = model.chat.state.value
-                    dictationOrigin = current.sessionId to current.draftGeneration
-                    onVoiceInput()
-                }
-            }
             ComposerIcon(if (state.viewingActiveRun) tr(Res.string.cancel) else tr(Res.string.send),
                 if (state.viewingActiveRun) WorkbenchGlyph.STOP else WorkbenchGlyph.SEND,
-                enabled = state.viewingActiveRun || (state.canSend && composerValue.text.isNotBlank() && !microphone.active),
+                enabled = state.viewingActiveRun || (state.canSend && composerValue.text.isNotBlank()),
                 primary = true, onClick = { primaryAction() })
         }
         Spacer(Modifier.height(4.dp))

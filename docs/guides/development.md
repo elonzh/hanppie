@@ -58,7 +58,7 @@ xcodebuild -project iosApp/Hanppie.xcodeproj -scheme Hanppie \
   CODE_SIGNING_ALLOWED=NO archive
 ```
 
-未签名归档不能直接安装。连接时允许“本地网络”；直连模式先在系统 Wi-Fi 设置中加入机器人热点。麦克风、语音识别与照片权限按对应操作申请。
+未签名归档不能直接安装。连接时允许“本地网络”；直连模式先在系统 Wi-Fi 设置中加入机器人热点。麦克风与照片权限按对应操作申请。
 
 ## Python
 

@@ -113,7 +113,6 @@ import cn.elonzh.hanppie.resources.send
 import cn.elonzh.hanppie.resources.settings
 import cn.elonzh.hanppie.resources.speaker_volume
 import cn.elonzh.hanppie.resources.speaker_volume_summary
-import cn.elonzh.hanppie.resources.speech_services
 import cn.elonzh.hanppie.resources.system_default
 import cn.elonzh.hanppie.resources.test_model_configuration
 import cn.elonzh.hanppie.resources.testing_model_configuration
@@ -150,19 +149,15 @@ import kotlin.math.roundToInt
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun GeneralSettingsContent(
-    model: ConsoleController,
-    onSpeechSettings: (() -> Unit)?,
     onRestoreDefaults: (() -> Unit)? = null,
     restoreDefaultsEnabled: Boolean = true,
 ) {
     SettingsDropdown(tr(Res.string.language), "language", Localization.choice,
         listOf("system" to tr(Res.string.system_default)) + cn.elonzh.hanppie.ui.i18n.AppLanguage.entries.map { it.preference to it.nativeName }) { id ->
-        model.voiceInput.cancel()
         Localization.select(id)
     }
     AppearanceSetting()
     DataDirectorySetting()
-    if (onSpeechSettings != null) Button(onSpeechSettings) { Text(tr(Res.string.speech_services)) }
     if (onRestoreDefaults != null) {
         val colors = MiuixTheme.colorScheme
         Card(

@@ -39,7 +39,7 @@ class HostFeedbackUiTest {
     private fun scenario(width: Int, height: Int, scale: Float, dark: Boolean, allLanguages: Boolean = false) =
         runDesktopComposeUiTest(width = width, height = height) {
             val temporary = Files.createTempDirectory("hanppie-host-feedback-")
-            val base = MemorySettingsStore(); val failSave = AtomicBoolean(true); val failSpeech = AtomicBoolean(true); val saves = AtomicInteger(0)
+            val base = MemorySettingsStore(); val failSave = AtomicBoolean(true); val failAppearance = AtomicBoolean(true); val saves = AtomicInteger(0)
             val store = object : SettingsStore by base {
                 override suspend fun loadUi(): UiPreferences = error("synthetic EACCES")
                 override suspend fun saveLanguage(language: String) {
@@ -47,9 +47,9 @@ class HostFeedbackUiTest {
                     if (failSave.get()) error("synthetic ENOSPC")
                     base.saveLanguage(language)
                 }
-                override suspend fun saveSpeechService(service: String) {
-                    if (failSpeech.get()) error("synthetic SPEECH EIO")
-                    base.saveSpeechService(service)
+                override suspend fun saveAppearance(appearance: AppearanceSettings) {
+                    if (failAppearance.get()) error("synthetic APPEARANCE EIO")
+                    base.saveAppearance(appearance)
                 }
             }
             val storageScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -103,12 +103,12 @@ class HostFeedbackUiTest {
                 waitUntil(timeoutMillis = 5_000) { holder.hostError == null }
                 assertEquals("en", runBlocking { base.loadUi() }.language)
                 onNodeWithTag("host-feedback").assertDoesNotExist(); capture("preferences-recovered")
-                runOnIdle { holder.saveSpeechService("fixture") }
+                runOnIdle { holder.appearance.update(AppearanceSettings(NightMode.DARK)) }
                 waitUntil(timeoutMillis = 5_000) { holder.hostError?.resource == Res.string.host_preferences_save_failed_value }
                 runOnIdle { Localization.select("en") }
-                feedback(); assertTrue(checkNotNull(holder.hostError).arguments.contains("synthetic SPEECH EIO"))
+                feedback(); assertTrue(checkNotNull(holder.hostError).arguments.contains("synthetic APPEARANCE EIO"))
                 capture("preference-scope-error")
-                runOnIdle { failSpeech.set(false); holder.saveSpeechService("fixture") }
+                runOnIdle { failAppearance.set(false); holder.appearance.update(AppearanceSettings(NightMode.LIGHT)) }
                 waitUntil(timeoutMillis = 5_000) { holder.hostError == null }
                 runOnIdle { holder.document.value = EditorDocument(source = "print('kept')", path = "kept.py") }
                 onNodeWithTag("navigate-1").performClick()

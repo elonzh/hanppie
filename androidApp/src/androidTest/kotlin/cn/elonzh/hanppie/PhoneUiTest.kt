@@ -45,7 +45,8 @@ class PhoneUiTest {
         rule.onNodeWithText("暂无记录").assertIsDisplayed()
         screenshot("diagnostics")
         rule.onNodeWithContentDescription("对话").performClick()
-        rule.onNodeWithContentDescription("语音输入").assertIsDisplayed()
+        rule.onNodeWithTag("chat-input").assertIsDisplayed()
+        rule.onNodeWithContentDescription("语音输入").assertDoesNotExist()
         screenshot("chat")
         rule.onNodeWithContentDescription("脚本").performClick()
         rule.runOnUiThread { rule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }

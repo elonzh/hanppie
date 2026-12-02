@@ -74,10 +74,5 @@ final class ApplePlatformServices: NSObject, IosPlatformServices {
             }
         }
     }
-    func startSpeech(languageTag: String, onResult: @escaping (String, KotlinBoolean, String?) -> Void) {
-        DispatchQueue.main.async { self.stream.stop(); self.clips.stop(); self.microphone.startSpeech(languageTag: languageTag) { onResult($0, KotlinBoolean(value: $1), $2) } }
-    }
-    func finishSpeech() { DispatchQueue.main.async { self.microphone.finishSpeech() } }
-    func cancelSpeech() { DispatchQueue.main.async { self.microphone.cancel() } }
     deinit { if let lifecycleObserver { NotificationCenter.default.removeObserver(lifecycleObserver) } }
 }

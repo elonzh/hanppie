@@ -25,7 +25,7 @@ import kotlinx.coroutines.runBlocking
 import javax.imageio.ImageIO
 import kotlin.test.*
 
-/** Real workbench history and script handoff; no model service, robot, or native speech. */
+/** Real workbench history and script handoff; no model service or robot. */
 @OptIn(ExperimentalTestApi::class)
 class ChatFeedbackUiTest {
     @Test fun compactLandscape() = feedback(844, 390)

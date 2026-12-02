@@ -22,7 +22,6 @@ import cn.elonzh.hanppie.ui.scripts.EditorDocument
 import cn.elonzh.hanppie.ui.scripts.suggestedScriptFileName
 import cn.elonzh.hanppie.ui.settings.AppearanceController
 import cn.elonzh.hanppie.ui.settings.AppearanceSettings
-import cn.elonzh.hanppie.ui.settings.UiPreferences
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
@@ -73,7 +72,6 @@ internal class WorkbenchViewModel(
     val model: ConsoleController,
     private val storage: WorkbenchStorage,
     systemLanguage: String,
-    private val applyPlatformPreferences: (UiPreferences) -> Unit = {},
     private val pausePlatformResources: () -> Unit = {},
     private val releasePlatformResources: () -> Unit = {},
 ) : ViewModel() {
@@ -166,7 +164,6 @@ internal class WorkbenchViewModel(
                 Localization.initialize(this@WorkbenchViewModel.systemLanguage, preferences.language, persistLanguage)
                 appearance.load(preferences.appearance)
                 restoredWindowPosition = preferences.windowPosition
-                applyPlatformPreferences(preferences)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -187,10 +184,6 @@ internal class WorkbenchViewModel(
     fun updateHostError(message: UiText?) {
         preferenceFailure = null
         hostError = message
-    }
-
-    fun saveSpeechService(service: String) {
-        viewModelScope.launch { persistUi("speech service") { storage.settings.saveSpeechService(service) } }
     }
 
     fun importScript() = documentOperation("import script") {

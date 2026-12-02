@@ -100,8 +100,6 @@ internal fun Console(
     onImportAudio: () -> Unit = {},
     hostError: cn.elonzh.hanppie.ui.i18n.UiText? = null,
     onHostError: (cn.elonzh.hanppie.ui.i18n.UiText?) -> Unit = {},
-    onSpeechSettings: (() -> Unit)? = null,
-    onVoiceInput: (() -> Unit)? = null,
     onPushToTalkStart: (() -> Unit)? = null,
     onPushToTalkStop: (() -> Unit)? = null,
     onRobotFileUpload: ((String) -> Unit)? = null,
@@ -464,12 +462,12 @@ internal fun Console(
                                             color = MiuixTheme.colorScheme.error, style = HanppieTheme.typography.bodySecondary)
                                     }
                                     when (route) {
-                                        ChatRoute -> ChatPage(model, Modifier.weight(1f), onVoiceInput,
+                                        ChatRoute -> ChatPage(model, Modifier.weight(1f),
                                             onOpenScript = { scriptId ->
                                                 if (document.value.busy) return@ChatPage
                                                 if (document.value.dirty) pendingChatScript = scriptId else openChatScript(scriptId)
                                             }, onSettings = { navigate(4) }, historyOpenState = chatHistoryOpen)
-                                        SettingsRoute -> SettingsPage(model, Modifier.weight(1f), onSpeechSettings, onAlbum = ::openAlbum, onWifi = ::openWifi,
+                                        SettingsRoute -> SettingsPage(model, Modifier.weight(1f), onAlbum = ::openAlbum, onWifi = ::openWifi,
                                             showRobotMaintenance = showRobotMaintenance, onAddressing = ::openAddressing, onCalibration = ::openCalibration, onFirmware = ::openFirmware, onArm = ::openArm, onExtensions = ::openExtensions, onGuide = ::openGuide, onDiagnostics = ::openDiagnostics,
                                             connectionState = state, onConnectionDetails = { connectionDetails = true }, compactHeader = compactHeader)
                                         is UsageGuideRoute -> UsageGuidePage(route.topic, route.step, Modifier.weight(1f),

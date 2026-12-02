@@ -23,9 +23,7 @@ class PhoneChatUiTest {
             onNodeWithContentDescription("对话").performClick()
         }
         rule.onNodeWithText("语音", substring = false).assertDoesNotExist()
-        rule.onNodeWithContentDescription("语音输入").assertIsDisplayed().performClick()
-        rule.onNodeWithText("使用手机麦克风").assertIsDisplayed()
-        rule.onNodeWithText("取消", substring = false).performClick()
+        rule.onNodeWithContentDescription("语音输入").assertDoesNotExist()
         rule.onNodeWithTag("chat-input").assertIsDisplayed().performTextReplacement("你好，憨皮")
         rule.onNodeWithContentDescription("发送").assertIsDisplayed()
         screenshot("chat-keyboard")
@@ -35,8 +33,7 @@ class PhoneChatUiTest {
         screenshot("chat-settings")
         rule.onNodeWithTag("settings-back").performClick()
         rule.onNodeWithTag("settings-category-general").performClick()
-        rule.onNodeWithText("语音服务").performScrollTo().performClick()
-        rule.onNodeWithText("语音识别").assertIsDisplayed()
+        rule.onNodeWithText("语音服务").assertDoesNotExist()
         rule.onNodeWithText("系统朗读设置").assertDoesNotExist()
     }
 

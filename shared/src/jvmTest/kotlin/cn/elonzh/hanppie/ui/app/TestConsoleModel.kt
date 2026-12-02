@@ -18,8 +18,6 @@ import cn.elonzh.hanppie.ui.settings.ConnectionPreferences
 import cn.elonzh.hanppie.ui.settings.SavedSettings
 import cn.elonzh.hanppie.ui.settings.SettingsStore
 import cn.elonzh.hanppie.ui.settings.UiPreferences
-import cn.elonzh.hanppie.ui.speech.NoSpeechInput
-import cn.elonzh.hanppie.ui.speech.SpeechInput
 import io.ktor.client.HttpClient
 
 internal class MemoryScriptRepository(
@@ -97,10 +95,6 @@ internal class MemorySettingsStore : SettingsStore {
 
     override suspend fun saveWindowPosition(position: cn.elonzh.hanppie.ui.settings.SavedWindowPosition) { ui = ui.copy(windowPosition = position) }
 
-    override suspend fun saveSpeechService(service: String) {
-        ui = ui.copy(speechService = service)
-    }
-
     override suspend fun loadConnection(): ConnectionPreferences = connection
 
     override suspend fun saveConnection(preferences: ConnectionPreferences) {
@@ -109,7 +103,6 @@ internal class MemorySettingsStore : SettingsStore {
 }
 
 internal fun testConsoleModel(
-    voiceInput: SpeechInput = NoSpeechInput(),
     speakerInput: SpeakerInput = NoSpeakerInput(),
     audioImporter: LabAudioImporter = NoLabAudioImporter(),
     robotNetwork: () -> RobotNetwork = { RobotNetwork.Default },
@@ -124,7 +117,6 @@ internal fun testConsoleModel(
     scriptStartConfirmationTimeoutMillis: Long = 10_000,
     albumDirectory: () -> io.github.vinceglb.filekit.PlatformFile = { error("No album directory in this test") },
 ): ConsoleModel = ConsoleModel(
-    voiceInput = voiceInput,
     speakerInput = speakerInput,
     audioImporter = audioImporter,
     robotRuntime = robotRuntime,

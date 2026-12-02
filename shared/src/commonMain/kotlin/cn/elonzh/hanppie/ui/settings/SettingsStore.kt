@@ -84,7 +84,6 @@ internal data class SavedWindowPosition(val x: Float, val y: Float)
 internal data class UiPreferences(
     val language: String = "system",
     val appearance: AppearanceSettings = AppearanceSettings(),
-    val speechService: String? = null,
     val windowPosition: SavedWindowPosition? = null,
 )
 
@@ -152,7 +151,6 @@ internal interface SettingsStore {
     suspend fun saveLanguage(language: String)
     suspend fun saveAppearance(appearance: AppearanceSettings)
     suspend fun saveWindowPosition(position: SavedWindowPosition)
-    suspend fun saveSpeechService(service: String)
     suspend fun loadConnection(): ConnectionPreferences = ConnectionPreferences.fresh()
     suspend fun saveConnection(preferences: ConnectionPreferences) = Unit
 }
@@ -183,7 +181,6 @@ internal class DataStoreSettingsStore(
         return UiPreferences(
             language = preferences[Keys.language]?.takeIf(AppLanguage::isPreference) ?: "system",
             appearance = AppearanceSettings.decode(preferences[Keys.appearance]),
-            speechService = preferences[Keys.speechService],
             windowPosition = preferences[Keys.windowPosition]?.let { settingsJson.decodeFromString<SavedWindowPosition>(it) },
         )
     }
@@ -200,11 +197,6 @@ internal class DataStoreSettingsStore(
     override suspend fun saveWindowPosition(position: SavedWindowPosition) {
         require(position.x.isFinite() && position.y.isFinite())
         dataStore.edit { it[Keys.windowPosition] = settingsJson.encodeToString(position) }
-    }
-
-    override suspend fun saveSpeechService(service: String) {
-        require(service.isNotBlank())
-        dataStore.edit { it[Keys.speechService] = service }
     }
 
     override suspend fun loadConnection(): ConnectionPreferences {
@@ -225,7 +217,6 @@ internal class DataStoreSettingsStore(
         val settings = stringPreferencesKey("settings")
         val language = stringPreferencesKey("language")
         val appearance = stringPreferencesKey("appearance")
-        val speechService = stringPreferencesKey("speech_service")
         val connection = stringPreferencesKey("connection")
         val windowPosition = stringPreferencesKey("window_position")
     }

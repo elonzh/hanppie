@@ -18,7 +18,6 @@ import cn.elonzh.hanppie.ui.settings.ControlSettings
 import cn.elonzh.hanppie.ui.settings.MediaSettings
 import cn.elonzh.hanppie.ui.settings.ModelSettings
 import cn.elonzh.hanppie.ui.settings.RobotLedColor
-import cn.elonzh.hanppie.ui.speech.SpeechInput
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,8 +30,6 @@ internal enum class AmmoType {
 
 /** Common UI boundary; platform composition roots provide the concrete robot transport. */
 internal interface ConsoleController : AutoCloseable {
-    val voiceInput: SpeechInput
-    var voicePageActive: Boolean
     val isForeground: Boolean
     val state: MutableStateFlow<ConsoleState>
     val modelSettings: MutableStateFlow<ModelSettings>

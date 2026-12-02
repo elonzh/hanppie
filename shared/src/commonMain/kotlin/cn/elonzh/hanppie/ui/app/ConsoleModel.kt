@@ -148,8 +148,6 @@ import cn.elonzh.hanppie.ui.settings.RememberedRobot
 import cn.elonzh.hanppie.ui.settings.RobotLedColor
 import cn.elonzh.hanppie.ui.settings.SettingsController
 import cn.elonzh.hanppie.ui.settings.SettingsStore
-import cn.elonzh.hanppie.ui.speech.NoSpeechInput
-import cn.elonzh.hanppie.ui.speech.SpeechInput
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
@@ -189,7 +187,6 @@ private val consoleLogger = KotlinLogging.logger {}
 private class ConsoleOperationFailure(val feedback: UiText) : IllegalStateException(feedback.resolve())
 
 internal class ConsoleModel(
-    override val voiceInput: SpeechInput = NoSpeechInput(),
     private val speakerInput: SpeakerInput = NoSpeakerInput(),
     private val robotRuntime: RobotRuntime,
     private val settingsStore: SettingsStore,
@@ -210,7 +207,6 @@ internal class ConsoleModel(
         io.github.vinceglb.filekit.PlatformFile(io.github.vinceglb.filekit.FileKit.filesDir, "robot-media")
     },
 ) : ConsoleController {
-    override var voicePageActive = false
     override val isForeground: Boolean get() = acceptingWork.load()
     override val state = MutableStateFlow(ConsoleState())
     private val settings = SettingsController(
@@ -900,7 +896,7 @@ internal class ConsoleModel(
         session.load()?.setMobileSensorsActive(foreground && windowActive.value)
         if (!foreground) { robotMotion.cancelRead(); robotDisplay.cancelRead() }
         if (!foreground) labUiVisibleRun?.let { session.load()?.labUi?.setVisible(it, false) }
-        if (!foreground) { robotCalibration.stopAutomaticContinuation(); robotAddressing.holdWheel(null); haltRemote(); voiceInput.cancel() }
+        if (!foreground) { robotCalibration.stopAutomaticContinuation(); robotAddressing.holdWheel(null); haltRemote() }
         robotArm.refreshVisibility(); robotExtensions.refreshVisibility()
     }
 
@@ -913,7 +909,6 @@ internal class ConsoleModel(
             robotCalibration.stopAutomaticContinuation()
             robotAddressing.holdWheel(null)
             clearRemoteInputs()
-            voiceInput.cancel()
         }
         robotArm.refreshVisibility(); robotExtensions.refreshVisibility()
     }
@@ -1946,7 +1941,7 @@ internal class ConsoleModel(
         robotFiles.close(); robotAudio.clear(); cameraZoom.clear(); robotCamera.clear(); robotAlbum.clear(); robotHealth.clear(); robotInformation.clear()
         robotFirmware.clear(); robotArm.clear(); robotExtensions.clear(); robotCalibration.clear(); robotAddressing.clear(); robotPower.clear()
         robotMotion.clear(); robotDisplay.clear(); robotWifi.close(); robotSdr.close()
-        pushToTalk.close(); voiceInput.close(); audioImporter.close(); modelTester.close(); chat.close()
+        pushToTalk.close(); audioImporter.close(); modelTester.close(); chat.close()
         val slotSession = when (previous) {
             is SessionSlot.Active -> previous.session
             is SessionSlot.Connecting -> previous.session

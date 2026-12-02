@@ -47,7 +47,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun SettingsPage(
     model: ConsoleController,
     modifier: Modifier = Modifier,
-    onSpeechSettings: (() -> Unit)? = null,
     onAlbum: (() -> Unit)? = null,
     onWifi: (() -> Unit)? = null,
     showRobotMaintenance: Boolean = false,
@@ -93,7 +92,6 @@ internal fun SettingsPage(
             }
             Button({
                 confirmDefaults = false
-                model.voiceInput.cancel()
                 Localization.select("system")
                 appearance.update(AppearanceSettings())
                 model.restoreDefaultSettings()
@@ -246,8 +244,6 @@ internal fun SettingsPage(
                                     error = it.resource == Res.string.settings_load_failed || it.resource == Res.string.settings_save_failed) }
                                 if (detail != null) SettingsDetailContent(model, detail!!, onAlbum) else when (activeCategory) {
                                     SettingsCategory.GENERAL -> GeneralSettingsContent(
-                                        model = model,
-                                        onSpeechSettings = onSpeechSettings,
                                         onRestoreDefaults = { confirmDefaults = true },
                                         restoreDefaultsEnabled = !settingsBusy && !chat.running,
                                     )

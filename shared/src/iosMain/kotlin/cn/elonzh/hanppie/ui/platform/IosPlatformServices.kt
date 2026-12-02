@@ -20,9 +20,6 @@ interface IosPlatformServices {
     fun startTalk(onReady: () -> Unit, onError: (String) -> Unit)
     fun finishTalk(completion: (NSData?, String?) -> Unit)
     fun cancelTalk()
-    fun startSpeech(languageTag: String, onResult: (String, Boolean, String?) -> Unit)
-    fun finishSpeech()
-    fun cancelSpeech()
     fun setLandscapeLocked(locked: Boolean)
 }
 

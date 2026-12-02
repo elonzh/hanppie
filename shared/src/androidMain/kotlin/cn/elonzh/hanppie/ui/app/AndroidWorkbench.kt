@@ -40,7 +40,6 @@ import cn.elonzh.hanppie.ui.i18n.uiText
 import cn.elonzh.hanppie.ui.robot.audio.AndroidLabAudioImporter
 import cn.elonzh.hanppie.ui.robot.audio.AndroidLabAudioPlayer
 import cn.elonzh.hanppie.ui.robot.remote.AndroidSpeakerInput
-import cn.elonzh.hanppie.ui.speech.AndroidSpeechInput
 import java.net.DatagramSocket
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
@@ -79,10 +78,8 @@ private fun createAndroidWorkbenchViewModel(
 ): WorkbenchViewModel {
     val storage = WorkbenchStorage.create()
     val network = AndroidNetworkResources(app)
-    val speechInput = AndroidSpeechInput(app)
     return try {
         val model = ConsoleModel(
-            voiceInput = speechInput,
             speakerInput = AndroidSpeakerInput(app),
             audioImporter = AndroidLabAudioImporter(),
             audioPlayer = AndroidLabAudioPlayer(),
@@ -99,12 +96,10 @@ private fun createAndroidWorkbenchViewModel(
             model = model,
             storage = storage,
             systemLanguage = systemLanguage,
-            applyPlatformPreferences = { speechInput.loadService(it.speechService) },
             pausePlatformResources = network::releaseMulticast,
             releasePlatformResources = network::close,
         )
     } catch (error: Exception) {
-        speechInput.close()
         network.close()
         storage.close()
         throw error
@@ -124,27 +119,12 @@ fun AndroidWorkbench(autoConnectOnStart: Boolean = true) {
             )
         }
     })
-    val speechInput = holder.model.voiceInput as AndroidSpeechInput
     LaunchedEffect(systemLanguage) { holder.updateSystemLanguage(systemLanguage) }
     val owner = LocalLifecycleOwner.current
-    var voiceDisclosure by remember { mutableStateOf(false) }
-    var audioSettings by remember { mutableStateOf(false) }
-    val selectedSpeechService by speechInput.selectedService.collectAsState()
-    var voiceDisclosureAccepted by remember { mutableStateOf(false) }
     var talkRequested by remember { mutableStateOf(false) }
-    val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (holder.model.isForeground && holder.model.voicePageActive) {
-            if (granted) speechInput.start() else speechInput.permissionDenied()
-        }
-    }
     val talkPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && talkRequested && holder.model.isForeground) holder.model.beginPushToTalk()
         else if (!granted) talkRequested = false
-    }
-    fun startVoice() {
-        if (!holder.model.isForeground || !holder.model.voicePageActive) return
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) speechInput.start()
-        else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
     }
     fun startTalk() {
         talkRequested = true
@@ -186,37 +166,6 @@ fun AndroidWorkbench(autoConnectOnStart: Boolean = true) {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     WorkbenchTheme(holder.appearance) {
-        WorkbenchDialog(show = audioSettings, onDismissRequest = { audioSettings = false }, title = tr(Res.string.speech_services)) {
-            androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(tr(Res.string.speech_recognition))
-                speechInput.services().forEach { (id, label) ->
-                    Button({ speechInput.selectService(id); holder.saveSpeechService(id) }) {
-                        Text(if (selectedSpeechService == id) tr(Res.string.value_selected,label) else tr(Res.string.use_value,label))
-                    }
-                    Button({
-                        audioSettings = false
-                        val component = android.content.ComponentName.unflattenFromString(id)
-                        try {
-                            requireNotNull(component)
-                            context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                android.net.Uri.fromParts("package", component.packageName, null)))
-                        } catch (_: Exception) { holder.updateHostError(uiText(Res.string.could_not_open_recognition_service_permissions)) }
-                    }) { Text(tr(Res.string.value_permissions,label)) }
-                }
-                Button({
-                    audioSettings = false
-                    try { context.startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)) }
-                    catch (_: Exception) { holder.updateHostError(uiText(Res.string.could_not_open_default_voice_input_settings)) }
-                }) { Text(tr(Res.string.default_voice_input)) }
-            }
-        }
-        WorkbenchDialog(show = voiceDisclosure, onDismissRequest = { voiceDisclosure = false }, title = tr(Res.string.use_phone_microphone),
-            summary = tr(Res.string.your_system_speech_service_may_process_audio_online_recognized)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ voiceDisclosure = false }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr(Res.string.cancel)) }
-                Button({ voiceDisclosureAccepted = true; voiceDisclosure = false; startVoice() }, Modifier.weight(1f).heightIn(min = 48.dp), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr(Res.string.action_continue)) }
-            }
-        }
         WorkbenchDialog(show = confirmExit, onDismissRequest = { confirmExit = false }, title = tr(Res.string.quit_hanppie_2),
             summary = tr(Res.string.unsaved_changes_will_be_lost_disconnecting_does_not_guarantee)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -227,10 +176,8 @@ fun AndroidWorkbench(autoConnectOnStart: Boolean = true) {
         val gyroscope = remember(context) { { cn.elonzh.hanppie.ui.platform.AndroidAimGyroscope(context) } }
         CompositionLocalProvider(cn.elonzh.hanppie.ui.robot.remote.input.LocalAimGyroscope provides gyroscope) {
             Console(holder.model, holder.document, onImport = holder::importScript, onImportAudio = holder::importScriptAudio, onImportRobotFirmware = holder::importRobotFirmware,
-                onVoiceInput = { if (voiceDisclosureAccepted) startVoice() else voiceDisclosure = true },
                 onPushToTalkStart = ::startTalk, onPushToTalkStop = ::stopTalk,
                 onExport = holder::exportScript, hostError = holder.hostError, onHostError = holder::updateHostError,
-                onSpeechSettings = { audioSettings = true },
                 onRobotFileUpload = holder::uploadRobotFile,
                 onRobotFileDownload = holder::downloadRobotFile,
                 onRobotFileOpen = holder::openRobotFile,

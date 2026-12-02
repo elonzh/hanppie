@@ -19,7 +19,7 @@ class LocalizationTest {
         assertFalse(Localization.english)
         Localization.select("system")
         assertTrue(Localization.english)
-        assertEquals("Use {1}", tr(Res.string.use_value, "{1}"))
+        assertEquals("Gear {1}", tr(Res.string.gear_value, "{1}"))
     }
 
     @Test fun allChineseSystemRegionsUseSimplifiedChinese() {
@@ -64,7 +64,7 @@ class LocalizationTest {
         assertEquals(tr(Res.string.error_value, "raw device error"), state.error?.resolve())
         Localization.select("zh")
         assertEquals("连接失效", state.status)
-        assertEquals("使用 {1}", tr(Res.string.use_value, "{1}"))
+        assertEquals("{1} 档", tr(Res.string.gear_value, "{1}"))
     }
 
     @OptIn(ExperimentalResourceApi::class)

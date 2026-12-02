@@ -1,5 +1,4 @@
 import AVFoundation
-import Speech
 import UIKit
 
 /// Owns the single Apple microphone. Permission callbacks cannot restart a cancelled capture.
@@ -10,13 +9,8 @@ final class MicrophoneCapture {
     private var file: AVAudioFile?
     private var url: URL?
     private var generation = 0
-    private var task: SFSpeechRecognitionTask?
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var recognizer: SFSpeechRecognizer?
     private var timeout: DispatchWorkItem?
     private var talkError: Error?
-    private var speechCallback: ((String, Bool, String?) -> Void)?
-    private var lastTranscript = ""
     var isActive: Bool { engine != nil }
 
     private func authorize(_ token: Int, completion: @escaping () -> Void, error: @escaping (String) -> Void) {
@@ -98,59 +92,6 @@ final class MicrophoneCapture {
             }
         }
     }
-    func startSpeech(languageTag: String, result: @escaping (String, Bool, String?) -> Void) {
-        cancel()
-        let token = generation
-        speechCallback = result
-        authorize(token, completion: { [weak self] in
-            SFSpeechRecognizer.requestAuthorization { status in
-                DispatchQueue.main.async {
-                    guard let self, self.generation == token else { return }
-                    guard status == .authorized else { self.completeSpeech(error: MediaError.permissionDenied.localizedDescription); return }
-                    do {
-                        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: languageTag)), recognizer.isAvailable else { throw MediaError.codecUnavailable }
-                        self.recognizer = recognizer
-                        let request = SFSpeechAudioBufferRecognitionRequest()
-                        request.shouldReportPartialResults = true
-                        // The shared UI discloses online processing before the first request.
-                        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-                        self.request = request
-                        let engine = try self.prepare()
-                        self.captureLock.lock(); self.captureToken = token; self.captureLock.unlock()
-                        engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: engine.inputNode.outputFormat(forBus: 0)) { [weak self] buffer, _ in
-                            guard let self else { return }
-                            self.captureLock.lock(); defer { self.captureLock.unlock() }
-                            if self.captureToken == token { request.append(buffer) }
-                        }
-                        self.task = recognizer.recognitionTask(with: request) { [weak self] recognition, error in
-                            DispatchQueue.main.async {
-                                guard let self, self.generation == token else { return }
-                                if let recognition {
-                                    self.lastTranscript = recognition.bestTranscription.formattedString
-                                    if recognition.isFinal { self.completeSpeech() } else { result(self.lastTranscript, false, nil) }
-                                } else if let error { self.completeSpeech(error: error.localizedDescription) }
-                            }
-                        }
-                        engine.prepare(); try engine.start()
-                        let work = DispatchWorkItem { [weak self] in guard self?.generation == token else { return }; self?.finishSpeech() }
-                        self.timeout = work
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: work)
-                    } catch { self.completeSpeech(error: error.localizedDescription) }
-                }
-            }
-        }, error: { [weak self] message in self?.completeSpeech(error: message) })
-    }
-    func finishSpeech() {
-        stopEngine(); request?.endAudio(); timeout?.cancel()
-        let token = generation
-        let work = DispatchWorkItem { [weak self] in guard self?.generation == token else { return }; self?.completeSpeech() }
-        timeout = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
-    }
-    private func completeSpeech(error: String? = nil) {
-        let callback = speechCallback, text = lastTranscript
-        cancel(); callback?(text, true, error)
-    }
     private func stopEngine() {
         captureLock.lock(); captureToken = -1; captureLock.unlock()
         if let engine { engine.inputNode.removeTap(onBus: 0); engine.stop() }
@@ -158,8 +99,8 @@ final class MicrophoneCapture {
     }
     func cancel() {
         generation += 1; timeout?.cancel(); timeout = nil
-        stopEngine(); task?.cancel(); task = nil; request = nil; recognizer = nil
+        stopEngine()
         file = nil; if let url { try? FileManager.default.removeItem(at: url) }; url = nil
-        talkError = nil; speechCallback = nil; lastTranscript = ""
+        talkError = nil
     }
 }
