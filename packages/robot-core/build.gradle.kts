@@ -12,14 +12,14 @@ kotlin {
     }
     android {
         namespace = "cn.elonzh.hanppie.robot"
-        compileSdk { version = release(37) { minorApiLevel = 0 } }
+        compileSdk { version = release(37) { minorApiLevel = 1 } }
         buildToolsVersion = "36.1.0"
         minSdk = 26
     }
     jvmToolchain(21)
     applyDefaultHierarchyTemplate()
     sourceSets {
-        val jvmSharedMain by creating {
+        val jvmSharedMain = create("jvmSharedMain") {
             dependsOn(commonMain.get())
             dependencies { implementation(libs.commons.net) }
         }

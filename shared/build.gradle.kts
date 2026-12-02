@@ -31,7 +31,7 @@ kotlin {
     }
     android {
         namespace = "cn.elonzh.hanppie.ui"
-        compileSdk { version = release(37) { minorApiLevel = 0 } }
+        compileSdk { version = release(37) { minorApiLevel = 1 } }
         buildToolsVersion = "36.1.0"
         minSdk = 26
         compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
@@ -63,6 +63,7 @@ kotlin {
             implementation(project(":packages:robot-core"))
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
+            implementation(libs.compose.ui)
             implementation(libs.miuix.ui)
             implementation(libs.navigation3.ui)
             implementation(libs.compose.icons.lucide)
@@ -79,7 +80,6 @@ kotlin {
             implementation(libs.ktor.core)
         }
         jvmMain { dependsOn(jvmSharedMain); dependencies {
-            implementation(compose.desktop.currentOs) { exclude(group = "org.jetbrains.compose.material") }
             implementation(libs.coroutines.swing)
             implementation(libs.ktor.okhttp)
             runtimeOnly(libs.slf4j.simple)

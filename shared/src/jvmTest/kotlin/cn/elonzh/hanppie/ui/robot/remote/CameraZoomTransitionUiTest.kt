@@ -108,9 +108,13 @@ class CameraZoomTransitionUiTest {
                 if (allLanguages) for (language in AppLanguage.entries.map { it.preference }) {
                     runOnIdle { Localization.initialize(language, language) }; fits(); capture("transition-$language")
                 }
-                finish.complete(Unit); ready(); assertEquals(400, model.cameraZoom.state.value.hundredths)
+                finish.complete(Unit); ready()
+                waitUntil(timeoutMillis = 5_000) { model.cameraZoom.state.value.hundredths == 400 }
+                assertEquals(400, model.cameraZoom.state.value.hundredths)
                 capture("four"); onNodeWithTag("camera-zoom").performClick()
-                waitUntil(timeoutMillis = 5_000) { model.cameraZoom.state.value.error != null && !model.cameraZoom.state.value.busy }
+                waitUntil(timeoutMillis = 5_000) {
+                    model.cameraZoom.state.value.error != null && !model.cameraZoom.state.value.busy && model.cameraZoom.state.value.hundredths == 250
+                }
                 assertEquals(250, model.cameraZoom.state.value.hundredths)
                 fits(); capture("partial-error")
                 onNodeWithContentDescription(tr(Res.string.camera_zoom_error_details)).assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()

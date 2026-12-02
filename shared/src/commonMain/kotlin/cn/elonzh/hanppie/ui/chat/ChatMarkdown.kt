@@ -134,5 +134,6 @@ private fun chatTypography() = with(MiuixTheme.textStyles) {
 private fun chatColors() = with(MiuixTheme.colorScheme) {
     DefaultMarkdownColors(text = onSurface, codeBackground = surfaceContainerHigh,
         inlineCodeBackground = surfaceContainerHigh, dividerColor = dividerLine,
-        tableBackground = surfaceContainer)
+        tableBackground = surfaceContainer, highlightText = onPrimaryVariant,
+        highlightBackground = primaryVariant)
 }

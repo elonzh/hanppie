@@ -38,10 +38,10 @@ Issues = "https://github.com/elonzh/hanppie/issues"
 
 [dependency-groups]
 dev = [
-  "prek>=0.4.5,<0.5",
-  "pytest>=8.4,<9",
+  "prek>=0.6,<0.7",
+  "pytest>=9.0,<10",
   "pytest-cov>=7,<8",
-  "ruff>=0.15.18,<0.16",
+  "ruff>=0.17,<0.18",
 ]
 [tool.uv]
 default-groups = ["dev"]

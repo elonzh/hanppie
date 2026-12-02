@@ -14,7 +14,7 @@ kotlin {
 
 dependencies {
     implementation(project(":shared"))
-    implementation(compose.desktop.currentOs) { exclude(group = "org.jetbrains.compose.material") }
+    implementation(libs.compose.ui)
     implementation(libs.coroutines.swing)
 }
 
