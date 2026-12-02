@@ -37,7 +37,7 @@ internal fun RobotHealthAlertButton(model: ConsoleController, onOpen: () -> Unit
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.height(HanppieTheme.sizes.scenePillHeight)
+            Modifier.height(HanppieTheme.sizes.statusPillHeight)
                 .clip(HanppieTheme.shapes.pill)
                 .background(colors.errorContainer)
                 .padding(horizontal = 10.dp),

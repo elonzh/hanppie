@@ -47,6 +47,8 @@ import cn.elonzh.hanppie.ui.robot.device.ConnectionGuidePage
 import cn.elonzh.hanppie.ui.guide.GuideDestination
 import cn.elonzh.hanppie.ui.guide.UsageGuidePage
 import cn.elonzh.hanppie.ui.robot.device.ConnectionStatusChip
+import cn.elonzh.hanppie.ui.robot.device.RobotExperience
+import cn.elonzh.hanppie.ui.robot.device.RobotHealthAlertButton
 import cn.elonzh.hanppie.ui.robot.diagnostics.DebugPage
 import cn.elonzh.hanppie.ui.robot.diagnostics.RobotFilesDebugTab
 import cn.elonzh.hanppie.ui.scripts.EditorDocument
@@ -333,7 +335,7 @@ internal fun Console(
         }
     }
     val systemBarDarkOverride = LocalSystemBarDarkOverride.current
-    val darkSceneBars = currentRoute == RobotRoute && (cockpitActive || currentHostError == null)
+    val darkSceneBars = currentRoute == RobotRoute && cockpitActive
     DisposableEffect(systemBarDarkOverride, darkSceneBars) {
         systemBarDarkOverride?.value = if (darkSceneBars) true else null
         onDispose { systemBarDarkOverride?.value = null }
@@ -354,17 +356,20 @@ internal fun Console(
                         val useNavigationRail = !compact || maxWidth > maxHeight
                         val shortWindow = availableHeight < 480.dp
                         val compactHeader = compact || shortWindow
-                        val showNavigation = route != RobotRoute && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute
-                        val isFullBleed = route == RobotRoute
+                        val inCockpit = route == RobotRoute && cockpitActive
+                        val showNavigation = !inCockpit && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute
+                        val isFullBleed = inCockpit
                         val workspacePage = route == ScriptRoute || route == ChatRoute || route == RobotAlbumRoute || route == RobotWifiRoute || route == RobotAddressingRoute || route == RobotCalibrationRoute || route == RobotFirmwareRoute || route == RobotArmRoute || route == RobotExtensionRoute || route is UsageGuideRoute
                         val compressedHeight = availableHeight < 240.dp
                         val compressedChat = route == ChatRoute && compressedHeight
                         val isConnectionGuide = route == ConnectionGuideRoute ||
                             route == DirectConnectionGuideRoute || route == RouterConnectionGuideRoute
                         val railWidth = if (shortWindow) 68.dp else 80.dp
-                        val horizontalPadding = if (route == RobotRoute) 0.dp else if (compactHeader) HanppieDesignTokens.PagePaddingCompact
+                        val horizontalPadding = if (inCockpit) 0.dp else if (compactHeader) HanppieDesignTokens.PagePaddingCompact
                         else HanppieDesignTokens.PagePaddingExpanded
                         val chatExpanded = (maxWidth - (if (showNavigation && useNavigationRail) railWidth else 0.dp) - horizontalPadding * 2) >= 840.dp
+                        val connectionMode = connectionPreferences.robots.firstOrNull { it.ip == state.connectedAddress }?.mode
+                            ?: cn.elonzh.hanppie.ui.settings.ConnectionMode.UNKNOWN
                         Row(Modifier.fillMaxSize()) {
                             if (showNavigation && useNavigationRail) NavigationRail(color = HanppieTheme.colors.navContainer,
                                 defaultWindowInsetsPadding = true,
@@ -405,7 +410,7 @@ internal fun Console(
                                 Column(Modifier.weight(1f)
                                     .then(if (isFullBleed && hostBannerActive) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)) else Modifier)
                                     .then(if (showNavigation && !useNavigationRail) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)) else Modifier)
-                                    .then(if (workspacePage || route == RobotRoute) Modifier else Modifier.widthIn(max = HanppieDesignTokens.PageMaxWidth))
+                                    .then(if (workspacePage || inCockpit) Modifier else Modifier.widthIn(max = HanppieDesignTokens.PageMaxWidth))
                                     .fillMaxWidth()
                                     .padding(horizontal = horizontalPadding)
                                     .padding(bottom = if (workspacePage && compressedHeight) 4.dp else if (workspacePage && shortWindow) 8.dp else if (workspacePage && compactHeader) 12.dp else if (workspacePage) 20.dp else 0.dp)) {
@@ -418,7 +423,7 @@ internal fun Console(
                                             backLabel = tr(Res.string.back),
                                             backTag = "debug-back",
                                             actions = {
-                                                ConnectionStatusChip(state) { connectionDetails = true }
+                                                ConnectionStatusChip(state, connectionMode = connectionMode) { connectionDetails = true }
                                                 if (!state.connected) {
                                                     WorkbenchIconButton(
                                                         tr(Res.string.manual_connection),
@@ -438,6 +443,23 @@ internal fun Console(
                                                 }
                                             },
                                         )
+                                    } else if (route == RobotRoute && !inCockpit) {
+                                        WorkbenchTopBar(
+                                            title = tr(Res.string.my_robot),
+                                            compact = compactHeader,
+                                            dense = shortWindow,
+                                            actions = {
+                                                if (state.connected) RobotHealthAlertButton(model, ::openHealth)
+                                                ConnectionStatusChip(state, connectionMode = connectionMode) { connectionDetails = true }
+                                                WorkbenchIconButton(
+                                                    label = tr(Res.string.guide_title),
+                                                    glyph = WorkbenchGlyph.GUIDE,
+                                                    onClick = ::openGuide,
+                                                    quiet = true,
+                                                    tag = "home-user-guide",
+                                                )
+                                            },
+                                        )
                                     } else if (routeTab != 1 && route != RobotRoute && route != SettingsRoute && route != RobotAlbumRoute && route != RobotWifiRoute && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute && route !is UsageGuideRoute && !isConnectionGuide) {
                                         WorkbenchTopBar(
                                             title = if (routeTab == 0) tr(Res.string.my_robot) else tr(workbenchDestinations.first { it.route.topLevelIndex == routeTab }.title),
@@ -453,7 +475,7 @@ internal fun Console(
                                                         quiet = true,
                                                     )
                                                 }
-                                                ConnectionStatusChip(state) { connectionDetails = true }
+                                                ConnectionStatusChip(state, connectionMode = connectionMode) { connectionDetails = true }
                                             },
                                         )
                                     }
@@ -510,10 +532,10 @@ internal fun Console(
                                             ::goBack, onOpenWifiSettings)
                                         RobotAlbumRoute -> cn.elonzh.hanppie.ui.robot.album.RobotAlbumPage(model, Modifier.weight(1f),
                                             ::goBack, onRobotMediaOpen, onRobotMediaExport, showBack = backStack.size > 1)
-                                        RobotRoute -> cn.elonzh.hanppie.ui.robot.scene.RobotExperience(
+                                        RobotRoute -> RobotExperience(
                                             model, state, compact, Modifier.weight(1f),
-                                            { connectionDetails = true }, ::navigate, { active -> cockpitActive = active; onCockpitChanged(active) },
-                                            onPushToTalkStart, onPushToTalkStop, onAlbum = ::openAlbum, onHealth = ::openHealth, onGuide = ::openGuide)
+                                            { active -> cockpitActive = active; onCockpitChanged(active) },
+                                            onPushToTalkStart, onPushToTalkStop, onAlbum = ::openAlbum, onHealth = ::openHealth)
                                         ScriptRoute -> ScriptPage(model, document, compact, onImport, onExport,
                                             currentOnHostError, onConnectionDetails = { connectionDetails = true },
                                             onImportAudio = onImportAudio,
@@ -557,7 +579,7 @@ internal fun Console(
                                         )
                                     }
                                 }
-                                if (routeTab != 1 && route != RobotRoute) ScriptRunBanner(state, compact = shortWindow, onOpen = { navigate(1) }, onStop = model::stop)
+                                if (routeTab != 1 && !inCockpit) ScriptRunBanner(state, compact = shortWindow, onOpen = { navigate(1) }, onStop = model::stop)
                                 if (showNavigation && !useNavigationRail) Box(
                                     Modifier.fillMaxWidth()
                                         .background(HanppieTheme.colors.navContainer)

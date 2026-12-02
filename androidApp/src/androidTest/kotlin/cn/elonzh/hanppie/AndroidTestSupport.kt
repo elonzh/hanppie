@@ -8,8 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.view.PixelCopy
-import androidx.compose.ui.test.junit4.ComposeTestRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ActivityScenario
@@ -87,28 +85,6 @@ internal fun captureActivityScreenshot(name: String) {
     val destination = File(instrumentation.targetContext.getExternalFilesDir(null), "ui-$name.png")
     destination.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     bitmap.recycle()
-}
-
-/**
- * Runs assertions/navigation while the 3D home scene is mounted. Filament drives a continuous
- * `withFrameNanos` render loop, so automatic Compose idling cannot settle until leaving the scene.
- */
-internal fun ComposeTestRule.leaveHomeScene(action: ComposeTestRule.() -> Unit) {
-    mainClock.autoAdvance = false
-    try {
-        waitUntil(15_000) {
-            mainClock.advanceTimeByFrame()
-            onAllNodesWithTag("device-page").fetchSemanticsNodes().isNotEmpty()
-        }
-        repeat(4) { mainClock.advanceTimeByFrame() }
-        action()
-        waitUntil(10_000) {
-            mainClock.advanceTimeByFrame()
-            onAllNodesWithTag("robot-scene").fetchSemanticsNodes().isEmpty()
-        }
-    } finally {
-        mainClock.autoAdvance = true
-    }
 }
 
 private fun resumedActivity(): Activity? {

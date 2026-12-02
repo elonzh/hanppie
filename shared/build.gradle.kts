@@ -51,7 +51,6 @@ kotlin {
             }
         }
         commonMain.dependencies {
-            implementation(libs.filament.compose)
             implementation(libs.androidx.datastore.preferences.core)
             implementation(libs.androidx.lifecycle.runtime.compose)
             implementation(libs.androidx.lifecycle.viewmodel)
@@ -112,13 +111,12 @@ compose.resources {
     generateResClass = always
 }
 
-// Filament and Skia load native code in the real GPU test suite.
+// Skia and bundled SQLite load native libraries on JDK 25.
 tasks.withType<Test>().configureEach {
     inputs.files(rootProject.tasks.named("prepareDesktopFfmpeg"))
         .withPropertyName("desktopFfmpeg").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("compose.application.resources.dir", rootProject.layout.buildDirectory.dir("desktop-resources/common").get().asFile.absolutePath)
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    inputs.property("gpuTests", providers.environmentVariable("HANPPIE_GPU_TESTS").orElse("0"))
     // Hardware evidence must come from this invocation, never an earlier cached run.
     outputs.upToDateWhen { System.getenv("HANPPIE_TEST_ROBOT_IP").isNullOrBlank() }
 }

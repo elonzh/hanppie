@@ -30,9 +30,7 @@ class PhoneSettingsUiTest {
         var scenario: ActivityScenario<MainActivity>? = null
         try {
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            rule.leaveHomeScene {
-                onNodeWithContentDescription("设置").performClick()
-            }
+            rule.onNodeWithContentDescription("设置").performClick()
             rule.onNodeWithTag("settings-category-model").performClick()
             rule.waitUntil(5000) {
                 rule.onNodeWithText("API Key").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled) == null
@@ -43,9 +41,7 @@ class PhoneSettingsUiTest {
             check(settingsFile.readBytes().toString(Charsets.ISO_8859_1).contains(key)) { "API key was not stored in DataStore" }
             scenario.close()
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            rule.leaveHomeScene {
-                onNodeWithContentDescription("设置").performClick()
-            }
+            rule.onNodeWithContentDescription("设置").performClick()
             rule.onNodeWithTag("settings-category-model").performClick()
             rule.waitUntil(5000) {
                 rule.onNodeWithText("API Key").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled) == null

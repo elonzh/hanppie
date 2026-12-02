@@ -37,16 +37,6 @@ internal fun DisplaySettingsContent(model: ConsoleController, onCalibrate: () ->
         DisplayPreference(tr(Res.string.display_angle), "display-angle", display.showGimbalAngle, !settingsBusy) { change(display.copy(showGimbalAngle = it)) }
         DisplayPreference(tr(Res.string.display_arm_position), "display-arm-position", display.showArmPosition, !settingsBusy) { change(display.copy(showArmPosition = it)) }
     }
-    SettingsGroup(tr(Res.string.settings_group_scene)) {
-        SettingsDropdown(tr(Res.string.display_quality), "display-quality", display.sceneQuality.name,
-            SceneQuality.entries.map { it.name to tr(when (it) {
-                SceneQuality.LOW -> Res.string.display_quality_low
-                SceneQuality.MEDIUM -> Res.string.display_quality_medium
-                SceneQuality.HIGH -> Res.string.display_quality_high
-            }) }, !settingsBusy) { change(display.copy(sceneQuality = SceneQuality.valueOf(it))) }
-
-        Text(tr(Res.string.display_quality_help), Modifier.padding(horizontal = 16.dp, vertical = 12.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-    }
     SettingsGroup(tr(Res.string.display_device)) {
         if (!connection.connected) Text(tr(Res.string.display_connect), Modifier.padding(16.dp), fontSize = 14.sp)
         else SettingsNavigationRow(tr(Res.string.display_calibrate), tr(Res.string.settings_calibration_summary), "display-calibrate", onClick = onCalibrate)

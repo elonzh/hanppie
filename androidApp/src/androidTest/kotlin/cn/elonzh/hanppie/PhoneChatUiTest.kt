@@ -19,9 +19,7 @@ class PhoneChatUiTest {
     @After fun closeActivity() { activity?.close(); activity = null }
 
     @Test fun chatPageAndKeyboard() {
-        rule.leaveHomeScene {
-            onNodeWithContentDescription("对话").performClick()
-        }
+        rule.onNodeWithContentDescription("对话").performClick()
         rule.onNodeWithText("语音", substring = false).assertDoesNotExist()
         rule.onNodeWithContentDescription("语音输入").assertDoesNotExist()
         rule.onNodeWithTag("chat-input").assertIsDisplayed().performTextReplacement("你好，憨皮")

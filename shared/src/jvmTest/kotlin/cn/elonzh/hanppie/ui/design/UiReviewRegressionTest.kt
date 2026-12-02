@@ -25,10 +25,9 @@ import cn.elonzh.hanppie.ui.i18n.uiText
 import cn.elonzh.hanppie.ui.robot.album.RobotAlbumPage
 import cn.elonzh.hanppie.ui.robot.device.ConnectionGuideMode
 import cn.elonzh.hanppie.ui.robot.device.ConnectionGuidePage
+import cn.elonzh.hanppie.ui.robot.device.RobotExperience
 import cn.elonzh.hanppie.ui.robot.remote.RemoteMediaController
 import cn.elonzh.hanppie.ui.robot.remote.VideoFrameCache
-import cn.elonzh.hanppie.ui.robot.scene.LocalRobotSceneRenderer
-import cn.elonzh.hanppie.ui.robot.scene.RobotExperience
 import cn.elonzh.hanppie.ui.scripts.EditorDocument
 import cn.elonzh.hanppie.ui.scripts.ScriptPage
 import androidx.compose.ui.input.key.Key
@@ -83,10 +82,8 @@ class UiReviewRegressionTest {
         try {
             setContent {
                 val state by model.state.collectAsState()
-                CompositionLocalProvider(LocalRobotSceneRenderer provides { _, _, _, _, _, loaded, _ -> LaunchedEffect(Unit) { loaded() } }) {
-                    TestWorkbenchTheme {
-                        RobotExperience(controller, state, false, Modifier.fillMaxSize(), {}, {}, { cockpit = it }, video = { mediaRef = it })
-                    }
+                TestWorkbenchTheme {
+                    RobotExperience(controller, state, false, Modifier.fillMaxSize(), { cockpit = it }, video = { mediaRef = it })
                 }
             }
             waitForIdle()
@@ -267,10 +264,8 @@ class UiReviewRegressionTest {
         try {
             setContent {
                 val state by model.state.collectAsState()
-                CompositionLocalProvider(LocalRobotSceneRenderer provides { _, _, _, _, _, loaded, _ -> LaunchedEffect(Unit) { loaded() } }) {
-                    TestWorkbenchTheme {
-                        RobotExperience(controller, state, false, Modifier.fillMaxSize(), {}, {}, {}, video = { mediaRef = it })
-                    }
+                TestWorkbenchTheme {
+                    RobotExperience(controller, state, false, Modifier.fillMaxSize(), {}, video = { mediaRef = it })
                 }
             }
             waitForIdle()
@@ -355,10 +350,8 @@ class UiReviewRegressionTest {
         try {
             setContent {
                 val state by model.state.collectAsState()
-                CompositionLocalProvider(LocalRobotSceneRenderer provides { _, _, _, _, _, loaded, _ -> LaunchedEffect(Unit) { loaded() } }) {
-                    TestWorkbenchTheme {
-                        RobotExperience(controller, state, false, Modifier.fillMaxSize(), {}, {}, {}, video = { media -> mediaRef = media })
-                    }
+                TestWorkbenchTheme {
+                    RobotExperience(controller, state, false, Modifier.fillMaxSize(), {}, video = { media -> mediaRef = media })
                 }
             }
             waitForIdle()

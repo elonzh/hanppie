@@ -174,7 +174,10 @@ fun AndroidWorkbench(autoConnectOnStart: Boolean = true) {
             }
         }
         val gyroscope = remember(context) { { cn.elonzh.hanppie.ui.platform.AndroidAimGyroscope(context) } }
-        CompositionLocalProvider(cn.elonzh.hanppie.ui.robot.remote.input.LocalAimGyroscope provides gyroscope) {
+        CompositionLocalProvider(
+            cn.elonzh.hanppie.ui.robot.remote.input.LocalAimGyroscope provides gyroscope,
+            cn.elonzh.hanppie.ui.robot.device.LocalHomeAmbientMotion provides autoConnectOnStart,
+        ) {
             Console(holder.model, holder.document, onImport = holder::importScript, onImportAudio = holder::importScriptAudio, onImportRobotFirmware = holder::importRobotFirmware,
                 onPushToTalkStart = ::startTalk, onPushToTalkStop = ::stopTalk,
                 onExport = holder::exportScript, hostError = holder.hostError, onHostError = holder::updateHostError,

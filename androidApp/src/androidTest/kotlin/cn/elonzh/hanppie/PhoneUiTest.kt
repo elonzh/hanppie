@@ -18,12 +18,11 @@ class PhoneUiTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(localeRule).around(rule)
 
     @Test fun phonePagesAndKeyboard() {
-        rule.leaveHomeScene {
-            onNodeWithTag("device-page").assertIsDisplayed()
-            onNodeWithText("自动连接").assertIsDisplayed()
-            screenshot("device")
-            onNodeWithContentDescription("设置").performClick()
-        }
+        rule.onNodeWithTag("device-page").assertIsDisplayed()
+        rule.onNodeWithTag("bottom-navigation").assertIsDisplayed()
+        rule.onNodeWithText("自动连接").assertIsDisplayed()
+        screenshot("device")
+        rule.onNodeWithContentDescription("设置").performClick()
         rule.onNodeWithTag("bottom-navigation").assertIsDisplayed()
         rule.onNodeWithTag("settings-category-general").performClick()
         rule.onNodeWithTag("language-selector").performClick()
@@ -59,14 +58,8 @@ class PhoneUiTest {
 
     @Test fun directModeOpensSystemWifiSettings() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        rule.leaveHomeScene {
-            onNodeWithTag("connection-status").performClick()
-            waitUntil(5_000) {
-                mainClock.advanceTimeByFrame()
-                onAllNodesWithTag("connection-guide").fetchSemanticsNodes().isNotEmpty()
-            }
-            onNodeWithTag("connection-guide").performClick()
-        }
+        rule.onNodeWithTag("connection-status").performClick()
+        rule.onNodeWithTag("connection-guide").assertIsDisplayed().performClick()
         rule.onNodeWithTag("direct-mode").performClick()
         rule.onNodeWithText("切换为直连模式").assertIsDisplayed()
         val monitor = instrumentation.addMonitor(IntentFilter(Settings.ACTION_WIFI_SETTINGS), null, true)
@@ -79,9 +72,7 @@ class PhoneUiTest {
     }
 
     @Test fun systemBackReturnsFromUnmodifiedPresetWithoutDiscardDialog() {
-        rule.leaveHomeScene {
-            onNodeWithContentDescription("脚本").performClick()
-        }
+        rule.onNodeWithContentDescription("脚本").performClick()
         rule.onNodeWithTag("script-preset-music-sprinkler").performScrollTo().performClick()
         rule.onNodeWithTag("script-editor").assertIsDisplayed()
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }

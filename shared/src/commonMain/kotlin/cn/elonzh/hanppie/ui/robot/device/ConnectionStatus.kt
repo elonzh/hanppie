@@ -2,7 +2,6 @@ package cn.elonzh.hanppie.ui.robot.device
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
@@ -33,7 +32,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun ConnectionStatusChip(
     state: ConsoleState,
     contentColor: Color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-    sceneStyle: Boolean = false,
     connectionMode: ConnectionMode = ConnectionMode.UNKNOWN,
     onClick: () -> Unit,
 ) {
@@ -52,8 +50,6 @@ internal fun ConnectionStatusChip(
     val status = if (state.connected) listOfNotNull(tr(Res.string.connected),
         state.battery?.let { "${tr(Res.string.battery)} $it%" }).joinToString(" · ") else label
     val description = "${tr(Res.string.connection_details)} · $status"
-    val pillBackground = if (sceneStyle) semantic.sceneGlass else colors.surfaceContainerHigh
-    val pillHeight = if (sceneStyle) HanppieTheme.sizes.scenePillHeight else 32.dp
     Box(
         Modifier.widthIn(max = 200.dp).heightIn(min = HanppieTheme.sizes.touchTarget)
             .testTag("connection-status")
@@ -63,37 +59,38 @@ internal fun ConnectionStatusChip(
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.height(pillHeight)
+            Modifier.height(HanppieTheme.sizes.statusPillHeight)
                 .clip(HanppieTheme.shapes.pill)
-                .background(pillBackground)
-                .then(
-                    if (sceneStyle) Modifier.border(1.dp, semantic.sceneGlassBorder, HanppieTheme.shapes.pill)
-                    else Modifier
-                )
-                .padding(horizontal = if (sceneStyle) 10.dp else 9.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (sceneStyle) 5.dp else 6.dp),
+                .background(colors.surfaceContainerHigh)
+                .padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (sceneStyle && state.connected) {
-                Image(painterResource(when (connectionMode) {
-                    ConnectionMode.ROUTER -> Res.drawable.official_connection_router
-                    ConnectionMode.DIRECT -> Res.drawable.official_connection_direct
-                    ConnectionMode.UNKNOWN -> Res.drawable.official_connection_generic
-                }), null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(contentColor))
-                state.battery?.let { battery ->
-                    BatteryIcon(battery, contentColor, Modifier.size(18.dp))
+            if (state.connected) {
+                Box(Modifier.size(6.dp).background(indicator, HanppieTheme.shapes.pill))
+                if (connectionMode != ConnectionMode.UNKNOWN) {
+                    Image(painterResource(when (connectionMode) {
+                        ConnectionMode.ROUTER -> Res.drawable.official_connection_router
+                        ConnectionMode.DIRECT -> Res.drawable.official_connection_direct
+                        ConnectionMode.UNKNOWN -> Res.drawable.official_connection_generic
+                    }), null, Modifier.size(15.dp), colorFilter = ColorFilter.tint(contentColor))
                 }
-            } else Box(Modifier.size(6.dp).background(indicator, HanppieTheme.shapes.pill))
+                state.battery?.let { battery ->
+                    BatteryIcon(battery, contentColor, Modifier.size(16.dp))
+                }
+            } else {
+                Box(Modifier.size(6.dp).background(indicator, HanppieTheme.shapes.pill))
+            }
             Text(
                 label,
                 Modifier.weight(1f, fill = false),
                 style = HanppieTheme.typography.caption,
-                fontWeight = if (sceneStyle) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = if (state.connected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = contentColor,
             )
-            if (!sceneStyle) WorkbenchIcon(WorkbenchGlyph.CHEVRON_RIGHT, contentColor, Modifier.size(14.dp))
+            WorkbenchIcon(WorkbenchGlyph.CHEVRON_RIGHT, contentColor, Modifier.size(14.dp))
         }
     }
 }

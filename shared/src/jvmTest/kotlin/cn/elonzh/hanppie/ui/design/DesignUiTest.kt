@@ -85,6 +85,7 @@ class DesignUiTest {
         try {
             setContent { TestWorkbenchTheme { Console(model, mutableStateOf(EditorDocument())) } }
             onNodeWithTag("connection-status").assertTextContains("连接中")
+            onNodeWithTag("cancel-connect").assertIsDisplayed()
             onNodeWithText("正在自动识别并连接机器人…", substring = false).assertDoesNotExist()
             saveDesignSnapshot("desktop-device-connecting", onRoot(), 1040, 700)
             runOnIdle { model.state.value = model.state.value.copy(
@@ -93,10 +94,10 @@ class DesignUiTest {
                 statusMessage = uiText(Res.string.disconnected),
             ) }
             waitForIdle()
-            val chat = onNodeWithContentDescription("对话").fetchSemanticsNode().boundsInRoot
-            val script = onNodeWithContentDescription("脚本").fetchSemanticsNode().boundsInRoot
-            assertEquals(48f, chat.height)
-            assertEquals(chat.center.y, script.center.y)
+            for (index in listOf(0, 1, 3, 5, 4)) {
+                onNodeWithTag("navigate-$index").assertIsDisplayed()
+            }
+            onNodeWithTag("companion-stage").assertIsDisplayed()
             onNodeWithTag("connection-status").performClick()
             onNodeWithText("连接状态").assertIsDisplayed()
             runOnIdle { model.state.value = model.state.value.copy(connected = true, statusMessage = uiText(Res.string.connected), connectedAddress = "192.0.2.1", battery = 72, signalQuality = 80) }
@@ -181,8 +182,8 @@ class DesignUiTest {
         try {
             setContent { TestWorkbenchTheme(appearance) { Console(model, mutableStateOf(EditorDocument())) } }
             val page = onNodeWithTag("device-page").fetchSemanticsNode().boundsInRoot
-            assertEquals(1440f, page.width)
-            assertEquals(0f, page.left, "The home scene fills the entire viewport")
+            assertTrue(page.width <= HanppieDesignTokens.PageMaxWidth.value, "Wide home content stays within max readable width")
+            assertTrue(page.left > 80f, "Wide home content sits beside the navigation rail and stays centered")
             saveDesignSnapshot("design-desktop-1440-light", onRoot(), 1440, 900)
             runOnIdle { appearance.update(AppearanceSettings(NightMode.DARK)) }
             saveDesignSnapshot("design-desktop-1440-dark", onRoot(), 1440, 900)
@@ -196,12 +197,12 @@ class DesignUiTest {
         try {
             setContent { TestWorkbenchTheme { Console(model, mutableStateOf(EditorDocument())) } }
             onNodeWithTag("device-page").assertIsDisplayed()
+            onNodeWithTag("companion-stage").assertIsDisplayed()
             onNodeWithTag("enter-remote").assertIsDisplayed()
-            onNodeWithTag("bottom-navigation").assertDoesNotExist()
-            val script = onNodeWithTag("navigate-1").fetchSemanticsNode().boundsInRoot
-            val chat = onNodeWithTag("navigate-3").fetchSemanticsNode().boundsInRoot
-            assertEquals(script.center.y, chat.center.y)
-            assertTrue(script.left >= 0f && chat.right <= 369f)
+            onNodeWithTag("bottom-navigation").assertIsDisplayed()
+            for (index in listOf(0, 1, 3, 5, 4)) {
+                onNodeWithTag("navigate-$index").assertIsDisplayed()
+            }
             saveDesignSnapshot("phone-portrait-home", onRoot(), 369, 822)
             onNodeWithTag("navigate-4").performClick()
             onNodeWithTag("bottom-navigation").assertIsDisplayed()
@@ -259,11 +260,15 @@ class DesignUiTest {
         assertTrue(contrastRatio(light.accentText, GraphiteOrangeLightColors.secondaryContainer) >= 4.5)
         assertTrue(contrastRatio(GraphiteOrangeLightColors.onSurface, GraphiteOrangeLightColors.background) >= 4.5)
         assertTrue(contrastRatio(GraphiteOrangeLightColors.onSurfaceVariantSummary, GraphiteOrangeLightColors.background) >= 4.5)
+        assertTrue(contrastRatio(GraphiteOrangeLightColors.onSurface, light.stageWell) >= 4.5)
+        assertTrue(contrastRatio(GraphiteOrangeLightColors.onSurfaceVariantSummary, light.stageWell) >= 4.5)
         assertTrue(contrastRatio(dark.accentText, GraphiteOrangeDarkColors.background) >= 4.5)
         assertTrue(contrastRatio(dark.accentText, GraphiteOrangeDarkColors.surfaceContainer) >= 4.5)
         assertTrue(contrastRatio(dark.accentText, GraphiteOrangeDarkColors.primaryVariant) >= 4.5)
         assertTrue(contrastRatio(GraphiteOrangeDarkColors.onSurface, GraphiteOrangeDarkColors.background) >= 4.5)
         assertTrue(contrastRatio(GraphiteOrangeDarkColors.onSurfaceVariantSummary, GraphiteOrangeDarkColors.background) >= 4.5)
+        assertTrue(contrastRatio(GraphiteOrangeDarkColors.onSurface, dark.stageWell) >= 4.5)
+        assertTrue(contrastRatio(GraphiteOrangeDarkColors.onSurfaceVariantSummary, dark.stageWell) >= 4.5)
     }
 }
 

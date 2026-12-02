@@ -41,10 +41,10 @@ class DisplayGeometryTest {
         val old=settingsJson.decodeFromString<SavedSettings>("{}")
         assertEquals(DisplaySettings(),old.display)
         assertTrue(old.display.showGimbalAngle);assertFalse(old.display.fillVideo)
-        assertEquals(SceneQuality.HIGH,old.display.sceneQuality)
-        val changed=old.copy(display=DisplaySettings(ReticleStyle.ROUND,true,false,true,SceneQuality.LOW))
+        val changed=old.copy(display=DisplaySettings(ReticleStyle.ROUND,true,false,true))
         val json=settingsJson.encodeToString(changed)
         assertEquals(changed,settingsJson.decodeFromString<SavedSettings>(json))
+        assertEquals(DisplaySettings(),settingsJson.decodeFromString<SavedSettings>("""{"display":{"sceneQuality":"LOW"}}""").display)
         assertFalse("headlight" in json || "zoomIn" in json || "zoomOut" in json)
     }
 }

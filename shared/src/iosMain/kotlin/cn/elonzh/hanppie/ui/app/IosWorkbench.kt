@@ -20,7 +20,6 @@ import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.platform.*
 import cn.elonzh.hanppie.ui.robot.audio.*
 import cn.elonzh.hanppie.ui.robot.remote.IosSpeakerInput
-import cn.elonzh.hanppie.ui.robot.scene.LocalRobotSceneTransparency
 import platform.Foundation.*
 import platform.UIKit.UIViewController
 import platform.UIKit.UIInterfaceOrientationUnknown
@@ -33,13 +32,12 @@ fun MainViewController(platform: IosPlatformServices): UIViewController = Compos
         onFocusBehavior = OnFocusBehavior.DoNothing
     },
 ) {
-    // Filament's transparent UIKit surface is placed above Compose, hiding home controls.
     val controller = androidx.compose.ui.uikit.LocalUIViewController.current
     val pressureTouch = remember(controller) { { controller.traitCollection.forceTouchCapability == UIForceTouchCapabilityAvailable } }
     val gyroscope = remember(controller) { { IosAimGyroscope {
         controller.view.window?.windowScene?.interfaceOrientation ?: UIInterfaceOrientationUnknown
     } } }
-    CompositionLocalProvider(LocalIosPlatformServices provides platform, LocalRobotSceneTransparency provides false,
+    CompositionLocalProvider(LocalIosPlatformServices provides platform,
         cn.elonzh.hanppie.ui.robot.remote.input.LocalPressureTouchAvailable provides pressureTouch,
         cn.elonzh.hanppie.ui.robot.remote.input.LocalAimGyroscope provides gyroscope) { IosWorkbench(platform) }
 }

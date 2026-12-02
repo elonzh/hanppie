@@ -68,7 +68,7 @@ internal object HanppieDesignTokens {
     val TopBarDenseHeight = 48.dp
     val TopBarCompactHeight = 52.dp
     val TopBarExpandedHeight = 64.dp
-    val ScenePillHeight = 36.dp
+    val StatusPillHeight = 32.dp
     val RemoteStick = 132.dp
     val RemoteStickCompactMin = 96.dp
     val RemoteStickCompactMax = 116.dp
@@ -79,13 +79,10 @@ internal object HanppieDesignTokens {
     val RemoteHudContent = Color(0xfff4f7fa)
     val RemoteHudMuted = Color(0xffb7c0c8)
     val RemoteHudDanger = Color(0xffff7165)
-    val SceneAccent = Color(0xffe97635)
-    val SceneOnAccent = Color(0xff201a16)
-    val SceneGlassSurface = Color(0xff14191f)
     const val RemoteHudAlpha = 0.60f
 }
 
-/** Semantic theme colors extending Miuix's ColorScheme for syntax, status, navigation, and 3D scene overlays. */
+/** Semantic theme colors extending Miuix's ColorScheme for syntax, status, navigation, and companion stage. */
 @Immutable
 internal data class HanppieSemanticColors(
     val dark: Boolean,
@@ -101,14 +98,12 @@ internal data class HanppieSemanticColors(
     val navActiveIndicator: Color,
     val navActiveContent: Color,
     val navInactiveContent: Color,
-    val sceneGlass: Color,
-    val sceneGlassBorder: Color,
-    val sceneContent: Color,
-    val sceneMuted: Color,
-    val sceneAccent: Color,
-    val sceneOnAccent: Color,
-    val sceneScrimTop: Color,
-    val sceneScrimBottom: Color,
+    val stageWell: Color,
+    val stageWellAccent: Color,
+    val stageRim: Color,
+    val stageRingTrack: Color,
+    val stageChassisTrack: Color,
+    val stageGimbalAccent: Color,
     val hudSurface: Color,
     val hudContent: Color,
     val hudMuted: Color,
@@ -131,14 +126,12 @@ internal fun hanppieSemanticColors(dark: Boolean): HanppieSemanticColors =
             navActiveIndicator = GraphiteOrangeDarkColors.primaryVariant,
             navActiveContent = GraphiteOrangeDarkColors.onPrimaryVariant,
             navInactiveContent = GraphiteOrangeDarkColors.onSurfaceVariantSummary,
-            sceneGlass = HanppieDesignTokens.SceneGlassSurface.copy(alpha = 0.62f),
-            sceneGlassBorder = Color.White.copy(alpha = 0.16f),
-            sceneContent = HanppieDesignTokens.RemoteHudContent,
-            sceneMuted = HanppieDesignTokens.RemoteHudContent.copy(alpha = 0.80f),
-            sceneAccent = HanppieDesignTokens.SceneAccent,
-            sceneOnAccent = HanppieDesignTokens.SceneOnAccent,
-            sceneScrimTop = Color.Black.copy(alpha = 0.44f),
-            sceneScrimBottom = Color.Black.copy(alpha = 0.56f),
+            stageWell = Color(0xff141a21),
+            stageWellAccent = Color(0xff18252d),
+            stageRim = Color(0xff2c3742),
+            stageRingTrack = Color(0xff303b46),
+            stageChassisTrack = HanppieDesignTokens.Dark.Information,
+            stageGimbalAccent = HanppieDesignTokens.Dark.Accent,
             hudSurface = HanppieDesignTokens.RemoteHudSurface,
             hudContent = HanppieDesignTokens.RemoteHudContent,
             hudMuted = HanppieDesignTokens.RemoteHudMuted,
@@ -159,14 +152,12 @@ internal fun hanppieSemanticColors(dark: Boolean): HanppieSemanticColors =
             navActiveIndicator = GraphiteOrangeLightColors.primaryVariant,
             navActiveContent = GraphiteOrangeLightColors.onPrimaryVariant,
             navInactiveContent = GraphiteOrangeLightColors.onSurfaceVariantSummary,
-            sceneGlass = HanppieDesignTokens.SceneGlassSurface.copy(alpha = 0.58f),
-            sceneGlassBorder = Color.White.copy(alpha = 0.18f),
-            sceneContent = HanppieDesignTokens.RemoteHudContent,
-            sceneMuted = HanppieDesignTokens.RemoteHudContent.copy(alpha = 0.82f),
-            sceneAccent = HanppieDesignTokens.SceneAccent,
-            sceneOnAccent = HanppieDesignTokens.SceneOnAccent,
-            sceneScrimTop = Color.Black.copy(alpha = 0.44f),
-            sceneScrimBottom = Color.Black.copy(alpha = 0.56f),
+            stageWell = Color(0xffebeef2),
+            stageWellAccent = Color(0xffe1eaee),
+            stageRim = Color(0xffd6dde4),
+            stageRingTrack = Color(0xffcbd3dc),
+            stageChassisTrack = HanppieDesignTokens.Light.Information,
+            stageGimbalAccent = HanppieDesignTokens.Light.Accent,
             hudSurface = HanppieDesignTokens.RemoteHudSurface,
             hudContent = HanppieDesignTokens.RemoteHudContent,
             hudMuted = HanppieDesignTokens.RemoteHudMuted,
@@ -233,7 +224,7 @@ internal object HanppieSizes {
     val toolbarPrimaryVisual: Dp = HanppieDesignTokens.ToolbarPrimaryVisualSize
     val toolbarIcon: Dp = 20.dp
     val toolbarCompactIcon: Dp = 18.dp
-    val scenePillHeight: Dp = HanppieDesignTokens.ScenePillHeight
+    val statusPillHeight: Dp = HanppieDesignTokens.StatusPillHeight
     fun topBarHeight(compact: Boolean, dense: Boolean): Dp = when {
         dense -> HanppieDesignTokens.TopBarDenseHeight
         compact -> HanppieDesignTokens.TopBarCompactHeight

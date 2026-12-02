@@ -303,7 +303,7 @@ class ConsoleUiTest {
             rule.setContent { WorkbenchTheme {
                 Box(Modifier.requiredSize(393.dp, 740.dp)) { Console(model, mutableStateOf(EditorDocument())) }
             } }
-            rule.onNodeWithTag("bottom-navigation").assertDoesNotExist()
+            rule.onNodeWithTag("bottom-navigation").assertIsDisplayed()
             rule.onNodeWithText("自动连接").assertIsDisplayed()
             rule.onNodeWithText("手机或电脑需与机器人连接同一 Wi-Fi").assertDoesNotExist()
             snapshot("phone-device")
@@ -1538,7 +1538,7 @@ log_ctrl.print_msg("Beck: Because it's Friday night!")"""
             rule.setContent { WorkbenchTheme {
                 Box(Modifier.requiredSize(393.dp, 740.dp)) { Console(model, mutableStateOf(EditorDocument())) }
             } }
-            rule.onNodeWithTag("script-run-banner").assertDoesNotExist()
+            rule.onNodeWithTag("script-run-banner").assertIsDisplayed()
             rule.onNodeWithContentDescription("对话").performClick()
             rule.onNodeWithTag("script-run-banner").assertIsDisplayed()
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
@@ -1577,7 +1577,7 @@ log_ctrl.print_msg("Beck: Because it's Friday night!")"""
             rule.setContent { WorkbenchTheme {
                 Box(Modifier.requiredSize(width.value, height.value)) { Console(model, mutableStateOf(EditorDocument())) }
             } }
-            rule.onNodeWithTag("script-run-banner").assertDoesNotExist()
+            rule.onNodeWithTag("script-run-banner").assertIsDisplayed()
             rule.onNodeWithContentDescription("对话").performClick()
             rule.onNodeWithTag("script-run-banner").assertIsDisplayed()
             rule.onNodeWithText("好奇哨兵").assertIsDisplayed()
