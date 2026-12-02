@@ -16,8 +16,8 @@ final class ApplePlatformServices: NSObject, IosPlatformServices {
         }
     }
     func videoView() -> UIView { video.view }
-    func configureVideo(onFrame: @escaping (Data) -> Void, onError: @escaping (String) -> Void) {
-        video.configure(frame: { onFrame($0) }, error: onError)
+    func configureVideo(onFrame: @escaping (Data, KotlinLong) -> Void, onError: @escaping (String) -> Void) {
+        video.configure(frame: { onFrame($0, KotlinLong(value: $1)) }, error: onError)
     }
     func videoPacket(bytes: Data) { video.receive(bytes) }
     func audioPacket(bytes: Data) {
@@ -61,6 +61,19 @@ final class ApplePlatformServices: NSObject, IosPlatformServices {
         DispatchQueue.main.async { self.microphone.finishTalk { completion($0, $1) } }
     }
     func cancelTalk() { DispatchQueue.main.async { self.microphone.cancel() } }
+    func setLandscapeLocked(locked: Bool) {
+        DispatchQueue.main.async {
+            HanppieAppDelegate.landscapeLocked = locked
+            let mask: UIInterfaceOrientationMask = locked
+                ? .landscape
+                : (UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown)
+            for scene in UIApplication.shared.connectedScenes {
+                guard let windowScene = scene as? UIWindowScene else { continue }
+                windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+                windowScene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+            }
+        }
+    }
     func startSpeech(languageTag: String, onResult: @escaping (String, KotlinBoolean, String?) -> Void) {
         DispatchQueue.main.async { self.stream.stop(); self.clips.stop(); self.microphone.startSpeech(languageTag: languageTag) { onResult($0, KotlinBoolean(value: $1), $2) } }
     }

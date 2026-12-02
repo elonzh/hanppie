@@ -43,6 +43,9 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,7 +57,8 @@ internal class RobotDecoder(
     private val audio: Boolean,
     private val report: (String, Boolean) -> Unit,
     private val onRecordingStopped: () -> Unit = {},
-    private val onVideoFrame: () -> Unit = {},
+    private val onRecordingError: (String) -> Unit = {},
+    private val onVideoFrame: (TimeMark) -> Unit = {},
     private val resolution: VideoResolution = VideoResolution.R720P,
 ) : AutoCloseable {
     private val videoQueue = ArrayBlockingQueue<ByteArray>(256)
@@ -91,21 +95,28 @@ internal class RobotDecoder(
                         format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
                         format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
                         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2_000_000)
-                        codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-                            configure(format, surface, null, 0)
-                            setOnFrameRenderedListener({ _, _, _ -> if (active.get()) onVideoFrame() }, android.os.Handler(android.os.Looper.getMainLooper()))
-                            start()
-                        }
+                        // Assign codec before configure/start so finally always releases on partial failure (R2-ARCH-13).
+                        val created = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                        codec = created
+                        created.configure(format, surface, null, 0)
+                        created.setOnFrameRenderedListener({ _, _, nanoTime ->
+                            if (active.get()) {
+                                val ageNanos = (System.nanoTime() - nanoTime).coerceAtLeast(0L)
+                                onVideoFrame(TimeSource.Monotonic.markNow() - ageNanos.nanoseconds)
+                            }
+                        }, android.os.Handler(android.os.Looper.getMainLooper()))
+                        created.start()
                     }
                     val frame = units.accept(nal) ?: continue
                     val decoder = codec ?: continue
                     recorder.get()?.let { activeRecorder ->
                         runCatching { activeRecorder.frame(frame, sps, pps, System.nanoTime() / 1_000) }.onFailure { error ->
                             if (recorder.compareAndSet(activeRecorder, null)) {
-                                activeRecorder.discard()
+                                runCatching { activeRecorder.discard() }
                                 onRecordingStopped()
-                                report(tr(Res.string.recording_failed_value,
-                                    error.message ?: error.javaClass.simpleName), false)
+                                // Recording errors must never tear down healthy live video playback (R2-ARCH-12).
+                                onRecordingError(tr(Res.string.recording_failed_value,
+                                    error.message ?: error.javaClass.simpleName))
                             }
                         }
                     }
@@ -136,41 +147,45 @@ internal class RobotDecoder(
             format.setByteBuffer("csd-0", ByteBuffer.wrap(head))
             format.setByteBuffer("csd-1", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0).apply { flip() })
             format.setByteBuffer("csd-2", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(80000000).apply { flip() })
-            codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS).apply { configure(format, null, null, 0); start() }
-            track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+            val createdCodec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
+            codec = createdCodec
+            createdCodec.configure(format, null, null, 0)
+            createdCodec.start()
+            val createdTrack = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                 .setBufferSizeInBytes(AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT) * 2).build()
-            track.play()
+            track = createdTrack
+            createdTrack.play()
             val info = MediaCodec.BufferInfo(); var stamp = 0L
             while (active.get()) {
                 val packet = audioQueue.poll(30, TimeUnit.MILLISECONDS) ?: continue
-                val input = codec.dequeueInputBuffer(10000)
+                val input = createdCodec.dequeueInputBuffer(10000)
                 if (input >= 0) {
-                    codec.getInputBuffer(input)!!.apply { clear(); put(packet) }
-                    codec.queueInputBuffer(input, 0, packet.size, stamp, 0); stamp += 20000
+                    createdCodec.getInputBuffer(input)!!.apply { clear(); put(packet) }
+                    createdCodec.queueInputBuffer(input, 0, packet.size, stamp, 0); stamp += 20000
                 }
-                var output = codec.dequeueOutputBuffer(info, 10000)
+                var output = createdCodec.dequeueOutputBuffer(info, 10000)
                 while (output >= 0) {
-                    codec.getOutputBuffer(output)?.let { buffer ->
+                    createdCodec.getOutputBuffer(output)?.let { buffer ->
                         buffer.position(info.offset); buffer.limit(info.offset + info.size)
                         val pcm = ByteArray(info.size)
                         buffer.get(pcm)
                         recorder.get()?.let { activeRecorder ->
                             runCatching { activeRecorder.audio(pcm, System.nanoTime() / 1_000) }.onFailure { error ->
                                 if (recorder.compareAndSet(activeRecorder, null)) {
-                                    activeRecorder.discard()
+                                    runCatching { activeRecorder.discard() }
                                     onRecordingStopped()
-                                    report(tr(Res.string.recording_failed_value,
-                                        error.message ?: error.javaClass.simpleName), false)
+                                    onRecordingError(tr(Res.string.recording_failed_value,
+                                        error.message ?: error.javaClass.simpleName))
                                 }
                             }
                         }
                         buffer.position(info.offset); buffer.limit(info.offset + info.size)
-                        val written = track.write(buffer, info.size, AudioTrack.WRITE_BLOCKING)
+                        val written = createdTrack.write(buffer, info.size, AudioTrack.WRITE_BLOCKING)
                         check(written >= 0) { tr(Res.string.audio_playback_failed_value,written) }
                     }
-                    codec.releaseOutputBuffer(output, false)
-                    output = codec.dequeueOutputBuffer(info, 0)
+                    createdCodec.releaseOutputBuffer(output, false)
+                    output = createdCodec.dequeueOutputBuffer(info, 0)
                 }
             }
         } catch (e: Exception) { if (active.get()) report(tr(Res.string.audio_error_value,e.message),true) }
@@ -179,9 +194,8 @@ internal class RobotDecoder(
     override fun close() {
         active.set(false); videoThread.join(1000); audioThread?.join(1000)
         recorder.getAndSet(null)?.let { runCatching { it.finish() }
-            .onSuccess { report("", false) }
-            .onFailure { error -> report(tr(Res.string.recording_failed_value,
-                error.message ?: error.javaClass.simpleName), false) } }
+            .onFailure { error -> onRecordingError(tr(Res.string.recording_failed_value,
+                error.message ?: error.javaClass.simpleName)) } }
     }
 }
 
@@ -202,19 +216,35 @@ private class AndroidVideoOutput(private val context: Context) {
                 put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Hanppie")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
-            uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values))
-            file = null
-            descriptor = checkNotNull(resolver.openFileDescriptor(uri, "rw"))
-            muxer = MediaMuxer(descriptor.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            displayPath = "${Environment.DIRECTORY_MOVIES}/Hanppie/$name"
+            val insertedUri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values))
+            var openedDescriptor: android.os.ParcelFileDescriptor? = null
+            try {
+                openedDescriptor = checkNotNull(resolver.openFileDescriptor(insertedUri, "rw"))
+                val createdMuxer = MediaMuxer(openedDescriptor.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                uri = insertedUri
+                file = null
+                descriptor = openedDescriptor
+                muxer = createdMuxer
+                displayPath = "${Environment.DIRECTORY_MOVIES}/Hanppie/$name"
+            } catch (error: Throwable) {
+                runCatching { openedDescriptor?.close() }
+                runCatching { resolver.delete(insertedUri, null, null) }
+                throw error
+            }
         } else {
             uri = null
             descriptor = null
             val directory = checkNotNull(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)).resolve("Hanppie")
             check(directory.mkdirs() || directory.isDirectory)
-            file = directory.resolve(name)
-            muxer = MediaMuxer(file.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            displayPath = file.absolutePath
+            val createdFile = directory.resolve(name)
+            try {
+                muxer = MediaMuxer(createdFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                file = createdFile
+                displayPath = createdFile.absolutePath
+            } catch (error: Throwable) {
+                runCatching { createdFile.delete() }
+                throw error
+            }
         }
     }
 
@@ -238,14 +268,25 @@ private class AndroidVideoRecorder(
 
     private val output = AndroidVideoOutput(context.applicationContext)
     private val muxer = output.muxer
-    private val audioEncoder = if (withAudio) MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
-        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 48_000, 1).apply {
-            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8_192)
+    private val audioEncoder: MediaCodec? = if (withAudio) {
+        var createdEncoder: MediaCodec? = null
+        try {
+            createdEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 48_000, 1).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8_192)
+            }
+            createdEncoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            createdEncoder.start()
+            createdEncoder
+        } catch (error: Throwable) {
+            runCatching { createdEncoder?.stop() }
+            runCatching { createdEncoder?.release() }
+            runCatching { muxer.release() }
+            runCatching { output.complete(false) }
+            throw error
         }
-        configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        start()
     } else null
     private val pendingVideo = ArrayDeque<Sample>()
     private val pendingAudio = ArrayDeque<Sample>()
@@ -325,7 +366,7 @@ private class AndroidVideoRecorder(
             return output.displayPath
         } finally {
             runCatching { audioEncoder?.stop() }
-            audioEncoder?.release()
+            runCatching { audioEncoder?.release() }
             val releaseResult = runCatching { muxer.release() }
             output.complete(success)
             releaseResult.getOrThrow()
@@ -336,7 +377,7 @@ private class AndroidVideoRecorder(
         if (closed) return
         closed = true
         runCatching { audioEncoder?.stop() }
-        audioEncoder?.release()
+        runCatching { audioEncoder?.release() }
         if (started) runCatching { muxer.stop() }
         runCatching { muxer.release() }
         runCatching { output.complete(false) }
@@ -459,8 +500,10 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
     var playing by remember { mutableStateOf(true) }
     var sound by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
+    var retryEpoch by remember { mutableStateOf(0L) }
     val state by model.state.collectAsState()
-    val cachedFrame = model.videoFrames.image(state.connectedAddress)
+    val connectionRevision = model.currentConnectionRevision
+    val cachedFrame = model.videoFrames.image(state.connectedAddress, connectionRevision)
     val display by model.displaySettings.collectAsState()
     val mediaSettings by model.mediaSettings.collectAsState()
     val resolution = mediaSettings.videoResolution
@@ -476,8 +519,9 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
                 val saved = withContext(Dispatchers.IO) { runCatching { saveAndroidPhoto(context, bitmap) } }
                 bitmap.recycle()
                 saved.fold(
-                    { controls.notice(uiText(Res.string.media_photo_saved)); "" },
-                    { controls.notice(uiText(Res.string.media_photo_failed)); "" })
+                    { controls.notice(uiText(Res.string.media_photo_saved)) },
+                    { controls.notice(uiText(Res.string.media_photo_failed)) },
+                )
             }
         }, Handler(Looper.getMainLooper()))
     }
@@ -497,8 +541,9 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
             uiScope.launch {
                 val saved = withContext(Dispatchers.IO) { runCatching { activeDecoder.stopRecording() } }
                 saved.fold(
-                    { controls.notice(uiText(Res.string.media_video_saved)); "" },
-                    { controls.notice(uiText(Res.string.media_record_failed)); "" })
+                    { controls.notice(uiText(Res.string.media_video_saved)) },
+                    { controls.notice(uiText(Res.string.media_record_failed)) },
+                )
             }
         }
     }
@@ -509,6 +554,7 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
         var previous = controls.requests.value
         controls.requests.collect { request ->
             if (request.video != previous.video) playing = !playing
+            if (request.retryVideo != previous.retryVideo) { playing = true; retryEpoch += 1 }
             if (request.photo != previous.photo) takePhoto()
             if (request.recording != previous.recording) toggleRecording()
             if (request.robotMicrophone != previous.robotMicrophone && !recording) { sound = !sound; if (sound) playing = true }
@@ -520,30 +566,57 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
     fun retainFrame() {
         val view = surfaceView ?: return
         if (view.width <= 0 || view.height <= 0 || !controls.state.value.videoReady) return
+        val address = state.connectedAddress
+        val revision = connectionRevision
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         runCatching {
             PixelCopy.request(view, bitmap, { result ->
-                if (result == PixelCopy.SUCCESS) model.videoFrames.publish(state.connectedAddress, bitmap.asImageBitmap()) else bitmap.recycle()
+                if (result == PixelCopy.SUCCESS) model.videoFrames.publishSnapshot(address, bitmap.asImageBitmap(), connectionRevision = revision) else bitmap.recycle()
             }, Handler(Looper.getMainLooper()))
         }.onFailure { bitmap.recycle() }
     }
-    DisposableEffect(surface, playing, streamEnabled, sound, state.connected, resolution) {
+    DisposableEffect(surface, playing, streamEnabled, sound, state.connected, state.connectedAddress, connectionRevision, resolution, retryEpoch) {
         controls.videoReady(false)
+        if (!playing || !streamEnabled || !state.connected) {
+            model.videoFrames.clearFreshness()
+        }
         if (!playing) { controls.discardPreview() }
+        val decoderActive = AtomicBoolean(true)
+        val connectedAddress = state.connectedAddress
+        val connectedRevision = connectionRevision
         val activeDecoder = if (surface != null && playing && streamEnabled && state.connected) RobotDecoder(surface!!, sound,
-            report = { message, isAudio -> if (message.isNotBlank()) uiScope.launch { controls.notice(uiText(if (isAudio) Res.string.media_audio_failed else Res.string.media_video_failed)) } },
-            onRecordingStopped = { uiScope.launch { recording = false; controls.recording(false) } },
-            onVideoFrame = { controls.videoReady(true) },
+            report = { message, isAudio ->
+                if (message.isNotBlank() && decoderActive.get()) uiScope.launch {
+                    if (!decoderActive.get()) return@launch
+                    if (isAudio) controls.notice(uiText(Res.string.media_audio_failed))
+                    else { playing = false; controls.videoFailed(uiText(Res.string.media_video_failed)) }
+                }
+            },
+            onRecordingStopped = { if (decoderActive.get()) uiScope.launch { recording = false; controls.recording(false) } },
+            onRecordingError = { if (decoderActive.get()) uiScope.launch { controls.notice(uiText(Res.string.media_record_failed)) } },
+            onVideoFrame = { renderedAt ->
+                if (decoderActive.get()) {
+                    model.videoFrames.recordLiveFrame(connectedAddress, renderedAt, connectedRevision)
+                    controls.videoReady(true)
+                }
+            },
             resolution = resolution) else null
         decoder = activeDecoder
         if (activeDecoder != null) { model.videoSink = activeDecoder::video; model.audioSink = activeDecoder::audio; model.startMedia(sound) }
         onDispose {
+            decoderActive.set(false)
             retainFrame()
             controls.videoReady(false)
+            model.videoFrames.clearFreshness()
             if (decoder === activeDecoder) decoder = null
             recording = false
             controls.recording(false)
-            if (activeDecoder != null) { model.stopMedia(); activeDecoder.close() }
+            if (activeDecoder != null) {
+                model.stopMedia()
+                kotlin.concurrent.thread(name = "hanppie-android-video-close", isDaemon = true) {
+                    activeDecoder.close()
+                }
+            }
         }
     }
     Box(modifier.background(Color.Black)) {

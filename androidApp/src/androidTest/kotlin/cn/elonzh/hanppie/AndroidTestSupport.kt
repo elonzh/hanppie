@@ -8,21 +8,18 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.view.PixelCopy
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import cn.elonzh.hanppie.ui.app.sharedSettingsDataStore
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.rules.TestRule
@@ -59,14 +56,7 @@ internal fun <T> withSettingsDataStore(
     context: Context,
     block: suspend (androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>) -> T,
 ): T = runBlocking {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val store = PreferenceDataStoreFactory.create(scope = scope, produceFile = { settingsDataStoreFile(context) })
-    try {
-        block(store)
-    } finally {
-        scope.cancel()
-        scope.coroutineContext[Job]?.join()
-    }
+    block(sharedSettingsDataStore(settingsDataStoreFile(context)))
 }
 
 /** HyperOS can stall ActivityScenario launches; other platforms use the hermetic test API. */
@@ -97,6 +87,28 @@ internal fun captureActivityScreenshot(name: String) {
     val destination = File(instrumentation.targetContext.getExternalFilesDir(null), "ui-$name.png")
     destination.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     bitmap.recycle()
+}
+
+/**
+ * Runs assertions/navigation while the 3D home scene is mounted. Filament drives a continuous
+ * `withFrameNanos` render loop, so automatic Compose idling cannot settle until leaving the scene.
+ */
+internal fun ComposeTestRule.leaveHomeScene(action: ComposeTestRule.() -> Unit) {
+    mainClock.autoAdvance = false
+    try {
+        waitUntil(15_000) {
+            mainClock.advanceTimeByFrame()
+            onAllNodesWithTag("device-page").fetchSemanticsNodes().isNotEmpty()
+        }
+        repeat(4) { mainClock.advanceTimeByFrame() }
+        action()
+        waitUntil(10_000) {
+            mainClock.advanceTimeByFrame()
+            onAllNodesWithTag("robot-scene").fetchSemanticsNodes().isEmpty()
+        }
+    } finally {
+        mainClock.autoAdvance = true
+    }
 }
 
 private fun resumedActivity(): Activity? {

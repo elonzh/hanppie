@@ -108,8 +108,10 @@ internal class ModelConfigurationTester(
             } catch (error: Exception) {
                 if (catalogRequest.load() === request) {
                     val detail = diagnostic(error, config)
+                    val safeOrigin = cn.elonzh.hanppie.ui.settings.normalizedEndpointOrigin(config.endpoint) ?: "<invalid>"
+                    val category = (error as? ProbeFailure)?.stage?.name ?: error::class.simpleName.orEmpty()
                     modelTesterLogger.error {
-                        "Model catalog request failed provider=${config.provider.name} endpoint=${config.endpoint} detail=$detail"
+                        "Model catalog request failed provider=${config.provider.name} origin=$safeOrigin category=$category"
                     }
                     updateCatalog(request) { initial.copy(
                         message = (error as? ProbeFailure)?.feedback ?: uiText(Res.string.model_catalog_load_failed_value, detail),
@@ -142,9 +144,10 @@ internal class ModelConfigurationTester(
                         uiText(Res.string.model_test_model_missing_value, redact(config.model, config)))
                 }
                 stages += passed(ModelTestStage.CATALOG)
+                val safeOrigin = cn.elonzh.hanppie.ui.settings.normalizedEndpointOrigin(config.endpoint) ?: "<invalid>"
                 modelTesterLogger.info {
                     "Model configuration test passed stages=${stages.joinToString { it.stage.name }} " +
-                        "provider=${config.provider.name} endpoint=${config.endpoint} models=${models.size}"
+                        "provider=${config.provider.name} origin=$safeOrigin models=${models.size}"
                 }
                 state.value = ModelTestState(
                     success = true,
@@ -161,9 +164,11 @@ internal class ModelConfigurationTester(
                     else -> ModelTestStage.CATALOG
                 }
                 val detail = diagnostic(error, config)
+                val safeOrigin = cn.elonzh.hanppie.ui.settings.normalizedEndpointOrigin(config.endpoint) ?: "<invalid>"
+                val category = error::class.simpleName.orEmpty()
                 modelTesterLogger.error {
                     "Model configuration test failed stage=${failedStage.name} " +
-                        "provider=${config.provider.name} endpoint=${if (failedStage == ModelTestStage.LOCAL) "[local validation]" else config.endpoint} detail=$detail"
+                        "provider=${config.provider.name} origin=${if (failedStage == ModelTestStage.LOCAL) "[local validation]" else safeOrigin} category=$category"
                 }
                 if (stages.none { it.stage == failedStage }) {
                     stages += ModelTestStageResult(failedStage, false, detail)
@@ -197,7 +202,17 @@ internal class ModelConfigurationTester(
         if (response.status.value !in 200..299) {
             throw ProbeFailure(ModelTestStage.CATALOG, uiText(Res.string.model_catalog_load_failed_value, "HTTP ${response.status.value}"))
         }
-        val models = parseDiscoveredModelIds(response.body(), config.provider)
+        val body = response.body<String>()
+        val models = try {
+            parseDiscoveredModelIds(body, config.provider)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw ProbeFailure(
+                ModelTestStage.CATALOG,
+                uiText(Res.string.model_test_catalog_failed_value, error::class.simpleName ?: "InvalidCatalog"),
+            )
+        }
         return models.distinct().sorted().also {
             if (it.isEmpty()) throw ProbeFailure(ModelTestStage.CATALOG,
                 uiText(Res.string.model_test_catalog_failed_value, "EmptyCatalog"))
@@ -224,10 +239,10 @@ internal class ModelConfigurationTester(
     ) : IllegalStateException(feedback.resolve())
 
     private fun diagnostic(error: Exception, config: ModelSettings): String =
-        redact((error as? ProbeFailure)?.message ?: error.toString(), config)
+        (error as? ProbeFailure)?.message ?: ProviderErrorSanitizer.sanitizeUserSummary(error, config.apiKey)
 
     private fun redact(detail: String, config: ModelSettings): String =
-        if (config.apiKey.isBlank()) detail else detail.replace(config.apiKey, "[redacted]")
+        ProviderErrorSanitizer.redactSecrets(detail, config.apiKey)
 
     private fun updateCatalog(request: Any, transform: (ModelCatalogState) -> ModelCatalogState) {
         catalogState.update { if (catalogRequest.load() === request) transform(it) else it }
@@ -235,7 +250,12 @@ internal class ModelConfigurationTester(
 }
 
 internal fun modelCatalogUrl(config: ModelSettings): String = URLBuilder(config.endpoint).apply {
-    encodedPath = config.provider.catalogPath
+    if (config.provider == ModelProviderPreset.CUSTOM) {
+        val basePath = encodedPath.trimEnd('/')
+        encodedPath = if (basePath.isEmpty()) "/models" else "$basePath/models"
+    } else {
+        encodedPath = config.provider.catalogPath
+    }
 }.buildString()
 
 internal fun parseDiscoveredModelIds(body: String, provider: ModelProviderPreset): List<String> {

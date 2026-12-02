@@ -67,7 +67,10 @@ class ConfirmationDialogsUiTest {
                 } }
                 for(language in languages) {
                     runOnIdle { Localization.select(language.preference) }
-                    onNodeWithTag("restore-default-settings").performClick()
+                    if (onAllNodesWithTag("restore-default-settings").fetchSemanticsNodes().isEmpty()) {
+                        onNodeWithTag("settings-category-general").performScrollTo().performClick()
+                    }
+                    onNodeWithTag("restore-default-settings").performScrollTo().performClick()
                     if(language==AppLanguage.SIMPLIFIED_CHINESE) picture("${language.preference}-reset-top","restore-defaults-confirm")
                     checkSummary(tr(Res.string.restore_default_settings_summary))
                     onNodeWithTag("restore-defaults-confirm").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)

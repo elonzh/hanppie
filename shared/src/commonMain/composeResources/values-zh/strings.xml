@@ -1737,4 +1737,11 @@
     <string name="script_console_expand">展开运行日志</string>
     <string name="script_console_collapse">收起运行日志</string>
     <string name="restore_defaults_summary">还原语言、外观及全部应用配置</string>
+    <string name="cockpit_waiting_video">正在等待实时画面…</string>
+    <string name="cockpit_video_timeout">未能收到实时画面，请检查连接后重试。</string>
+    <string name="delete_conversation">删除对话</string>
+    <string name="delete_conversation_warning">确定要删除“%1$s”吗？该对话历史将被永久移除。</string>
+    <string name="chat_active_run_elsewhere">另一段对话正在运行。</string>
+    <string name="chat_active_approval_elsewhere">另一段对话正在等待你的审批。</string>
+    <string name="chat_return_to_active_run">查看</string>
 </resources>

@@ -893,9 +893,10 @@ class ChatAgentTest {
         assertFails { config.copy(endpoint = "https://example.com?debug=true").validate() }
         assertFails { config.copy(endpoint = "https://example.com/#fragment").validate() }
     }
-    @Test fun originalProviderExceptionIsNotRewritten(): Unit = runBlocking {
+    @Test fun providerExceptionPreservesSafeDiagnosticsAndRedactsSecrets(): Unit = runBlocking {
         val fake = Fake { throw ai.koog.http.client.KoogHttpClientException(statusCode = 401,
-            errorBody = "Authorization: Bearer provider-secret", message = "request-private-content") }
+            errorBody = "Authorization: Bearer provider-secret raw-body-secret",
+            message = "request-private-content Bearer ${config.apiKey} Authorization: Bearer provider-secret") }
         val history = TestSessionHistory()
         agent({ "disconnected" }, { error("Must not execute") }, { error("Must not stop") }, fake, history).use { agent ->
             agent.ready()
@@ -903,11 +904,19 @@ class ChatAgentTest {
             val error = requireNotNull(agent.finished().error).resolve()
             val runId = history.events.filterIsInstance<AgentStartingEvent>().single().runId
             assertFalse(error.contains(runId))
-            assertContains(error, "request-private-content")
+            assertContains(error, "ProviderHttpError")
+            assertContains(error, "401")
+            assertFalse(error.contains("request-private-content"), "Arbitrary gateway text must not leak into UI error: $error")
+            assertFalse(error.contains("provider-secret"), "Provider secret must be omitted from UI error: $error")
+            assertFalse(error.contains(config.apiKey), "Configured API key must be omitted from UI error: $error")
+            assertFalse(error.contains("raw-body-secret"), "Raw HTTP error body must be omitted from UI error: $error")
             val failure = history.events.filterIsInstance<AgentExecutionFailedEvent>().single().failure
-            assertContains(failure, "KoogHttpClientException")
-            assertContains(failure, "request-private-content")
-            assertContains(failure, "ChatAgentTest")
+            assertContains(failure, "ProviderHttpError")
+            assertContains(failure, "401")
+            assertFalse(failure.contains("request-private-content"), "Arbitrary gateway text must not leak into failure record: $failure")
+            assertFalse(failure.contains("provider-secret"), "Provider secret must be omitted from failure record: $failure")
+            assertFalse(failure.contains(config.apiKey), "Configured API key must be omitted from failure record: $failure")
+            assertFalse(failure.contains("raw-body-secret"), "Raw HTTP error body must be omitted from failure record: $failure")
         }
     }
 

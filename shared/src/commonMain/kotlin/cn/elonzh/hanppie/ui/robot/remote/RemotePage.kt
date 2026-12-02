@@ -180,7 +180,9 @@ internal fun RemotePage(
     val videoFrame = model.videoFrames.image(connected.connectedAddress)
     var videoFresh by remember { mutableStateOf(false) }
     val foreground by model.foregroundState.collectAsState()
-    val enabled = remoteEnabled && inputEnabled && foreground
+    val windowActive by model.windowActive.collectAsState()
+    val activeWindow = foreground && windowActive
+    val enabled = remoteEnabled && inputEnabled && activeWindow
     val preferredGelSelected by model.gelSelected.collectAsState()
     val gelSelected = challenge.firing?.let { it == ChallengeFiring.GEL } ?: preferredGelSelected
     val gear by model.driveGear.collectAsState()
@@ -238,8 +240,8 @@ internal fun RemotePage(
     } }
     DisposableEffect(aimInput) { onDispose { aimInput.close() } }
     DisposableEffect(pressureInput) { onDispose { pressureInput.retire() } }
-    LaunchedEffect(enabled, foreground, armMode, challenge.blocksControl, challengeChoosing) {
-        if (!enabled || !foreground || armMode || challenge.blocksControl || challengeChoosing) {
+    LaunchedEffect(enabled, activeWindow, armMode, challenge.blocksControl, challengeChoosing) {
+        if (!enabled || !activeWindow || armMode || challenge.blocksControl || challengeChoosing) {
             suppressedKeys = suppressedKeys + physicalKeys
             model.pushToTalk.cancel()
             releaseTalk()
@@ -272,14 +274,14 @@ internal fun RemotePage(
     }
     LaunchedEffect(enabled, connected.connectedAddress) {
         while (enabled) {
-            videoFresh = model.videoFrames.isFresh(connected.connectedAddress)
+            videoFresh = model.videoFrames.isFresh(connected.connectedAddress, model.currentConnectionRevision)
             delay(100)
         }
         videoFresh = false
     }
     LaunchedEffect(tracking.active, enabled) {
         while (tracking.active) {
-            if (!enabled || !model.videoFrames.isFresh(connected.connectedAddress)) {
+            if (!enabled || !model.videoFrames.isFresh(connected.connectedAddress, model.currentConnectionRevision)) {
                 model.stopObjectTracking()
                 break
             }
@@ -288,7 +290,7 @@ internal fun RemotePage(
     }
     LaunchedEffect(vision.ownsPipeline, enabled) {
         while (vision.ownsPipeline) {
-            if (!enabled || !model.videoFrames.isFresh(connected.connectedAddress)) {
+            if (!enabled || !model.videoFrames.isFresh(connected.connectedAddress, model.currentConnectionRevision)) {
                 model.stopVision()
                 break
             }
@@ -320,7 +322,7 @@ internal fun RemotePage(
     }
     LaunchedEffect(challenge.ownsRound, enabled) {
         while (model.challenge.value.ownsRound) {
-            if (!enabled || !model.videoFrames.isFresh(connected.connectedAddress)) { model.stopChallenge(); break }
+            if (!enabled || !model.videoFrames.isFresh(connected.connectedAddress, model.currentConnectionRevision)) { model.stopChallenge(); break }
             delay(100)
         }
     }
@@ -334,9 +336,19 @@ internal fun RemotePage(
             focus.requestFocus()
         }
     }
+    var wasEnabled by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) {
-        if (enabled) focus.requestFocus()
-        else { if (armMode) suppressedKeys = suppressedKeys + physicalKeys; keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire(); model.robotArm.stopControl(); model.stopFiring() }
+        if (enabled) {
+            wasEnabled = true
+            focus.requestFocus()
+        } else {
+            // Suppress all currently held keys and cancel gimbal centering BEFORE zeroing so stale video
+            // revokes mechanical velocity immediately and never replays held keys on recovery (R3-UI P1-1, P1-2).
+            suppressedKeys = suppressedKeys + physicalKeys
+            keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false
+            pressureInput.retire(); model.robotArm.stopControl(); model.stopFiring()
+            if (wasEnabled || remoteEnabled) model.clearRemoteInputs()
+        }
     }
     LaunchedEffect(enabled) {
         while (enabled) {
@@ -364,7 +376,7 @@ internal fun RemotePage(
     }
     val currentShiftHeld = Key.ShiftLeft in currentKeys || Key.ShiftRight in currentKeys
     val fireKeyHeld = currentControl.shortcuts.isHeld(ControlAction.Fire, currentKeys, currentShiftHeld)
-    val shouldFire = enabled && manualActionsEnabled && !gunCooling.ownsCooling &&
+    val shouldFire = enabled && manualActionsEnabled && !gunCooling.ownsCooling && !connected.busy &&
         (fireKeyHeld || firePointerHeld || (pressureAllowed && pressureInput.isHeld(model.remoteInputRevision)))
     LaunchedEffect(shouldFire) {
         if (shouldFire) model.startFiring() else model.stopFiring()
@@ -376,7 +388,7 @@ internal fun RemotePage(
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         if (currentPressureAllowed && pageFocused && inputLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                            model.isForeground && model.videoFrames.isFresh(model.state.value.connectedAddress))
+                            model.isForeground && model.videoFrames.isFresh(model.state.value.connectedAddress, model.currentConnectionRevision))
                             pressureInput.update(event.changes.mapNotNull(::pressureContact), model.remoteInputRevision)
                         else pressureInput.retire()
                     }
@@ -396,11 +408,13 @@ internal fun RemotePage(
         pageFocused = it.hasFocus
         if (!it.hasFocus) {
             aimInput.stop()
-            if (armMode) suppressedKeys = suppressedKeys + physicalKeys
+            suppressedKeys = suppressedKeys + physicalKeys
             keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire()
             model.robotArm.stopControl()
             model.stopFiring()
-            model.drive(0.0, 0.0, 0.0, 0.0, 0.0)
+            model.pushToTalk.cancel()
+            releaseTalk()
+            if (wasEnabled || remoteEnabled) model.clearRemoteInputs()
         }
     }.onPreviewKeyEvent {
         val freshDown = it.type == KeyEventType.KeyDown && it.key !in physicalKeys
@@ -408,7 +422,14 @@ internal fun RemotePage(
         if (it.type == KeyEventType.KeyUp) { physicalKeys = physicalKeys - it.key; suppressedKeys = suppressedKeys - it.key }
         else if (it.type == KeyEventType.KeyDown) physicalKeys = physicalKeys + it.key
         if (awaitingRelease) return@onPreviewKeyEvent true
-        if (!inputEnabled || !foreground) return@onPreviewKeyEvent false
+        val frameExpired = model.videoFrames.hasAnyFrame(connected.connectedAddress, model.currentConnectionRevision) &&
+            !model.videoFrames.isFresh(connected.connectedAddress, model.currentConnectionRevision)
+        if (!inputEnabled || !activeWindow || !enabled || frameExpired) {
+            if (it.type == KeyEventType.KeyDown && control.shortcuts.supports(it.key) && it.key != Key.Escape) {
+                suppressedKeys = suppressedKeys + it.key
+            }
+            return@onPreviewKeyEvent false
+        }
         if (it.key == Key.Escape && aimState.active) {
             if (it.type == KeyEventType.KeyDown) {
                 aimInput.stop(); suppressedKeys = suppressedKeys + physicalKeys
@@ -468,18 +489,18 @@ internal fun RemotePage(
         supported
     }.focusable().onGloballyPositioned { surfaceOrigin = it.positionInRoot() }) {
         val landscapeReady = maxWidth >= maxHeight
-        LaunchedEffect(enabled, foreground, connected.connectedAddress, connected.busy, landscapeReady,
+        LaunchedEffect(enabled, activeWindow, connected.connectedAddress, connected.busy, landscapeReady,
             manualActionsEnabled, vision.ownsGimbal, pageFocused) {
-            if (!enabled || !foreground || connected.busy || !landscapeReady || !manualActionsEnabled || vision.ownsGimbal || !pageFocused)
+            if (!enabled || !activeWindow || connected.busy || !landscapeReady || !manualActionsEnabled || vision.ownsGimbal || !pageFocused)
                 aimInput.stop()
         }
         LaunchedEffect(landscapeReady) { if (!landscapeReady) { firePointerHeld = false; pressureInput.retire(); model.stopFiring(); model.haltRemote() } }
-        LaunchedEffect(landscapeReady, foreground, connected.connected) {
+        LaunchedEffect(landscapeReady, activeWindow, connected.connected) {
             keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire(); model.stopFiring()
-            if (landscapeReady && foreground) focus.requestFocus()
+            if (landscapeReady && activeWindow) focus.requestFocus()
         }
-        LaunchedEffect(landscapeReady, foreground, pageFocused, connected.connected, inputEnabled) {
-            if (manageSession && inputEnabled && landscapeReady && foreground && pageFocused && connected.connected) {
+        LaunchedEffect(landscapeReady, activeWindow, pageFocused, connected.connected, inputEnabled) {
+            if (manageSession && inputEnabled && landscapeReady && activeWindow && pageFocused && connected.connected) {
                 snapshotFlow { connected.busy }.first { !it }
                 if (!model.remoteEnabled.value) model.enableRemote()
             }
@@ -516,9 +537,9 @@ internal fun RemotePage(
         val topControlSpacing = if (compactHeight) 4.dp else 8.dp
         Row(Modifier.align(Alignment.TopStart).padding(start = edgeHorizontal, top = edgeTop),
             horizontalArrangement = Arrangement.spacedBy(topControlSpacing), verticalAlignment = Alignment.CenterVertically) {
-            onBack?.let { back -> HudIconButton(tr(Res.string.back_to_console), WorkbenchGlyph.BACK, enabled = navigationEnabled && foreground, action = back) }
-            if (connected.canStop) HudIconButton(tr(Res.string.stop_script), WorkbenchGlyph.STOP, enabled = inputEnabled && foreground, action = model::stop)
-            if (connected.connected && onHealth != null && navigationEnabled && foreground)
+            onBack?.let { back -> HudIconButton(tr(Res.string.back_to_console), WorkbenchGlyph.BACK, enabled = navigationEnabled && activeWindow, action = back) }
+            if (connected.canStop) HudIconButton(tr(Res.string.stop_script), WorkbenchGlyph.STOP, enabled = inputEnabled && activeWindow, action = model::stop)
+            if (connected.connected && onHealth != null && navigationEnabled && activeWindow)
                 cn.elonzh.hanppie.ui.robot.device.RobotHealthAlertButton(model, onHealth)
             if (hasArmControls) Button({
                 aimInput.stop()
@@ -534,12 +555,12 @@ internal fun RemotePage(
                 Text(tr(Res.string.arm_control_label), fontSize = if (compactHeight) 13.sp else 14.sp)
             }
         }
-        RemoteMediaHud(mediaControls, connected.connected && foreground && navigationEnabled,
+        RemoteMediaHud(mediaControls, connected.connected && activeWindow && navigationEnabled,
             Modifier.align(Alignment.TopEnd).padding(end = edgeHorizontal, top = edgeTop),
             spacing = topControlSpacing)
         val gap = topControlSpacing.value.toInt()
         val leftHudWidth = (if (onBack != null) 48 else 0) + (if (connected.canStop) 48 + gap else 0) +
-            (if (connected.connected && onHealth != null && navigationEnabled && foreground && health.issues.any { it.severity >= 2 }) 72 + gap else 0)
+            (if (connected.connected && onHealth != null && navigationEnabled && activeWindow && health.issues.any { it.severity >= 2 }) 72 + gap else 0)
         val armHudWidth = if (hasArmControls) 156 + gap else 0
         val mediaHudWidth = 4 * 48 + 3 * gap
         val estimatedTelemetryWidth = 176f
@@ -584,7 +605,7 @@ internal fun RemotePage(
         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth()
             .padding(top = taskRowTop, start = edgeHorizontal, end = edgeHorizontal),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-            OnboardCaptureControls(model.robotCamera, connected.connected, inputEnabled && foreground,
+            OnboardCaptureControls(model.robotCamera, connected.connected, inputEnabled && activeWindow,
                 captureMaxHeight,
                 Modifier.widthIn(max = HanppieDesignTokens.RemoteTaskSideMaxWidth).then(reserveVisionSpace("capture")), onAlbum = onAlbum) {
                 keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire()
@@ -658,7 +679,7 @@ internal fun RemotePage(
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     key(control.inputSensitivities) {
                         Stick(tr(Res.string.chassis),
-                            foreground && enabled && !challenge.blocksControl && !challengeChoosing, { keyboardHints = false; focus.requestFocus() }, control.joystickDeadZone,
+                            activeWindow && enabled && !challenge.blocksControl && !challengeChoosing, { keyboardHints = false; focus.requestFocus() }, control.joystickDeadZone,
                             tr(Res.string.chassis), stickSize, captionTopPadding, captionFontSize) { left = it }
                     }
 
@@ -692,7 +713,7 @@ internal fun RemotePage(
 
                 }
                 key(control.inputSensitivities) {
-                    Stick("${tr(Res.string.gimbal)} · ${control.gimbalSpeed}°/s", foreground && enabled && !challenge.blocksControl && !challengeChoosing,
+                    Stick("${tr(Res.string.gimbal)} · ${control.gimbalSpeed}°/s", activeWindow && enabled && !challenge.blocksControl && !challengeChoosing,
                         { aimInput.stop(); keyboardHints = false; focus.requestFocus() }, control.joystickDeadZone,
                         tr(Res.string.gimbal), stickSize, captionTopPadding, captionFontSize) { right = it }
                 }
@@ -713,7 +734,7 @@ internal fun RemotePage(
             Row(Modifier.widthIn(max = 420.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PushToTalkControls(model.pushToTalk, talk,
-                enabled && foreground && !challenge.blocksControl && !challengeChoosing,
+                enabled && activeWindow && !challenge.blocksControl && !challengeChoosing,
                 onPress = { pressed ->
                     if (pressed) { keyboardHints = false; focus.requestFocus() }
                     talkPress("pointer", pressed)

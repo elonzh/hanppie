@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonClassDiscriminator
 internal const val RUN_INTERRUPTED_NOTICE = "hanppie://recovery/run-interrupted"
 internal const val PROCESS_RESTART_NOTICE = "hanppie://recovery/process-restart"
 internal const val TOOL_OUTCOME_UNKNOWN_NOTICE_PREFIX = "hanppie://recovery/tool-outcome-unknown/"
+internal const val TOOL_CANCELED_BEFORE_START_NOTICE = "hanppie://recovery/tool-canceled-before-start"
 
 /** Durable Session fact. Streaming frames are Koog runtime signals and never become Session events. */
 @Serializable

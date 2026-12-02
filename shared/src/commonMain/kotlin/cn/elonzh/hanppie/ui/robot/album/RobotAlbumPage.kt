@@ -81,13 +81,26 @@ internal fun RobotAlbumPage(model: ConsoleController, modifier: Modifier = Modif
         }
     }
     DisposableEffect(controller) { onDispose { controller.showRemotePreviews(emptyList()); controller.showLocalPreviews(emptyList()) } }
-    Box(modifier.fillMaxSize()) {
+    fun clearSelection() {
+        if (localTab) selectedLocal = null else controller.deselect()
+    }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val wide = maxWidth >= 720.dp * LocalDensity.current.fontScale
+        val local = selectedLocal?.takeIf { it in state.local }
+        val selected = if (localTab) local != null else state.selected != null
+        val detailBackOnly = !wide && selected
+        cn.elonzh.hanppie.ui.app.PlatformBackHandler(enabled = detailBackOnly, onBack = ::clearSelection)
+        val topBarBack: (() -> Unit)? = when {
+            detailBackOnly -> ::clearSelection
+            showBack -> onBack
+            else -> null
+        }
         Column(Modifier.fillMaxSize().testTag("robot-album-page"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             WorkbenchTopBar(
                 title = tr(Res.string.robot_album),
                 compact = true,
-                onBack = onBack.takeIf { showBack },
-                backLabel = tr(Res.string.back),
+                onBack = topBarBack,
+                backLabel = tr(if (detailBackOnly) Res.string.album_back_to_list else Res.string.back),
                 backTag = "album-back",
                 actions = {
                     val refreshing = if (localTab) state.localLoading else state.operation == AlbumOperation.REFRESH
@@ -107,18 +120,21 @@ internal fun RobotAlbumPage(model: ConsoleController, modifier: Modifier = Modif
             TabRow(listOf(tr(Res.string.album_onboard), tr(Res.string.album_downloaded)), if (localTab) 1 else 0,
                 { localTab = it == 1; if (localTab) controller.loadLocal() },
                 modifier = Modifier.fillMaxWidth().testTag("album-tabs"), height = 48.dp)
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val wide = maxWidth >= 720.dp * LocalDensity.current.fontScale
-                val local = selectedLocal?.takeIf { it in state.local }
-                val selected = if (localTab) local != null else state.selected != null
+            Box(Modifier.weight(1f).fillMaxWidth()) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (wide || !selected) {
                         LazyColumn((if (wide) Modifier.width(280.dp * LocalDensity.current.fontScale) else Modifier.weight(1f))
                             .fillMaxHeight().testTag("album-list"), state = if (localTab) localListState else remoteListState, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
                             if (localTab) {
                                 if (state.local.isEmpty()) item {
-                                    if (state.localLoading) Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp)) }
-                                    else Text(tr(Res.string.album_local_empty), fontSize = 14.sp)
+                                    when {
+                                        state.localLoading -> Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp)) }
+                                        state.localLoadFailed -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(tr(Res.string.album_local_failed), Modifier.testTag("album-local-error"), fontSize = 14.sp, color = MiuixTheme.colorScheme.error)
+                                            Button(controller::loadLocal, Modifier.heightIn(min = 48.dp).testTag("album-local-retry")) { Text(tr(Res.string.album_retry)) }
+                                        }
+                                        state.localLoaded -> Text(tr(Res.string.album_local_empty), fontSize = 14.sp)
+                                    }
                                 }
                                 items(state.local, key = { it.file.path }) { file ->
                                     AlbumRow(localTitle(file), creationTime(file),
@@ -146,7 +162,7 @@ internal fun RobotAlbumPage(model: ConsoleController, modifier: Modifier = Modif
                     }
                     if (wide || selected) Column(Modifier.weight(1f).fillMaxHeight()
                         .testTag("album-detail"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (!wide) Button({ if (localTab) selectedLocal = null else controller.deselect() },
+                        if (!wide) Button(::clearSelection,
                             Modifier.heightIn(min = 48.dp).testTag("album-list-back")) { Text(tr(Res.string.album_back_to_list)) }
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                             val showMetadata = maxHeight >= 200.dp * LocalDensity.current.fontScale

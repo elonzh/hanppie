@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any, cast
 
 from .. import protocol
 from ..connection import AppConnection
@@ -31,6 +32,9 @@ __all__ = [
     "build_audio_stop_payload",
     "encode_speaker_pcm",
 ]
+
+if TYPE_CHECKING:
+    import av
 
 MICROPHONE_SAMPLE_RATE = 48_000
 MICROPHONE_CHANNELS = 1
@@ -85,7 +89,7 @@ def encode_speaker_pcm(pcm: bytes) -> bytes:
     if remainder:
         pending.extend(b"\x00" * (SPEAKER_FRAME_BYTES - remainder))
 
-    codec = av.CodecContext.create("opus", "w")
+    codec = cast("av.AudioCodecContext", av.CodecContext.create("opus", "w"))
     codec.sample_rate = SPEAKER_SAMPLE_RATE
     codec.layout = "mono"
     codec.format = "s16"
@@ -100,13 +104,13 @@ def encode_speaker_pcm(pcm: bytes) -> bytes:
     for offset in range(0, len(pending), SPEAKER_FRAME_BYTES):
         frame = av.AudioFrame(format="s16", layout="mono", samples=SPEAKER_FRAME_SAMPLES)
         frame.sample_rate = SPEAKER_SAMPLE_RATE
-        frame.planes[0].update(pending[offset : offset + SPEAKER_FRAME_BYTES])
+        frame.planes[0].update(bytes(pending[offset : offset + SPEAKER_FRAME_BYTES]))
         _append_encoded_packets(encoded, codec.encode(frame))
     _append_encoded_packets(encoded, codec.encode(None))
     return bytes(encoded)
 
 
-def _append_encoded_packets(encoded: bytearray, packets: Iterable[object]) -> None:
+def _append_encoded_packets(encoded: bytearray, packets: Iterable[Any]) -> None:
     for packet in packets:
         payload = bytes(packet)
         encoded.extend(len(payload).to_bytes(2, "little"))
@@ -125,8 +129,8 @@ class OpusDecoder:
     """Decode one S1-verified microphone packet to 48 kHz mono signed 16-bit PCM."""
 
     def __init__(self) -> None:
-        self._codec = None
-        self._resampler = None
+        self._codec: av.AudioCodecContext | None = None
+        self._resampler: av.AudioResampler | None = None
 
     def decode(self, payload: bytes) -> bytes | None:
         if not payload:
@@ -134,9 +138,10 @@ class OpusDecoder:
         if self._codec is None or self._resampler is None:
             import av
 
-            self._codec = av.CodecContext.create("opus", "r")
-            self._codec.sample_rate = MICROPHONE_SAMPLE_RATE
-            self._codec.layout = "mono"
+            codec = cast("av.AudioCodecContext", av.CodecContext.create("opus", "r"))
+            codec.sample_rate = MICROPHONE_SAMPLE_RATE
+            codec.layout = "mono"
+            self._codec = codec
             self._resampler = av.AudioResampler(
                 format="s16",
                 layout="mono",

@@ -97,7 +97,9 @@ private class PlatformRobotSession(
         override suspend fun upload(source: String, title: String, audio: List<LabAudioClip>): LabUpload =
             labController.upload(source, title, audio)
         override suspend fun start(): String = labController.start()
+        override suspend fun start(expectedStopFence: Long): String = labController.start(expectedStopFence)
         override suspend fun stop() = labController.stop()
+        override suspend fun stopRun(runId: String, sign: String): Boolean = labController.stopRun(runId, sign)
         override suspend fun complete(runId: String): Boolean = labController.complete(runId)
     }
 

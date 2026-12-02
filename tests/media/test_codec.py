@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import sys
 import types
 
@@ -45,14 +46,14 @@ def fake_av(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_installs_compat_module(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delitem(sys.modules, "libmedia_codec", raising=False)
-    monkeypatch.setattr(media_codec.importlib.util, "find_spec", lambda _name: None)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: None)
 
     assert media_codec.install_media_codec_compat() is True
     assert sys.modules["libmedia_codec"].H264Decoder is media_codec.H264Decoder
 
 
 def test_preserves_native_module(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(media_codec.importlib.util, "find_spec", lambda _name: object())
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: object())
     assert media_codec.install_media_codec_compat() is False
 
 

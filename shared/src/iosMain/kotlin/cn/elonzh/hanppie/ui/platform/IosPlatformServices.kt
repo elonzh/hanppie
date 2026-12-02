@@ -6,7 +6,7 @@ import platform.Foundation.NSData
 /** Apple media and permission services injected by the Swift host. No robot or agent business logic. */
 interface IosPlatformServices {
     fun videoView(): UIView
-    fun configureVideo(onFrame: (NSData) -> Unit, onError: (String) -> Unit)
+    fun configureVideo(onFrame: (NSData, Long) -> Unit, onError: (String) -> Unit)
     fun videoPacket(bytes: NSData)
     fun audioPacket(bytes: NSData)
     fun stopVideo()
@@ -23,6 +23,7 @@ interface IosPlatformServices {
     fun startSpeech(languageTag: String, onResult: (String, Boolean, String?) -> Unit)
     fun finishSpeech()
     fun cancelSpeech()
+    fun setLandscapeLocked(locked: Boolean)
 }
 
 internal val LocalIosPlatformServices = androidx.compose.runtime.staticCompositionLocalOf<IosPlatformServices> {

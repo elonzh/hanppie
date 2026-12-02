@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.*
+import cn.elonzh.hanppie.agent.runtime.TOOL_CANCELED_BEFORE_START_NOTICE
 import cn.elonzh.hanppie.agent.runtime.toolNameFromUnknownNotice
 import cn.elonzh.hanppie.agent.tools.DeleteLabScriptTool
 import cn.elonzh.hanppie.agent.tools.ExecuteLabPythonTool
@@ -46,15 +47,17 @@ internal fun ToolMessage(line: ChatLine, onOpenScript: (String) -> Unit) {
     }
     val result = line.toolResult
     val outcomeUnknown = result?.output?.let(::toolNameFromUnknownNotice) != null
+    val canceledBeforeStart = line.canceled || result?.output == TOOL_CANCELED_BEFORE_START_NOTICE
     val arguments = line.toolCall?.args?.let(::parseToolPayload)?.takeUnless(JsonElement::isEmptyPayload)
     val output = when {
-        result == null || outcomeUnknown -> null
+        result == null || outcomeUnknown || canceledBeforeStart -> null
         result.isError -> JsonPrimitive(result.output)
         else -> parseToolPayload(result.output)
     }?.takeUnless(JsonElement::isEmptyPayload)
     val hasDetails = arguments != null || output != null
     val resultStatus = (output as? JsonObject).string("status")
-    val rejected = resultStatus == ExecuteLabPythonTool.Status.USER_REJECTED.name ||
+    val rejected = canceledBeforeStart ||
+        resultStatus == ExecuteLabPythonTool.Status.USER_REJECTED.name ||
         resultStatus == DeleteLabScriptTool.Status.USER_REJECTED.name
     val commandSent = resultStatus == ExecuteLabPythonTool.Status.START_COMMAND_SENT.name ||
         resultStatus == StopLabTool.Status.STOP_COMMAND_SENT.name
@@ -63,6 +66,7 @@ internal fun ToolMessage(line: ChatLine, onOpenScript: (String) -> Unit) {
     val summary = toolSummary(tool, arguments, output, result?.isError == true)
     var detailsVisible by rememberSaveable(result?.id, line.toolCall?.args, result?.isError) { mutableStateOf(result?.isError == true) }
     val status = when {
+        canceledBeforeStart -> tr(Res.string.tool_canceled)
         result == null -> tr(Res.string.tool_in_progress)
         outcomeUnknown -> tr(Res.string.tool_result_unknown)
         result.isError -> tr(Res.string.tool_failed)
@@ -426,8 +430,9 @@ private fun ScriptToolRow(id: String?, name: String, length: String?, onOpenScri
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary) }
         }
         if (id != null) {
-            Text(tr(Res.string.chat_open_editor), fontSize = 11.sp, color = MiuixTheme.colorScheme.primary)
-            WorkbenchIcon(WorkbenchGlyph.CHEVRON_RIGHT, MiuixTheme.colorScheme.primary, Modifier.size(16.dp))
+            val linkColor = cn.elonzh.hanppie.ui.design.HanppieTheme.colors.accentText
+            Text(tr(Res.string.chat_open_editor), fontSize = 11.sp, color = linkColor)
+            WorkbenchIcon(WorkbenchGlyph.CHEVRON_RIGHT, linkColor, Modifier.size(16.dp))
         }
     }
 }

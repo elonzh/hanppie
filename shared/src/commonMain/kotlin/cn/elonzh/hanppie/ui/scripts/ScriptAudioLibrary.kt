@@ -11,10 +11,16 @@ import cn.elonzh.hanppie.ui.robot.audio.LabAudioPlayer
 import cn.elonzh.hanppie.ui.robot.audio.NoLabAudioPlayer
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.io.Buffer
+import kotlinx.io.Source
+import kotlinx.io.readByteArray
 
 private val audioLogger = KotlinLogging.logger {}
 
@@ -95,17 +101,53 @@ internal class ScriptAudioLibrary(
     }
 
     suspend fun import(name: String, bytes: ByteArray): LabAudioClip = busy {
+        importChecked(name) {
+            if (bytes.size > MAX_AUDIO_FILE_BYTES) rejectAudio(uiText(Res.string.script_audio_file_too_large, MAX_AUDIO_FILE_BYTES / (1024 * 1024)))
+            bytes
+        }
+    }
+
+    /** Enforces the host size limit before allocating memory for the file payload. */
+    suspend fun import(name: String, knownSize: Long? = null, openSource: () -> Source): LabAudioClip = busy {
+        importChecked(name) {
+            if (knownSize != null && knownSize > MAX_AUDIO_FILE_BYTES) {
+                rejectAudio(uiText(Res.string.script_audio_file_too_large, MAX_AUDIO_FILE_BYTES / (1024 * 1024)))
+            }
+            withContext(Dispatchers.IO) { readBoundedAudioBytes(openSource) }
+        }
+    }
+
+    private suspend fun importChecked(name: String, loadBytes: suspend () -> ByteArray): LabAudioClip {
         val scriptId = state.value.scriptId ?: rejectAudio(uiText(Res.string.script_audio_needs_script))
         val current = state.value.clips
         val id = freeAudioId(current) ?: rejectAudio(uiText(Res.string.script_audio_slots_full, LabAudioClip.MAX_CLIPS))
-        if (bytes.size > MAX_AUDIO_FILE_BYTES) rejectAudio(uiText(Res.string.script_audio_file_too_large, MAX_AUDIO_FILE_BYTES / (1024 * 1024)))
+        val bytes = loadBytes()
         val decoded = importer.decode(name, bytes)
         val clip = LabAudioClip(id, labAudioName(name), decoded.durationMillis, decoded.packets)
         if (LabAudioClip.totalEncodedBytes(current + clip) > LabProgram.MAX_DSP_BYTES)
             rejectAudio(uiText(Res.string.script_audio_budget_limit, LabProgram.MAX_DSP_BYTES / (1024 * 1024)))
         repository.insertAudio(scriptId, clip)
         publish(clip)
-        clip
+        return clip
+    }
+
+    private fun readBoundedAudioBytes(openSource: () -> Source): ByteArray {
+        val limit = MAX_AUDIO_FILE_BYTES.toLong()
+        val output = Buffer()
+        val chunk = ByteArray(64 * 1024)
+        var total = 0L
+        openSource().use { source ->
+            while (true) {
+                val read = source.readAtMostTo(chunk, 0, chunk.size)
+                if (read == -1) break
+                total += read
+                if (total > limit) {
+                    rejectAudio(uiText(Res.string.script_audio_file_too_large, MAX_AUDIO_FILE_BYTES / (1024 * 1024)))
+                }
+                output.write(chunk, 0, read)
+            }
+        }
+        return output.readByteArray()
     }
 
     suspend fun rename(nativeId: Int, name: String): LabAudioClip = busy {

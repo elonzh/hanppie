@@ -485,12 +485,22 @@ internal fun ScriptPage(
     }
 
     var consoleExpanded by rememberSaveable { mutableStateOf(false) }
-    val hasConsoleActivity = robotState.scriptRunPhase.active ||
+    var previousConsoleActive by rememberSaveable { mutableStateOf(false) }
+    var previousMessageCount by rememberSaveable { mutableStateOf(0) }
+    var previousRunId by rememberSaveable { mutableStateOf<String?>(null) }
+    val consoleAttention = robotState.scriptRunPhase.active ||
         robotState.scriptRunPhase == ScriptRunPhase.FAILED ||
-        robotState.scriptRunPhase == ScriptRunPhase.STOP_UNCONFIRMED ||
-        robotState.scriptMessages.isNotEmpty()
-    LaunchedEffect(hasConsoleActivity) {
-        if (hasConsoleActivity) consoleExpanded = true
+        robotState.scriptRunPhase == ScriptRunPhase.STOP_UNCONFIRMED
+    LaunchedEffect(robotState.scriptRunId, consoleAttention, robotState.scriptMessages.size) {
+        val runChanged = robotState.scriptRunId != null && robotState.scriptRunId != previousRunId
+        val enteredAttention = consoleAttention && !previousConsoleActive
+        val firstOutputArrived = robotState.scriptMessages.isNotEmpty() && previousMessageCount == 0
+        if (runChanged || enteredAttention || firstOutputArrived) {
+            consoleExpanded = true
+        }
+        previousRunId = robotState.scriptRunId
+        previousConsoleActive = consoleAttention
+        previousMessageCount = robotState.scriptMessages.size
     }
 
     val editorDisabled = document.value.busy || libraryState.busy
@@ -610,7 +620,7 @@ internal fun ScriptPage(
                 // Short editing windows keep the code and run/stop controls visible; the inline console
                 // returns when workspace height permits. The library keeps its console while a run is active.
                 val monitoring = (editorOpen || robotState.scriptRunPhase.active) && (!editorShort || !editorOpen)
-                val showExpandedConsole = !editorOpen || consoleExpanded || hasConsoleActivity
+                val showExpandedConsole = !editorOpen || consoleExpanded
                 val library: @Composable (Modifier) -> Unit = { libraryModifier ->
                     ScriptLibraryView(
                         state = libraryState,

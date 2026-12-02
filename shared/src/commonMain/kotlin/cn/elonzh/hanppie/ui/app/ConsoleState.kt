@@ -48,7 +48,7 @@ internal data class ConsoleState(
     val status: String get() = statusMessage.resolve()
     val scriptStatus: String get() = scriptMessage.resolve()
     fun canRun(source: String): Boolean = connected && !busy && !scriptRunPhase.mayBeExecuting && source.isNotBlank()
-    val canStop: Boolean get() = connected && !busy &&
+    val canStop: Boolean get() = connected &&
         (scriptRunPhase == ScriptRunPhase.STARTING || scriptRunPhase == ScriptRunPhase.RUNNING ||
             scriptRunPhase == ScriptRunPhase.UNKNOWN)
 

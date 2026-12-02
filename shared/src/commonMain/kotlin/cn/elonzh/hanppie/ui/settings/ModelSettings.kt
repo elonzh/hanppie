@@ -50,8 +50,27 @@ internal data class ModelSettings(
         validationError()?.let { throw IllegalArgumentException(it.resolve()) }
     }
 
+    /** Updates endpoint and clears any bound API key whenever scheme, host, or port changes (R2-ARCH-6). */
+    fun withEndpoint(nextEndpoint: String): ModelSettings {
+        val originChanged = normalizedEndpointOrigin(endpoint) != normalizedEndpointOrigin(nextEndpoint)
+        return copy(
+            endpoint = nextEndpoint,
+            apiKey = if (originChanged) "" else apiKey,
+        )
+    }
+
     override fun toString() = "ModelSettings(provider=$provider, endpoint=$endpoint, model=$model, apiKey=[redacted])"
 }
+
+/** Normalized `scheme://host:port` origin used to bind model credentials to their intended target host. */
+internal fun normalizedEndpointOrigin(endpoint: String): String? = runCatching {
+    val trimmed = endpoint.trim()
+    if (trimmed.isEmpty()) return null
+    val url = Url(trimmed)
+    val protocol = url.protocolOrNull ?: return null
+    val host = url.host.lowercase().takeIf { it.isNotBlank() } ?: return null
+    "${protocol.name.lowercase()}://$host:${url.port}"
+}.getOrNull()
 
 /**
  * How much hidden reasoning the model may spend, sent to the provider as the OpenAI-compatible

@@ -22,11 +22,15 @@ internal class SessionRepository(
     private val dao: SessionProjectionDao,
     private val database: RoomDatabase,
     private val clock: Clock = Clock.System,
+    private val recoverActiveRuns: Boolean = true,
+    private val allowWrites: Boolean = recoverActiveRuns,
 ) : SessionHistory {
     private val json = Json { encodeDefaults = true }
     private val writer = Mutex()
 
     override suspend fun initialize() {
+        // Non-owning secondary instances must never quarantine journals or mutate projections (R4-AGENT P1-5).
+        if (!allowWrites) return
         val sourceIds = events.sessionIds().toSet()
         dao.sessionIds().filterNot(sourceIds::contains).forEach { orphanedId ->
             database.withWriteTransaction {
@@ -35,6 +39,7 @@ internal class SessionRepository(
             }
         }
         sourceIds.forEach { rebuildIfNeeded(it) }
+        if (!recoverActiveRuns) return
         sourceIds.forEach { rejectUnfinishedApprovals(it) }
         sourceIds.forEach { recoverUnfinishedTools(it) }
         dao.unfinishedRuns().forEach { run ->
@@ -57,6 +62,7 @@ internal class SessionRepository(
     }
 
     override suspend fun create(title: String): AgentSession {
+        check(allowWrites) { "Agent runtime directory is owned by another active instance" }
         val id = Uuid.random().toString()
         append(id, SessionCreatedEvent(eventId(), now(), title.normalizedTitle()))
         return requireNotNull(dao.find(id)).toAgentSession()
@@ -69,10 +75,12 @@ internal class SessionRepository(
     }
 
     override suspend fun rename(sessionId: String, title: String) {
+        check(allowWrites) { "Agent runtime directory is owned by another active instance" }
         append(sessionId, SessionRenamedEvent(eventId(), now(), title.normalizedTitle()))
     }
 
     override suspend fun delete(sessionId: String) {
+        check(allowWrites) { "Agent runtime directory is owned by another active instance" }
         writer.withLock {
             events.delete(sessionId)
             database.withWriteTransaction {
@@ -83,13 +91,17 @@ internal class SessionRepository(
     }
 
     override suspend fun append(sessionId: String, event: SessionEvent): SessionEvent = writer.withLock {
-        val stream = events.read(sessionId)
-        events.append(sessionId, stream.lastEventId, event)
-        database.withWriteTransaction { project(sessionId, event, stream.events.size.toLong() + 1L) }
+        check(allowWrites) { "Agent runtime directory is owned by another active instance" }
+        val before = events.read(sessionId)
+        val alreadyPresent = before.events.any { it.eventId == event.eventId }
+        events.append(sessionId, before.lastEventId, event)
+        val updatedEvents = if (alreadyPresent) before.events else before.events + event
+        database.withWriteTransaction { catchUpProjectionUnlocked(sessionId, updatedEvents) }
         event
     }
 
     suspend fun rebuild(sessionId: String) {
+        check(allowWrites) { "Agent runtime directory is owned by another active instance" }
         writer.withLock { rebuildUnlocked(sessionId) }
     }
 
@@ -102,11 +114,52 @@ internal class SessionRepository(
         }
     }
 
+    /**
+     * Advances the SQLite projection to match [source] atomically inside the active write transaction.
+     *
+     * Handles both idempotent retries (no-op when checkpoint already matches tail) and prior partial
+     * projection failures (replays all missing journal events in order rather than skipping gaps).
+     */
+    private suspend fun catchUpProjectionUnlocked(sessionId: String, source: List<SessionEvent>) {
+        if (source.isEmpty()) return
+        val checkpoint = dao.checkpoint(sessionId)
+        val tailId = source.last().eventId
+        if (checkpoint != null && checkpoint.lastEventId == tailId && checkpoint.eventCount == source.size.toLong()) {
+            return
+        }
+        val startIndex = if (checkpoint != null) {
+            val cursorIndex = source.indexOfFirst { it.eventId == checkpoint.lastEventId }
+            if (cursorIndex >= 0 && checkpoint.eventCount == cursorIndex.toLong() + 1L) {
+                cursorIndex + 1
+            } else {
+                -1
+            }
+        } else {
+            -1
+        }
+        if (startIndex < 0) {
+            clearProjection(sessionId)
+            dao.deleteSession(sessionId)
+            source.forEachIndexed { index, item -> project(sessionId, item, index.toLong() + 1L) }
+        } else {
+            for (index in startIndex until source.size) {
+                project(sessionId, source[index], index.toLong() + 1L)
+            }
+        }
+    }
+
     private suspend fun rebuildIfNeeded(sessionId: String) {
         val source = events.read(sessionId)
         if (source.events.isEmpty()) return
         val checkpoint = dao.checkpoint(sessionId)
-        if (checkpoint?.lastEventId != source.lastEventId || checkpoint?.eventCount != source.events.size.toLong()) {
+        val expectedMessages = source.events.count { it is MessageEvent || it is AgentStartingEvent }
+        val projectedMessages = dao.messages(sessionId).size
+        val missingSessionRow = dao.find(sessionId) == null
+        if (checkpoint?.lastEventId != source.lastEventId ||
+            checkpoint?.eventCount != source.events.size.toLong() ||
+            projectedMessages != expectedMessages ||
+            missingSessionRow
+        ) {
             writer.withLock { rebuildUnlocked(sessionId) }
         }
     }
@@ -114,10 +167,11 @@ internal class SessionRepository(
     private suspend fun recoverUnfinishedTools(sessionId: String) {
         val source = events.read(sessionId).events
         val finished = source.filterIsInstance<MessageEvent>().flatMap { event ->
-            event.message.parts.filterIsInstance<MessagePart.Tool.Result>().mapNotNull { it.id }
+            event.message.parts.filterIsInstance<MessagePart.Tool.Result>()
+                .mapNotNull { result -> result.id?.let { event.runId to it } }
         }.toSet()
         source.filterIsInstance<ToolCallStartingEvent>()
-            .filter { event -> event.toolCall.id !in finished }
+            .filter { event -> event.toolCall.id?.let { (event.runId to it) !in finished } ?: false }
             .forEach { event ->
                 val toolCallId = requireNotNull(event.toolCall.id)
                 val notice = toolOutcomeUnknownNotice(event.toolCall.tool)
@@ -134,15 +188,42 @@ internal class SessionRepository(
 
     private suspend fun rejectUnfinishedApprovals(sessionId: String) {
         val source = events.read(sessionId).events
-        val resolved = source.filterIsInstance<ToolApprovalResolvedEvent>().map { it.toolCallId }.toSet()
-        val started = source.filterIsInstance<ToolCallStartingEvent>().mapNotNull { it.toolCall.id }.toSet()
+        val resolved = source.filterIsInstance<ToolApprovalResolvedEvent>()
+            .map { it.runId to it.toolCallId }
+            .toSet()
+        val started = source.filterIsInstance<ToolCallStartingEvent>()
+            .mapNotNull { event -> event.toolCall.id?.let { event.runId to it } }
+            .toSet()
+        val existingResults = source.filterIsInstance<MessageEvent>().flatMap { event ->
+            event.message.parts.filterIsInstance<MessagePart.Tool.Result>()
+                .mapNotNull { result -> result.id?.let { event.runId to it } }
+        }.toSet()
         source.filterIsInstance<ToolApprovalRequestedEvent>()
-            .filter { event -> event.toolCall.id !in resolved && event.toolCall.id !in started }
+            .filter { event ->
+                val key = event.toolCall.id?.let { event.runId to it } ?: return@filter false
+                key !in resolved && key !in started
+            }
             .forEach { event ->
+                val toolCallId = requireNotNull(event.toolCall.id)
                 append(sessionId, ToolApprovalResolvedEvent(
                     eventId(), event.runId, now(), event.executionInfo,
-                    requireNotNull(event.toolCall.id), accepted = false,
+                    toolCallId, accepted = false,
                 ))
+                if ((event.runId to toolCallId) !in existingResults) {
+                    val canceledResult = prompt("tool-approval-recovery") {
+                        user {
+                            toolResult(
+                                MessagePart.Tool.Result(
+                                    toolCallId,
+                                    event.toolCall.tool,
+                                    TOOL_CANCELED_BEFORE_START_NOTICE,
+                                    isError = false,
+                                ),
+                            )
+                        }
+                    }.messages.single()
+                    append(sessionId, MessageEvent(eventId(), event.runId, now(), event.executionInfo, canceledResult))
+                }
             }
     }
 

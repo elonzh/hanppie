@@ -69,7 +69,7 @@ internal class SpeechRecognitionInput(private val capture: SpeechCapture) : Spee
 
     override fun cancel() {
         ++generation
-        mutable.value = state.value.copy(active = false, processing = false, partial = "")
+        mutable.value = state.value.copy(active = false, processing = false, partial = "", result = "")
         capture.cancel()
     }
     override fun consumeResult() { mutable.value = state.value.copy(result = "") }

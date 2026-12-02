@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -97,6 +98,7 @@ internal val LocalSceneQuality = staticCompositionLocalOf { cn.elonzh.hanppie.ui
 internal val LocalSceneEntryProgress = staticCompositionLocalOf { 0f }
 // Native surfaces choose their compositing mode at the platform entry point.
 internal val LocalRobotSceneTransparency = staticCompositionLocalOf { true }
+internal val LocalRobotSceneRenderingEnabled = compositionLocalOf { true }
 
 /** A read-only scene: gestures change the viewing camera, never the robot. */
 @Composable
@@ -266,8 +268,18 @@ private fun RobotSceneRenderer(
             }
         }
         // Alpha-capable surfaces use TextureView on Android, preserving Compose clipping and transitions.
-        FilamentView(scene = scene, cameraState = camera, modifier = Modifier.fillMaxSize(), transparent = LocalRobotSceneTransparency.current, screenSpaceRefractionEnabled = true, shadows = Shadows.Pcss(),
-            postProcessing = PostProcessing(antiAliasing = AntiAliasing(fxaaEnabled = true, msaaEnabled = quality == cn.elonzh.hanppie.ui.settings.SceneQuality.HIGH),
-                ambientOcclusion = if (quality == cn.elonzh.hanppie.ui.settings.SceneQuality.LOW) null else AmbientOcclusion()))
+        FilamentView(
+            scene = scene,
+            cameraState = camera,
+            modifier = Modifier.fillMaxSize(),
+            transparent = LocalRobotSceneTransparency.current,
+            renderingEnabled = LocalRobotSceneRenderingEnabled.current,
+            screenSpaceRefractionEnabled = true,
+            shadows = Shadows.Pcss(),
+            postProcessing = PostProcessing(
+                antiAliasing = AntiAliasing(fxaaEnabled = true, msaaEnabled = quality == cn.elonzh.hanppie.ui.settings.SceneQuality.HIGH),
+                ambientOcclusion = if (quality == cn.elonzh.hanppie.ui.settings.SceneQuality.LOW) null else AmbientOcclusion(),
+            ),
+        )
     }
 }

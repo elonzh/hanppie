@@ -160,6 +160,7 @@ class RemoteFireUiTest {
             withTimeout(5_000) {
                 while (!model.remoteEnabled.value || model.state.value.busy) delay(10)
             }
+            model.videoFrames.recordLiveFrame(model.state.value.connectedAddress)
 
             model.startFiring()
             delay(450)
@@ -191,6 +192,7 @@ class RemoteFireUiTest {
             }
             model.switchAmmo() // switch to gel
             assertTrue(model.gelSelected.value)
+            model.videoFrames.recordLiveFrame(model.state.value.connectedAddress)
 
             model.startFiring()
             delay(120)
@@ -224,19 +226,24 @@ class RemoteFireUiTest {
             rule.setContent {
                 WorkbenchTheme {
                     Box(Modifier.requiredSize(1040.dp, 760.dp)) {
-                        RemotePage(model)
+                        RemotePage(model, videoContent = {})
                     }
                 }
             }
             model.connect("127.0.0.1", "12345678")
             rule.waitUntil(5_000) { model.state.value.connected && !model.state.value.busy }
             model.enableRemote()
-            rule.waitUntil(5_000) { model.remoteEnabled.value }
+            rule.waitUntil(5_000) { model.remoteEnabled.value && !model.state.value.busy }
+            model.videoFrames.recordLiveFrame(model.state.value.connectedAddress)
+            rule.onNodeWithTag("remote-surface").requestFocus()
             rule.waitForIdle()
 
             // Press and hold Space key
             rule.onNodeWithTag("remote-surface").performKeyInput { keyDown(Key.Spacebar) }
-            rule.waitUntil(5_000) { session.infraredCount.get() >= 2 }
+            rule.waitUntil(5_000) {
+                model.videoFrames.recordLiveFrame(model.state.value.connectedAddress)
+                session.infraredCount.get() >= 2
+            }
 
             // Release Space key
             rule.onNodeWithTag("remote-surface").performKeyInput { keyUp(Key.Spacebar) }
@@ -260,7 +267,7 @@ class RemoteFireUiTest {
             rule.setContent {
                 WorkbenchTheme {
                     Box(Modifier.requiredSize(1040.dp, 760.dp)) {
-                        RemotePage(model)
+                        RemotePage(model, videoContent = {})
                     }
                 }
             }
@@ -268,6 +275,7 @@ class RemoteFireUiTest {
             rule.waitUntil(5_000) { model.state.value.connected && !model.state.value.busy }
             model.enableRemote()
             rule.waitUntil(5_000) { model.remoteEnabled.value && !model.state.value.busy }
+            model.videoFrames.recordLiveFrame(model.state.value.connectedAddress)
             rule.onNodeWithTag("remote-surface").requestFocus()
             rule.waitForIdle()
 
@@ -306,6 +314,7 @@ class RemoteFireUiTest {
                 model.fireEvents.collect { events.add(it) }
             }
             delay(50)
+            model.videoFrames.recordLiveFrame(model.state.value.connectedAddress)
 
             model.fire()
             withTimeout(2_000) {
@@ -348,6 +357,7 @@ class RemoteFireUiTest {
                 model.fireEvents.collect { events.add(it) }
             }
             delay(50)
+            model.videoFrames.recordLiveFrame(model.state.value.connectedAddress)
 
             model.startFiring()
             withTimeout(2_000) {

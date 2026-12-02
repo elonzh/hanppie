@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from hanppie import protocol
 from hanppie.connection import AppConnection
 from hanppie.product import (
     RobotComponent,
@@ -58,13 +59,35 @@ def test_truncated_working_device_push_is_rejected() -> None:
     assert decode_capabilities(frame(0x12, b"\x00", attr=0x40)) is None
 
 
+def _wrap_outer(session: bytes, duss: bytes) -> bytes:
+    outer = bytearray(34) + bytearray(duss)
+    total = len(outer)
+    outer[0] = total & 0xFF
+    outer[1] = 0x80 | ((total >> 8) & 0x0F)
+    outer[2:4] = session
+    outer[6] = 1
+    outer[7] = protocol.xor_header(outer[:7])
+    outer[32:34] = len(duss).to_bytes(2, "little")
+    return bytes(outer)
+
+
 def test_app_connection_publishes_product_updates_and_clears_them_on_close() -> None:
     connection = AppConnection("192.0.2.10", "b6359877")
-    updates: list[RobotProduct] = []
+    updates: list[object] = []
     connection.on("product", updates.append)
 
-    connection._handle_packet(build_duss(0x28, 0x02, 0xC0, 0x3F, 0xFE, b"\x00\x02", 1))
-    connection._handle_packet(build_duss(0x28, 0x02, 0x00, 0x3F, 0x12, b"\x01\x00\x03\x00", 2))
+    connection._handle_packet(
+        _wrap_outer(
+            connection.envelope.session,
+            build_duss(0x28, 0x02, 0xC0, 0x3F, 0xFE, b"\x00\x02", 1),
+        )
+    )
+    connection._handle_packet(
+        _wrap_outer(
+            connection.envelope.session,
+            build_duss(0x28, 0x02, 0x00, 0x3F, 0x12, b"\x01\x00\x03\x00", 2),
+        )
+    )
 
     assert connection.product.model is RobotModel.ROBOMASTER_EP
     assert RobotComponent.CHASSIS in connection.product.capabilities.components

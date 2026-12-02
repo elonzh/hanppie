@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import math
 import struct
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from . import protocol
-from .connection import AppConnection
+from .connection import MAX_MOTION_LEASE_SECONDS, AppConnection, AppConnectionInfo
 from .media.audio import Audio
 from .media.camera import Camera
 
@@ -17,6 +19,7 @@ __all__ = [
     "LED_SUBCOMPONENT_ALL",
     "LED_SUBCOMPONENT_BOTTOM",
     "LED_SUBCOMPONENT_TOP",
+    "MAX_MOTION_LEASE_SECONDS",
     "Chassis",
     "Gimbal",
     "GimbalTelemetry",
@@ -29,6 +32,37 @@ __all__ = [
     "decode_gimbal",
     "decode_odometry",
 ]
+
+_ZERO_WHEEL_PAYLOAD = struct.pack("<hhhh", 0, 0, 0, 0)
+_ZERO_WHEEL_CMD = (
+    protocol.HOST_MOBILE,
+    protocol.HOST_CHASSIS_CAN,
+    protocol.ATTR_NEED_ACK,
+    protocol.CMDSET_RM,
+    protocol.CMD_RM_WHEEL_SPEED_SET,
+    _ZERO_WHEEL_PAYLOAD,
+)
+_SetupEntry = tuple[str, int, int, int, int, int, bytes]
+_SetupEntryWithFlags = tuple[str, int, int, int, int, int, bytes, bytes]
+
+
+def _validate_motion_lease(lease_seconds: float) -> float:
+    if not isinstance(lease_seconds, int | float) or isinstance(lease_seconds, bool):
+        raise ValueError("lease_seconds must be a positive finite number")
+    value = float(lease_seconds)
+    if not math.isfinite(value) or value <= 0 or value > MAX_MOTION_LEASE_SECONDS:
+        raise ValueError(f"lease_seconds must be finite and within (0, {MAX_MOTION_LEASE_SECONDS}]")
+    return value
+
+
+def _require_finite_float(name: str, value: float) -> float:
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite number")
+    numeric = float(value)
+    if not math.isfinite(numeric):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return numeric
+
 
 _PAIR_HASH_1 = b"ba7dc15a96c84f408e436c7bca716ae67b2188f68100b217"
 _PAIR_HASH_2 = b"ca01dd0a449f4c8f844008cc9aa9140e56b47e09372be5b2"
@@ -546,8 +580,9 @@ class GimbalTelemetry:
 def decode_odometry(frame: protocol.DussFrame) -> Odometry | None:
     if frame.cmdset != 0x48 or frame.cmdid != 0x08 or len(frame.payload) != 62:
         return None
+    sample_time = frame.received_at if frame.received_at is not None else time.monotonic()
     return Odometry(
-        time.monotonic(),
+        sample_time,
         frame.sequence,
         frame.payload[10],
         struct.unpack_from("<f", frame.payload, 12)[0],
@@ -565,8 +600,9 @@ def decode_gimbal(frame: protocol.DussFrame) -> GimbalTelemetry | None:
         or frame.payload[:2] != bytes((0, _GIMBAL_SUBSCRIPTION_ID))
     ):
         return None
+    sample_time = frame.received_at if frame.received_at is not None else time.monotonic()
     return GimbalTelemetry(
-        time.monotonic(),
+        sample_time,
         frame.sequence,
         tuple(struct.unpack_from("<hhhh", frame.payload, 2)),
         frame.payload[10],
@@ -577,9 +613,9 @@ def decode_gimbal(frame: protocol.DussFrame) -> GimbalTelemetry | None:
 def build_chassis_control_payload(x: float, y: float, z: float) -> bytes:
     """Encode App control-channel chassis velocity in m/s and degrees/s."""
 
-    x = max(-1.0, min(1.0, float(x)))
-    y = max(-1.0, min(1.0, float(y)))
-    z = max(-150.0, min(150.0, float(z))) / 150.0
+    x = max(-1.0, min(1.0, _require_finite_float("x", x)))
+    y = max(-1.0, min(1.0, _require_finite_float("y", y)))
+    z = max(-150.0, min(150.0, _require_finite_float("z", z))) / 150.0
     linear_x = max(0, min(2047, round(1024 + 256 * x)))
     linear_y = max(0, min(2047, round(1024 + 256 * y)))
     angular = max(-1024, min(1023, round(256 * z))) & 0x0FFF
@@ -598,11 +634,21 @@ def build_chassis_control_payload(x: float, y: float, z: float) -> bytes:
 def build_gimbal_speed_payload(pitch: float, yaw: float) -> bytes:
     """Encode App direct-channel gimbal velocity in degrees/s."""
 
-    pitch = max(-120.0, min(120.0, float(pitch))) / 120.0
-    yaw = max(-120.0, min(120.0, float(yaw))) / 120.0
+    pitch = max(-120.0, min(120.0, _require_finite_float("pitch", pitch))) / 120.0
+    yaw = max(-120.0, min(120.0, _require_finite_float("yaw", yaw))) / 120.0
     pitch_raw = max(-1024, min(1023, round(-1024 * pitch)))
     yaw_raw = max(-1024, min(1023, round(-1024 * yaw)))
     return bytes.fromhex("0805") + struct.pack("<hh", pitch_raw, yaw_raw)
+
+
+_ZERO_GIMBAL_CMD = (
+    protocol.HOST_MOBILE,
+    protocol.HOST_GIMBAL,
+    protocol.ATTR_NO_ACK,
+    protocol.CMDSET_GIMBAL,
+    protocol.CMD_GIMBAL_ROTATE_SPEED,
+    build_gimbal_speed_payload(0.0, 0.0),
+)
 
 
 def build_led_payload(
@@ -636,6 +682,7 @@ def build_led_payload(
 class Chassis:
     def __init__(self, robot: Robot) -> None:
         self._robot = robot
+        self._active_wheel_seq: int | None = None
 
     def drive_speed(
         self,
@@ -645,14 +692,30 @@ class Chassis:
         *,
         lease_seconds: float = 0.25,
     ) -> None:
-        self._robot._require_armed()
-        self._robot.connection.set_control_payload(
-            build_chassis_control_payload(x, y, z),
-            lease_seconds=lease_seconds,
-        )
+        try:
+            bounded_lease = _validate_motion_lease(lease_seconds)
+            payload = build_chassis_control_payload(x, y, z)
+        except ValueError:
+            self.stop()
+            raise
+        with self._robot.connection._tx_lock:
+            self._robot._require_armed()
+            gen = self._robot.connection.control_generation
+            self._robot.connection.set_control_payload(
+                payload,
+                lease_seconds=bounded_lease,
+                expected_generation=gen,
+            )
 
     def stop(self) -> None:
-        self._robot.connection.set_control_payload(protocol.NEUTRAL_CONTROL)
+        with self._robot.connection._tx_lock:
+            self._robot.connection.set_control_payload(protocol.NEUTRAL_CONTROL)
+            if self._robot.connection.connected and self._robot.connection.socket is not None:
+                try:
+                    self._robot.connection.send_control(protocol.NEUTRAL_CONTROL)
+                except (OSError, RuntimeError):
+                    pass
+            self._robot.connection.stop_periodic_duss("chassis-wheels", _ZERO_WHEEL_CMD)
 
     def drive_wheels(
         self,
@@ -661,18 +724,81 @@ class Chassis:
         w3: int = 0,
         w4: int = 0,
         *,
+        lease_seconds: float = 0.25,
         timeout: float = 1.0,
     ) -> RobotAck:
-        self._robot._require_armed()
-        values = tuple(max(-1000, min(1000, int(value))) for value in (w1, w2, w3, w4))
-        return self._robot.request(
-            protocol.HOST_MOBILE,
-            protocol.HOST_CHASSIS_CAN,
-            protocol.CMDSET_RM,
-            protocol.CMD_RM_WHEEL_SPEED_SET,
-            struct.pack("<hhhh", *values),
-            timeout,
-        )
+        try:
+            bounded_lease = _validate_motion_lease(lease_seconds)
+            values = tuple(
+                max(-1000, min(1000, round(_require_finite_float(name, value))))
+                for name, value in (("w1", w1), ("w2", w2), ("w3", w3), ("w4", w4))
+            )
+        except ValueError:
+            self.stop()
+            raise
+        payload = struct.pack("<hhhh", *values)
+        with self._robot.connection._tx_lock:
+            self._robot._require_armed()
+            gen = self._robot.connection.control_generation
+            if any(values):
+                # Record stop obligation BEFORE transmitting, without enabling periodic non-zero
+                # re-send until the first packet is handed to transport (R3-CORE P1-2).
+                self._robot.connection.register_stop_obligation(
+                    "chassis-wheels",
+                    _ZERO_WHEEL_CMD,
+                    expected_generation=gen,
+                )
+                self._robot.connection.set_periodic_duss(
+                    "chassis-wheels",
+                    None,
+                    expected_generation=gen,
+                )
+            else:
+                self._robot.connection.stop_periodic_duss("chassis-wheels", _ZERO_WHEEL_CMD)
+            sequence = self._robot.connection.send_duss(
+                protocol.HOST_MOBILE,
+                protocol.HOST_CHASSIS_CAN,
+                protocol.ATTR_NEED_ACK,
+                protocol.CMDSET_RM,
+                protocol.CMD_RM_WHEEL_SPEED_SET,
+                payload,
+            )
+            self._active_wheel_seq = sequence if any(values) else None
+            if any(values):
+                self._robot.connection.set_periodic_duss(
+                    "chassis-wheels",
+                    (
+                        protocol.HOST_MOBILE,
+                        protocol.HOST_CHASSIS_CAN,
+                        protocol.ATTR_NO_ACK,
+                        protocol.CMDSET_RM,
+                        protocol.CMD_RM_WHEEL_SPEED_SET,
+                        payload,
+                    ),
+                    lease_seconds=bounded_lease,
+                    on_expire=_ZERO_WHEEL_CMD,
+                    expected_generation=gen,
+                )
+        try:
+            return self._robot._await_ack(
+                sequence,
+                sender=protocol.HOST_MOBILE,
+                receiver=protocol.HOST_CHASSIS_CAN,
+                cmdset=protocol.CMDSET_RM,
+                cmdid=protocol.CMD_RM_WHEEL_SPEED_SET,
+                timeout=timeout,
+            )
+        except RuntimeError:
+            # Explicit ACK rejection stops repeating the rejected non-zero wheel speed ONLY if still the active request.
+            if any(values):
+                with self._robot.connection._tx_lock:
+                    if (
+                        self._robot.connection.control_generation == gen
+                        and self._active_wheel_seq == sequence
+                    ):
+                        self._active_wheel_seq = None
+                        self._robot.connection.stop_periodic_duss("chassis-wheels", _ZERO_WHEEL_CMD)
+            raise
 
 
 class Gimbal:
@@ -686,31 +812,33 @@ class Gimbal:
         yaw_speed: float = 0.0,
         lease_seconds: float = 0.25,
     ) -> None:
-        self._robot._require_armed()
-        self._robot.connection.set_periodic_duss(
-            "gimbal-speed",
-            (
-                protocol.HOST_MOBILE,
-                protocol.HOST_GIMBAL,
-                protocol.ATTR_NO_ACK,
-                protocol.CMDSET_GIMBAL,
-                protocol.CMD_GIMBAL_ROTATE_SPEED,
-                build_gimbal_speed_payload(pitch_speed, yaw_speed),
-            ),
-            lease_seconds=lease_seconds,
-        )
+        try:
+            bounded_lease = _validate_motion_lease(lease_seconds)
+            payload = build_gimbal_speed_payload(pitch_speed, yaw_speed)
+        except ValueError:
+            self.stop()
+            raise
+        with self._robot.connection._tx_lock:
+            self._robot._require_armed()
+            gen = self._robot.connection.control_generation
+            self._robot.connection.set_periodic_duss(
+                "gimbal-speed",
+                (
+                    protocol.HOST_MOBILE,
+                    protocol.HOST_GIMBAL,
+                    protocol.ATTR_NO_ACK,
+                    protocol.CMDSET_GIMBAL,
+                    protocol.CMD_GIMBAL_ROTATE_SPEED,
+                    payload,
+                ),
+                lease_seconds=bounded_lease,
+                on_expire=_ZERO_GIMBAL_CMD,
+                expected_generation=gen,
+            )
 
     def stop(self) -> None:
-        self._robot.connection.set_periodic_duss("gimbal-speed", None)
-        if self._robot.connection.connected:
-            self._robot.connection.send_duss(
-                protocol.HOST_MOBILE,
-                protocol.HOST_GIMBAL,
-                protocol.ATTR_NO_ACK,
-                protocol.CMDSET_GIMBAL,
-                protocol.CMD_GIMBAL_ROTATE_SPEED,
-                build_gimbal_speed_payload(0, 0),
-            )
+        with self._robot.connection._tx_lock:
+            self._robot.connection.stop_periodic_duss("gimbal-speed", _ZERO_GIMBAL_CMD)
 
 
 class Robot:
@@ -736,10 +864,14 @@ class Robot:
         self.gimbal = Gimbal(self)
         self._control_mode = False
         self._armed = False
+        self._mode_generation = 0
+        self._session_started_at = 0.0
         self._telemetry_condition = threading.Condition()
         self._odometry: Odometry | None = None
         self._gimbal: GimbalTelemetry | None = None
         self.connection.on("duss", self._handle_duss)
+        self.connection._add_sync_disconnect_hook(self._handle_sync_disconnected)
+        self.connection.on("disconnected", self._handle_disconnected)
 
     @property
     def connected(self) -> bool:
@@ -754,7 +886,7 @@ class Robot:
         return self._armed
 
     @property
-    def info(self):
+    def info(self) -> AppConnectionInfo:
         return self.connection.info
 
     @property
@@ -780,75 +912,132 @@ class Robot:
             raise ValueError(
                 "the RoboMaster direct backend requires conn_type='sta' and proto_type='udp'"
             )
+        with self.connection._tx_lock:
+            self._armed = False
+            self._control_mode = False
+            self._mode_generation += 1
         initialized = self.connection.initialize(timeout=timeout)
+        with self.connection._tx_lock:
+            self._armed = False
+            self._control_mode = False
+            self._mode_generation += 1
+        with self._telemetry_condition:
+            self._session_started_at = time.monotonic()
+            self._odometry = None
+            self._gimbal = None
+            self._telemetry_condition.notify_all()
         self.robot_ip = self.connection.robot_ip
         return initialized
 
     def enter_control_mode(self) -> tuple[int, ...]:
-        if not self.connected:
-            raise RuntimeError("App connection is not initialized")
-        if self._control_mode:
-            return ()
-        self.connection.set_control_payload(protocol.NEUTRAL_CONTROL)
-        self.connection.configure_mode_keepalive(
-            bytes.fromhex(protocol.MODE_REMOTE), send_sdk_ready=False
-        )
-        sequences = self._send_setup(_DIRECT_MODE_SETUP, include_flags=True)
-        sequences.extend(self._send_setup(_DIRECT_MODE_EFFECT, include_flags=False))
-        self._control_mode = True
-        self._armed = False
-        return tuple(sequences)
+        with self.connection._tx_lock:
+            if not self.connected:
+                raise RuntimeError("App connection is not initialized")
+            if self._control_mode:
+                return ()
+            self._mode_generation += 1
+            start_mode_gen = self._mode_generation
+            self.connection.set_control_payload(protocol.NEUTRAL_CONTROL)
+            self.connection.configure_mode_keepalive(
+                bytes.fromhex(protocol.MODE_REMOTE), send_sdk_ready=False
+            )
+        try:
+            sequences = self._send_setup(
+                _DIRECT_MODE_SETUP,
+                include_flags=True,
+                expected_mode_generation=start_mode_gen,
+            )
+            sequences.extend(
+                self._send_setup(
+                    _DIRECT_MODE_EFFECT,
+                    include_flags=False,
+                    expected_mode_generation=start_mode_gen,
+                )
+            )
+            with self.connection._tx_lock:
+                if not self.connected:
+                    self._control_mode = False
+                    self._armed = False
+                    raise RuntimeError("control mode entry was superseded or disconnected")
+                if self._mode_generation != start_mode_gen:
+                    raise RuntimeError("control mode entry was superseded or disconnected")
+                self._control_mode = True
+                self._armed = False
+            return tuple(sequences)
+        except BaseException:
+            with self.connection._tx_lock:
+                if self._mode_generation == start_mode_gen and not self._control_mode:
+                    self.connection.configure_mode_keepalive(
+                        bytes.fromhex(protocol.MODE_NORMAL), send_sdk_ready=True
+                    )
+            raise
 
     def exit_control_mode(self) -> None:
-        if not self._control_mode:
+        # Always advance _mode_generation and restore NORMAL keepalive under _tx_lock BEFORE early
+        # return so a concurrent enter_control_mode() paused mid-setup cannot leave REMOTE keepalive (R5-CORE P1-3).
+        with self.connection._tx_lock:
+            had_control_mode = self._control_mode
+            self._armed = False
+            self._control_mode = False
+            self._mode_generation += 1
+            self.connection.configure_mode_keepalive(
+                bytes.fromhex(protocol.MODE_NORMAL), send_sdk_ready=True
+            )
+            self.connection.revoke_control_and_stop(extra_stops=(_ZERO_WHEEL_CMD, _ZERO_GIMBAL_CMD))
+        if not had_control_mode:
             return
-        self.disarm()
         self._send_setup(_DIRECT_MODE_EXIT, include_flags=False)
-        self.connection.configure_mode_keepalive(
-            bytes.fromhex(protocol.MODE_NORMAL), send_sdk_ready=True
-        )
-        self._control_mode = False
 
     def arm(self) -> None:
-        if not self._control_mode:
-            raise RuntimeError("enter_control_mode() must complete before arm()")
-        self.stop()
-        self._armed = True
+        with self.connection._tx_lock:
+            if not self.connected:
+                self._armed = False
+                self._control_mode = False
+                raise RuntimeError("App connection is not initialized")
+            if not self._control_mode:
+                raise RuntimeError("enter_control_mode() must complete before arm()")
+            self.connection.revoke_control_and_stop(extra_stops=(_ZERO_WHEEL_CMD, _ZERO_GIMBAL_CMD))
+            self._armed = True
 
     def disarm(self) -> None:
-        self._armed = False
-        self.stop()
+        with self.connection._tx_lock:
+            self._armed = False
+            self.connection.revoke_control_and_stop(extra_stops=(_ZERO_WHEEL_CMD, _ZERO_GIMBAL_CMD))
 
     def stop(self) -> None:
-        self.chassis.stop()
-        self.gimbal.stop()
+        with self.connection._tx_lock:
+            self.connection.revoke_control_and_stop(extra_stops=(_ZERO_WHEEL_CMD, _ZERO_GIMBAL_CMD))
 
     def close(self) -> None:
         try:
             self.audio.close()
             self.camera.close()
+            self.disarm()
             if self.connected:
                 self.exit_control_mode()
         finally:
+            with self.connection._tx_lock:
+                self._armed = False
+                self._control_mode = False
             self.connection.close()
 
-    def request(
+    def _await_ack(
         self,
+        sequence: int,
+        *,
         sender: int,
         receiver: int,
         cmdset: int,
         cmdid: int,
-        payload: bytes = b"",
-        timeout: float = 1.0,
+        timeout: float,
     ) -> RobotAck:
-        sequence = self.connection.send_duss(
-            sender, receiver, protocol.ATTR_NEED_ACK, cmdset, cmdid, payload
-        )
         frame = self.connection.wait_for_duss(
             sequence,
             cmdset=cmdset,
             cmdid=cmdid,
             ack=True,
+            sender=receiver,
+            receiver=sender,
             timeout=timeout,
         )
         if frame is None:
@@ -864,6 +1053,27 @@ class Robot:
         if not ack.accepted:
             raise RuntimeError(f"DUSS 0x{cmdset:02x}/0x{cmdid:02x} rejected with {ack.return_code}")
         return ack
+
+    def request(
+        self,
+        sender: int,
+        receiver: int,
+        cmdset: int,
+        cmdid: int,
+        payload: bytes = b"",
+        timeout: float = 1.0,
+    ) -> RobotAck:
+        sequence = self.connection.send_duss(
+            sender, receiver, protocol.ATTR_NEED_ACK, cmdset, cmdid, payload
+        )
+        return self._await_ack(
+            sequence,
+            sender=sender,
+            receiver=receiver,
+            cmdset=cmdset,
+            cmdid=cmdid,
+            timeout=timeout,
+        )
 
     def set_led(
         self,
@@ -964,8 +1174,15 @@ class Robot:
         )
 
     def fire_infrared(self, *, lease_seconds: float = 0.12) -> None:
-        self._require_armed()
-        self.connection.set_control_payload(_TRIGGER_CONTROL, lease_seconds=lease_seconds)
+        bounded_lease = _validate_motion_lease(lease_seconds)
+        with self.connection._tx_lock:
+            self._require_armed()
+            gen = self.connection.control_generation
+            self.connection.set_control_payload(
+                _TRIGGER_CONTROL,
+                lease_seconds=bounded_lease,
+                expected_generation=gen,
+            )
 
     def wait_for_odometry(
         self,
@@ -979,7 +1196,7 @@ class Robot:
                 if self._odometry is not None and self._odometry.received_at > after:
                     return self._odometry
                 remaining = deadline - time.monotonic()
-                if remaining <= 0:
+                if remaining <= 0 or not self.connected:
                     return None
                 self._telemetry_condition.wait(remaining)
 
@@ -995,48 +1212,84 @@ class Robot:
                 if self._gimbal is not None and self._gimbal.received_at > after:
                     return self._gimbal
                 remaining = deadline - time.monotonic()
-                if remaining <= 0:
+                if remaining <= 0 or not self.connected:
                     return None
                 self._telemetry_condition.wait(remaining)
 
     def _send_setup(
         self,
-        entries: tuple[tuple[object, ...], ...],
+        entries: Sequence[_SetupEntry | _SetupEntryWithFlags],
         *,
         include_flags: bool,
+        expected_mode_generation: int | None = None,
     ) -> list[int]:
         sequences: list[int] = []
         for entry in entries:
-            kind, sender, receiver, attr, cmdset, cmdid, payload, *rest = entry
-            if kind == "control":
-                sequences.append(self.connection.send_control(payload))
-                time.sleep(0.02)
-                continue
-            flags = rest[0] if include_flags and rest else None
-            sequences.append(
-                self.connection.send_duss(
-                    sender,
-                    receiver,
-                    attr,
-                    cmdset,
-                    cmdid,
-                    payload,
-                    flags=flags,
-                )
-            )
-            time.sleep(0.006)
+            kind = entry[0]
+            sender = entry[1]
+            receiver = entry[2]
+            attr = entry[3]
+            cmdset = entry[4]
+            cmdid = entry[5]
+            payload = entry[6]
+            with self.connection._tx_lock:
+                if expected_mode_generation is not None and (
+                    not self.connected or self._mode_generation != expected_mode_generation
+                ):
+                    raise RuntimeError("control mode entry was superseded or disconnected")
+                if kind == "control":
+                    sequences.append(self.connection.send_control(payload))
+                else:
+                    flags = entry[7] if include_flags and len(entry) > 7 else None
+                    sequences.append(
+                        self.connection.send_duss(
+                            sender,
+                            receiver,
+                            attr,
+                            cmdset,
+                            cmdid,
+                            payload,
+                            flags=flags,
+                        )
+                    )
+            time.sleep(0.02 if kind == "control" else 0.006)
         return sequences
 
     def _require_armed(self) -> None:
+        if not self.connected:
+            self._armed = False
+            self._control_mode = False
+            raise RuntimeError("App connection is not initialized")
         if not self._armed:
             raise RuntimeError("direct mechanical control requires arm()")
+        if not self.connection.is_rx_fresh():
+            self.connection.revoke_control_and_stop(extra_stops=(_ZERO_WHEEL_CMD, _ZERO_GIMBAL_CMD))
+            raise RuntimeError("robot link receive freshness expired; motion stopped")
+
+    def _handle_sync_disconnected(self, _reason: str) -> None:
+        with self.connection._tx_lock:
+            self._armed = False
+            self._control_mode = False
+            self._mode_generation += 1
+            self.connection.configure_mode_keepalive(
+                bytes.fromhex(protocol.MODE_NORMAL), send_sdk_ready=True
+            )
+        with self._telemetry_condition:
+            self._telemetry_condition.notify_all()
+
+    def _handle_disconnected(self, _reason: object) -> None:
+        with self._telemetry_condition:
+            self._telemetry_condition.notify_all()
 
     def _handle_duss(self, value: object) -> None:
         if not isinstance(value, protocol.DussFrame):
             return
         telemetry = decode_odometry(value) or decode_gimbal(value)
         if telemetry is not None:
+            # Verify session state and timestamp atomically under _telemetry_condition with initialize() (R4-CORE P1-4).
             with self._telemetry_condition:
+                if not self.connected or telemetry.received_at < self._session_started_at:
+                    return
                 if isinstance(telemetry, Odometry):
                     self._odometry = telemetry
                 else:

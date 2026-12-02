@@ -39,6 +39,13 @@ internal fun buildAgentRuntimeDatabase(
 internal class AgentRuntimeStorage(
     val sessions: SessionHistory,
     private val database: AgentRuntimeDatabase,
+    private val onClose: () -> Unit = {},
 ) : AutoCloseable {
-    override fun close() = database.close()
+    override fun close() {
+        try {
+            database.close()
+        } finally {
+            onClose()
+        }
+    }
 }

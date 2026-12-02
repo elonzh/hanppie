@@ -17,8 +17,8 @@ def test_official_api_imports_are_preserved() -> None:
 
 
 def test_media_decoder_falls_back_to_bundled_pyav_adapter() -> None:
-    assert media.libmedia_codec.H264Decoder is media_codec.H264Decoder
-    assert media.libmedia_codec.OpusDecoder is media_codec.OpusDecoder
+    assert media.libmedia_codec.H264Decoder is media_codec.H264Decoder  # type: ignore[attr-defined]
+    assert media.libmedia_codec.OpusDecoder is media_codec.OpusDecoder  # type: ignore[attr-defined]
 
 
 def test_upstream_license_and_provenance_are_packaged() -> None:

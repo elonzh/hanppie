@@ -45,6 +45,9 @@ internal fun DevicePage(model: ConsoleController, state: ConsoleState, compact: 
         while (state.connected) { now = Clock.System.now().toEpochMilliseconds(); delay(250) }
     }
     val sceneColors = HanppieTheme.colors
+    val firmware by model.robotFirmware.state.collectAsState()
+    val calibration by model.robotCalibration.state.collectAsState()
+    val addressing by model.robotAddressing.state.collectAsState()
     BoxWithConstraints(modifier.fillMaxSize().testTag("device-page")) {
         val narrow = maxWidth < 520.dp
         val dense = compact || maxHeight < 480.dp
@@ -116,7 +119,9 @@ internal fun DevicePage(model: ConsoleController, state: ConsoleState, compact: 
             }
             val actionSymbol = if (state.connected) WorkbenchGlyph.CROSSHAIR else WorkbenchGlyph.CONNECT
             val actionTag = if (state.connected) "enter-remote" else "auto-connect"
-            val actionEnabled = !preparing && !state.connecting && !state.busy
+            val remoteBlocked = state.scriptRunPhase.mayBeExecuting ||
+                firmware.blocksControl || calibration.blocksControl || addressing.blocksControl
+            val actionEnabled = !preparing && !state.connecting && !state.busy && (!state.connected || !remoteBlocked)
             val actionClick = if (state.connected) onRemote else model::discover
             if (narrow) {
                 HomeAction(actionLabel, actionSymbol, actionTag, actionEnabled, actionClick)

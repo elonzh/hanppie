@@ -1398,8 +1398,8 @@ log_ctrl.print_msg("Beck: Because it's Friday night!")"""
             rule.onNodeWithTag("led-color-apply").performClick()
             rule.runOnIdle { assertTrue(original != model.controlSettings.value.remoteLeds.standby) }
             rule.onNodeWithTag("remote-led-talking").performScrollTo().assertExists()
-            if (rule.onAllNodesWithTag("settings-back").fetchSemanticsNodes().isNotEmpty()) rule.onNodeWithTag("settings-back").performClick()
-            rule.onNodeWithTag("restore-default-settings").assertIsEnabled().performClick()
+            openSettingsCategory("general")
+            rule.onNodeWithTag("restore-default-settings").performScrollTo().assertIsEnabled().performClick()
             rule.onNodeWithText("恢复所有默认设置？").assertIsDisplayed()
             rule.onNodeWithText("取消").performClick()
             rule.onNodeWithText("恢复所有默认设置？").assertDoesNotExist()
@@ -1636,11 +1636,7 @@ log_ctrl.print_msg("Beck: Because it's Friday night!")"""
             rule.runOnIdle { width.value = 1040.dp; height.value = 760.dp }
             rule.waitForIdle()
             rule.onNodeWithTag("script-console").assertIsDisplayed()
-            for (label in listOf("拍照", "开始录像")) {
-                rule.onNodeWithContentDescription(label).assertIsNotEnabled()
-                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
-                    .assert(SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsActions.OnClick))
-            }
+            rule.onNodeWithTag("script-video").assertIsDisplayed()
             rule.onNodeWithText("Sentry scan 2/3: left").assertIsDisplayed()
             snapshot("active-script-run-desktop")
             rule.runOnIdle { width.value = 740.dp; height.value = 393.dp }

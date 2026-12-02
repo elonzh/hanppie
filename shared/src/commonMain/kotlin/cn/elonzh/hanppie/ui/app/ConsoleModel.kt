@@ -54,6 +54,8 @@ import cn.elonzh.hanppie.resources.connection_cancelled
 import cn.elonzh.hanppie.resources.connection_closed_robot_state_unknown
 import cn.elonzh.hanppie.resources.connection_closed_scripts_on_the_robot_may_still_be
 import cn.elonzh.hanppie.resources.connection_failed
+import cn.elonzh.hanppie.resources.connection_lost_robot_execution_state_unknown
+import cn.elonzh.hanppie.resources.no_script_running
 import cn.elonzh.hanppie.resources.connection_preferences_load_failed_value
 import cn.elonzh.hanppie.resources.connection_preferences_save_failed_value
 import cn.elonzh.hanppie.resources.disconnect_the_current_session_first
@@ -156,6 +158,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -174,7 +177,9 @@ import io.github.vinceglb.filekit.filesDir
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.AtomicReference
@@ -214,6 +219,7 @@ internal class ConsoleModel(
         applyEnvironmentOverrides = applyModelOverrides,
     )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val connectionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     override val modelSettings = settings.model
     private val modelTester = ModelConfigurationTester(scope = scope,
         createHttpClient = createAgentHttpClient, clock = clock)
@@ -228,48 +234,48 @@ internal class ConsoleModel(
     private val connectionPreferencesScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     override val scriptLibrary = ScriptLibrary(scriptRepository)
     override val scriptAudio = ScriptAudioLibrary(scriptRepository, audioImporter, audioPlayer)
-    override val robotFiles: RobotFilesController = RobotFilesController(scope, blockedReason = {
+    override val robotFiles: RobotFilesController = RobotFilesController(connectionScope, blockedReason = {
         if (robotFirmware.state.value.blocksControl || session.load()?.firmware?.state?.value?.blocksControl == true)
             uiText(Res.string.firmware_finish_first) else null
     }) { acceptingWork.load() && state.value.connected }
-    override val robotAudio = cn.elonzh.hanppie.ui.robot.audio.RobotAudioController(scope)
-    override val cameraZoom = cn.elonzh.hanppie.ui.robot.remote.CameraZoomController(scope)
-    override val robotCamera = cn.elonzh.hanppie.ui.robot.camera.RobotCameraController(scope)
+    override val robotAudio = cn.elonzh.hanppie.ui.robot.audio.RobotAudioController(connectionScope)
+    override val cameraZoom = cn.elonzh.hanppie.ui.robot.remote.CameraZoomController(connectionScope)
+    override val robotCamera = cn.elonzh.hanppie.ui.robot.camera.RobotCameraController(connectionScope)
     override val robotAlbum = cn.elonzh.hanppie.ui.robot.album.RobotAlbumController(scope, albumDirectory, capturedMedia)
-    override val robotPower = cn.elonzh.hanppie.ui.robot.device.RobotPowerController(scope, ::changePower,
-        { source -> if (session.load()?.power === source) closeConnection(preserveNetworkRecovery = false) })
-    override val robotInformation = cn.elonzh.hanppie.ui.robot.device.RobotInformationController(scope)
-    override val robotHealth = cn.elonzh.hanppie.ui.robot.device.RobotHealthController(scope)
-    override val robotArm: cn.elonzh.hanppie.ui.robot.arm.RobotArmController = cn.elonzh.hanppie.ui.robot.arm.RobotArmController(scope,
+    override val robotPower = cn.elonzh.hanppie.ui.robot.device.RobotPowerController(connectionScope, ::changePower,
+        { source -> if (session.load()?.power === source) closeConnectionSyncOrLaunch(preserveNetworkRecovery = false) })
+    override val robotInformation = cn.elonzh.hanppie.ui.robot.device.RobotInformationController(connectionScope)
+    override val robotHealth = cn.elonzh.hanppie.ui.robot.device.RobotHealthController(connectionScope)
+    override val robotArm: cn.elonzh.hanppie.ui.robot.arm.RobotArmController = cn.elonzh.hanppie.ui.robot.arm.RobotArmController(connectionScope,
         ::changeArm, ::canObserveArm, { source -> canObserveArm(source) && remoteEnabled.value && !state.value.busy &&
-            !tracking.value.blocksManualControl && !vision.value.ownsPipeline && videoFrames.isFresh(state.value.connectedAddress) })
-    override val robotExtensions = cn.elonzh.hanppie.ui.robot.extensions.RobotExtensionController(scope, ::changeExtensions, ::canObserveExtensions)
-    override val robotDisplay = cn.elonzh.hanppie.ui.robot.display.RobotDisplayController(scope) { source, action ->
+            !tracking.value.blocksManualControl && !vision.value.ownsPipeline && videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision) })
+    override val robotExtensions = cn.elonzh.hanppie.ui.robot.extensions.RobotExtensionController(connectionScope, ::changeExtensions, ::canObserveExtensions)
+    override val robotDisplay = cn.elonzh.hanppie.ui.robot.display.RobotDisplayController(connectionScope) { source, action ->
         check(robotWifi.state.value.recovery == null && robotSdr.state.value.recovery == null) { tr(Res.string.display_task_active) }
         changeDevice({ it.display === source }, Res.string.display_task_active, Res.string.display_target_changed, action)
     }
-    override val robotMotion = cn.elonzh.hanppie.ui.robot.remote.RobotMotionController(scope) { source, action ->
+    override val robotMotion = cn.elonzh.hanppie.ui.robot.remote.RobotMotionController(connectionScope) { source, action ->
         check(robotWifi.state.value.recovery == null && robotSdr.state.value.recovery == null) { tr(Res.string.motion_task_active) }
         changeDevice({ it.motion === source }, Res.string.motion_task_active, Res.string.motion_target_changed, action)
     }
-    override val robotFirmware: RobotFirmwareController = RobotFirmwareController(scope, ::changeFirmware,
+    override val robotFirmware: RobotFirmwareController = RobotFirmwareController(connectionScope, ::changeFirmware,
         { source -> if (session.load()?.firmware === source) {
             haltRemote()
             robotArm.refreshVisibility(); robotExtensions.refreshVisibility()
             if (robotFiles.state.value.busy) robotFiles.clear()
         } })
-    override val robotCalibration = cn.elonzh.hanppie.ui.robot.maintenance.RobotCalibrationController(scope, ::changeCalibration,
+    override val robotCalibration = cn.elonzh.hanppie.ui.robot.maintenance.RobotCalibrationController(connectionScope, ::changeCalibration,
         { source -> isForeground && session.load()?.calibration === source && !state.value.busy && !chat.state.value.running })
-    override val robotAddressing = cn.elonzh.hanppie.ui.robot.maintenance.RobotAddressingController(scope, ::changeAddressing,
+    override val robotAddressing = cn.elonzh.hanppie.ui.robot.maintenance.RobotAddressingController(connectionScope, ::changeAddressing,
         { source -> isForeground && session.load()?.addressing === source && !state.value.busy && !chat.state.value.running })
-    override val robotWifi = RobotWifiController(scope,
+    override val robotWifi = RobotWifiController(connectionScope,
         ::changeWifi, ::retireWifiSession, ::reconnectWifi)
-    override val robotSdr = cn.elonzh.hanppie.ui.robot.network.RobotSdrController(scope,
+    override val robotSdr = cn.elonzh.hanppie.ui.robot.network.RobotSdrController(connectionScope,
         { source, action ->
             check(robotWifi.state.value.recovery == null) { tr(Res.string.wifi_task_active) }
             changeNetwork({ it.sdr === source }, action)
         },
-        { source -> if (session.load()?.sdr === source) closeConnection(preserveNetworkRecovery = true) },
+        { source -> if (session.load()?.sdr === source) closeConnectionSyncOrLaunch(preserveNetworkRecovery = true) },
         ::reconnectSdr)
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { scriptLibrary.load() }
@@ -327,12 +333,61 @@ internal class ConsoleModel(
             }
         }
     }
+    private data class RobotIdentity(
+        val mac: String,
+        val ip: String,
+        val appId: String,
+        val verifiedMac: Boolean = false,
+    ) {
+        fun matches(other: RobotIdentity): Boolean = when {
+            mac.isNotBlank() && other.mac.isNotBlank() -> mac.equals(other.mac, ignoreCase = true)
+            else -> ip == other.ip && appId.equals(other.appId, ignoreCase = true)
+        }
+        fun canonicalKey(): String = if (mac.isNotBlank()) "mac:${mac.uppercase()}" else "addr:$ip|${appId.lowercase()}"
+    }
+    private sealed interface SessionSlot {
+        data object Empty : SessionSlot
+        data class Connecting(
+            val revision: Long,
+            val identity: RobotIdentity,
+            val session: RobotSession,
+            val lost: AtomicBoolean = AtomicBoolean(false),
+        ) : SessionSlot
+        data class Active(
+            val revision: Long,
+            val identity: RobotIdentity,
+            val session: RobotSession,
+            val lost: AtomicBoolean = AtomicBoolean(false),
+        ) : SessionSlot
+    }
+    private data class PendingScriptRun(
+        val identity: RobotIdentity,
+        val runId: String?,
+        val sign: String?,
+        val title: String?,
+        val message: UiText,
+        val messages: List<String>,
+        val startedAtEpochMillis: Long?,
+    )
+    private class OperationToken
+    private data class OperationSlot(val owner: OperationToken? = null, val connecting: Boolean = false)
     private val session = AtomicReference<RobotSession?>(null)
+    private val sessionSlot = AtomicReference<SessionSlot>(SessionSlot.Empty)
+    private val sessionLifecycleMutex = Mutex()
+    private val pendingScriptRuns = AtomicReference<List<PendingScriptRun>>(emptyList())
+    private val activeScriptSign = AtomicReference<String?>(null)
+    private val activeScriptLaunchJob = AtomicReference<Job?>(null)
+    private val operationSlot = AtomicReference(OperationSlot())
+    private val stoppingScript = AtomicBoolean(false)
     private val lab = AtomicReference<RobotLabSession?>(null)
     private val connectionRevision = AtomicLong(0L)
+    override val currentConnectionRevision: Long get() = connectionRevision.load()
+    override val currentRobotIdentityKey: String? get() = currentRobotIdentity()?.canonicalKey() ?: state.value.connectedAddress
+    override val currentVerifiedRobotMac: String? get() = currentRobotIdentity()?.takeIf { it.verifiedMac && it.mac.isNotBlank() }?.let { "mac:${it.mac.uppercase()}" }
     private val connectionPreferencesMutex = Mutex()
     private val connectionPreferencesLoaded = AtomicBoolean(false)
     override val foregroundState = MutableStateFlow(true)
+    override val windowActive = MutableStateFlow(true)
     private val remoteRevision = AtomicLong(0L)
     override val remoteInputRevision: Long get() = remoteRevision.load()
     override val tracking = MutableStateFlow(TrackingState())
@@ -344,8 +399,8 @@ internal class ConsoleModel(
     private var gunCoolingObserver: Job? = null
     override fun coolGun() {
         val current = session.load() ?: return
-        if (!remoteEnabled.value || !isForeground || state.value.busy || chat.state.value.running ||
-            !videoFrames.isFresh(state.value.connectedAddress)) return
+        if (!remoteEnabled.value || !isForeground || !windowActive.value || state.value.busy || chat.state.value.running ||
+            !videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) return
         stopFiring()
         runCatching { current.coolGun() }.onFailure { log(it.message.orEmpty()) }
     }
@@ -355,8 +410,8 @@ internal class ConsoleModel(
         val round = current.challenge.value
         if (round.ownsRound && !(round.phase == cn.elonzh.hanppie.robot.challenge.ChallengePhase.RESULT && round.stopConfirmed))
             return uiText(Res.string.challenge_not_ready)
-        if (!remoteEnabled.value || !isForeground || !acceptingWork.load() || state.value.busy || chat.state.value.running ||
-            tracking.value.blocksManualControl || !videoFrames.isFresh(state.value.connectedAddress)) return uiText(cn.elonzh.hanppie.resources.Res.string.challenge_not_ready)
+        if (!remoteEnabled.value || !isForeground || !windowActive.value || !acceptingWork.load() || state.value.busy || chat.state.value.running ||
+            tracking.value.blocksManualControl || !videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) return uiText(cn.elonzh.hanppie.resources.Res.string.challenge_not_ready)
         clearRemoteInputs()
         return runCatching { current.startChallenge(configuration) }.fold(onSuccess = { null },
             onFailure = { error -> log(error.message.orEmpty()); uiText(Res.string.challenge_not_ready) })
@@ -369,25 +424,25 @@ internal class ConsoleModel(
     override fun setLabUiVisible(runId: String, visible: Boolean) {
         if (visible && labUi.value.runId != runId) return
         if (visible) labUiVisibleRun = runId else if (labUiVisibleRun == runId) labUiVisibleRun = null
-        session.load()?.labUi?.setVisible(runId, visible && isForeground &&
+        session.load()?.labUi?.setVisible(runId, visible && isForeground && windowActive.value &&
             state.value.scriptRunPhase == ScriptRunPhase.RUNNING && !state.value.busy && !chat.state.value.running)
     }
     override fun labUiInteract(runId: String, key: LabWidgetKey, token: Long, event: Int, value: LabUiValue?, final: Boolean) {
-        if (labUi.value.runId != runId || !isForeground || state.value.busy || chat.state.value.running || state.value.scriptRunPhase != ScriptRunPhase.RUNNING) return
+        if (labUi.value.runId != runId || !isForeground || !windowActive.value || state.value.busy || chat.state.value.running || state.value.scriptRunPhase != ScriptRunPhase.RUNNING) return
         runCatching { session.load()?.labUi?.interact(runId, key, token, event, value, final) }
             .onFailure { log(it.message.orEmpty()) }
     }
     override fun startVision(mode: cn.elonzh.hanppie.robot.vision.VisionMode, color: cn.elonzh.hanppie.robot.vision.VisionColor?) {
         val current = session.load() ?: return
-        if (!remoteEnabled.value || !isForeground || !acceptingWork.load() || state.value.busy || chat.state.value.running ||
-            tracking.value.blocksManualControl || !videoFrames.isFresh(state.value.connectedAddress)) return
+        if (!remoteEnabled.value || !isForeground || !windowActive.value || !acceptingWork.load() || state.value.busy || chat.state.value.running ||
+            tracking.value.blocksManualControl || !videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) return
         gimbalCentering.cancel(); stopFiring()
         runCatching { current.startVision(mode, color) }.onFailure { log(it.message.orEmpty()) }
     }
     override fun stopVision() { runCatching { session.load()?.stopVision() } }
     private fun trackingAction(action: (RobotSession) -> Unit) {
         val current = session.load() ?: return
-        if (!remoteEnabled.value || !isForeground || state.value.busy || chat.state.value.running) return
+        if (!remoteEnabled.value || !isForeground || !windowActive.value || state.value.busy || chat.state.value.running) return
         gimbalCentering.cancel(); stopFiring()
         runCatching { action(current) }.onFailure { error ->
             runCatching { current.stopTracking() }
@@ -395,11 +450,11 @@ internal class ConsoleModel(
         }
     }
     override fun startObjectTracking() {
-        if (videoFrames.isFresh(state.value.connectedAddress)) trackingAction { it.startTracking() }
+        if (videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) trackingAction { it.startTracking() }
     }
     override fun selectTrackingTarget(x: Float, y: Float) = trackingAction { it.selectTrackingTarget(x, y) }
     override fun confirmObjectTracking() {
-        if (videoFrames.isFresh(state.value.connectedAddress)) trackingAction { it.confirmTracking() }
+        if (videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) trackingAction { it.confirmTracking() }
     }
     override fun stopObjectTracking() { runCatching { session.load()?.stopTracking() } }
     override val remoteEnabled = MutableStateFlow(false)
@@ -454,7 +509,7 @@ internal class ConsoleModel(
     }
     private val gimbalCentering = cn.elonzh.hanppie.ui.robot.remote.GimbalCentering()
     override fun recenterGimbal() {
-        if (remoteEnabled.value && isForeground && acceptingWork.load() && !chat.state.value.running && !state.value.busy && !tracking.value.blocksManualControl &&
+        if (remoteEnabled.value && isForeground && windowActive.value && acceptingWork.load() && !chat.state.value.running && !state.value.busy && !tracking.value.blocksManualControl &&
             !challenge.value.blocksControl && !(vision.value.ownsPipeline && vision.value.mode == cn.elonzh.hanppie.robot.vision.VisionMode.ROBOT_AIM)) {
             gimbalCentering.start(clock.now().toEpochMilliseconds())
         }
@@ -479,10 +534,10 @@ internal class ConsoleModel(
     override fun leaveRemote() {
         haltRemote()
         val current = session.load()
-        scope.launch { runCatching { current?.exitRemote() }.onFailure { log(tr(Res.string.leaving_remote_control_value,it.message)) } }
+        connectionScope.launch { runCatching { current?.exitRemote() }.onFailure { log(tr(Res.string.leaving_remote_control_value,it.message)) } }
     }
     override fun drive(x: Double, y: Double, z: Double, pitch: Double, yaw: Double) {
-        if (remoteEnabled.value && acceptingWork.load() && !chat.state.value.running && !state.value.busy) {
+        if (remoteEnabled.value && acceptingWork.load() && windowActive.value && !chat.state.value.running && !state.value.busy) {
             val current = state.value
             val centered = gimbalCentering.velocity(clock.now().toEpochMilliseconds(), current.gimbal,
                 current.gimbalReceivedAtMillis, listOf(x, y, z, pitch, yaw).any { it != 0.0 })
@@ -500,17 +555,24 @@ internal class ConsoleModel(
     }
     override fun startFiring() {
         if (gunCooling.value.ownsCooling) return
-        if (!remoteEnabled.value || !acceptingWork.load() || chat.state.value.running || state.value.busy || tracking.value.blocksManualControl || vision.value.blocksManualControl || challenge.value.blocksControl) return
+        if (!remoteEnabled.value || !acceptingWork.load() || !windowActive.value || chat.state.value.running || state.value.busy ||
+            tracking.value.blocksManualControl || vision.value.blocksManualControl || challenge.value.blocksControl ||
+            !videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) return
         firingInternal.store(true)
         firing.value = true
         if (firingJob?.isActive == true) return
-        firingJob = scope.launch {
+        firingJob = connectionScope.launch {
             try {
-                while (firingInternal.load() && remoteEnabled.value && acceptingWork.load() && !chat.state.value.running && !state.value.busy) {
+                while (firingInternal.load() && remoteEnabled.value && acceptingWork.load() && windowActive.value &&
+                    !chat.state.value.running && !state.value.busy &&
+                    videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)
+                ) {
                     val s = session.load() ?: break
                     if (selectedGel) {
                         val seq = gelFireMutex.withLock {
-                            if (!firingInternal.load() || !remoteEnabled.value) return@withLock null
+                            if (!firingInternal.load() || !remoteEnabled.value ||
+                                !videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)
+                            ) return@withLock null
                             runCatching { s.fireGelOnce { _fireEvents.tryEmit(AmmoType.GEL) } }.getOrNull()
                         }
                         if (seq != null) {
@@ -543,7 +605,9 @@ internal class ConsoleModel(
     }
     override fun fire() {
         if (gunCooling.value.ownsCooling) return
-        if (remoteEnabled.value && acceptingWork.load() && !chat.state.value.running && !state.value.busy && !tracking.value.blocksManualControl && !vision.value.blocksManualControl && !challenge.value.blocksControl) {
+        if (remoteEnabled.value && acceptingWork.load() && windowActive.value && !chat.state.value.running && !state.value.busy &&
+            !tracking.value.blocksManualControl && !vision.value.blocksManualControl && !challenge.value.blocksControl &&
+            videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) {
             val s = session.load() ?: return
             val ok = runCatching { s.fireInfrared() }.onFailure {
                 state.update { current ->
@@ -555,10 +619,22 @@ internal class ConsoleModel(
     }
     override fun fireGel() {
         if (gunCooling.value.ownsCooling) return
-        if (!remoteEnabled.value || !acceptingWork.load() || chat.state.value.running || state.value.busy || tracking.value.blocksManualControl || vision.value.blocksManualControl || challenge.value.blocksControl) return
-        scope.launch {
+        val expectedInputRevision = remoteRevision.load()
+        val expectedConnectionRevision = currentConnectionRevision
+        if (!remoteEnabled.value || !acceptingWork.load() || !windowActive.value || chat.state.value.running || state.value.busy ||
+            tracking.value.blocksManualControl || vision.value.blocksManualControl || challenge.value.blocksControl ||
+            !videoFrames.isFresh(state.value.connectedAddress, expectedConnectionRevision)) return
+        connectionScope.launch {
             val s = session.load() ?: return@launch
             gelFireMutex.withLock {
+                // Discard queued single-shot requests if inputs were cleared/revoked or video expired while waiting (R4-UI B).
+                if (remoteRevision.load() != expectedInputRevision ||
+                    currentConnectionRevision != expectedConnectionRevision ||
+                    !remoteEnabled.value || !acceptingWork.load() || !windowActive.value ||
+                    chat.state.value.running || state.value.busy || gunCooling.value.ownsCooling ||
+                    tracking.value.blocksManualControl || vision.value.blocksManualControl || challenge.value.blocksControl ||
+                    !videoFrames.isFresh(state.value.connectedAddress, expectedConnectionRevision)
+                ) return@withLock
                 runCatching {
                     val sequence = s.fireGelOnce { _fireEvents.tryEmit(AmmoType.GEL) }
                     log(tr(Res.string.gel_fire_command_sent_seq_value_physical_firing_unconfirmed, sequence))
@@ -571,7 +647,7 @@ internal class ConsoleModel(
         }
     }
     override fun beginPushToTalk() {
-        if (acceptingWork.load() && remoteEnabled.value) pushToTalk.start()
+        if (acceptingWork.load() && windowActive.value && remoteEnabled.value) pushToTalk.start()
     }
     override fun endPushToTalk() {
         val current = session.load()
@@ -672,11 +748,136 @@ internal class ConsoleModel(
         skillsPrompt = { skills().prompt() },
     )
 
+    private fun syncOperationStateToUi(clearError: Boolean = false) {
+        state.update { current ->
+            // Re-read operationSlot inside the CAS retry loop so an older release can never
+            // clear busy/connecting belonging to a newer operation owner (R2-ARCH-10).
+            val op = operationSlot.load()
+            current.copy(
+                busy = op.owner != null || stoppingScript.load(),
+                connecting = op.connecting,
+                error = if (clearError) null else current.error,
+            )
+        }
+    }
+
+    private fun tryAcquireOperation(connecting: Boolean = false, clearError: Boolean = false): OperationToken? {
+        val token = OperationToken()
+        while (true) {
+            val current = operationSlot.load()
+            if (current.owner != null) return null
+            if (operationSlot.compareAndSet(current, OperationSlot(token, connecting))) {
+                syncOperationStateToUi(clearError = clearError)
+                return token
+            }
+        }
+    }
+
+    private fun releaseOperation(token: OperationToken) {
+        while (true) {
+            val current = operationSlot.load()
+            if (current.owner !== token) return
+            if (operationSlot.compareAndSet(current, OperationSlot())) {
+                syncOperationStateToUi()
+                return
+            }
+        }
+    }
+
+    private fun releaseOperationTokenOnly(token: OperationToken) {
+        while (true) {
+            val current = operationSlot.load()
+            if (current.owner !== token) return
+            if (operationSlot.compareAndSet(current, OperationSlot())) return
+        }
+    }
+
+    private fun clearAllOperations() {
+        operationSlot.store(OperationSlot())
+        stoppingScript.store(false)
+    }
+
+    private fun detachControllers(preserveNetworkRecovery: Boolean = true) {
+        robotFiles.clear()
+        robotAudio.clear()
+        cameraZoom.clear()
+        robotCamera.clear()
+        robotAlbum.clear()
+        robotHealth.clear()
+        robotInformation.clear()
+        robotFirmware.detach()
+        robotArm.detach()
+        robotExtensions.detach()
+        robotCalibration.detach()
+        robotAddressing.detach()
+        robotPower.detach()
+        robotMotion.clear()
+        robotDisplay.clear()
+        robotWifi.detach(preserveNetworkRecovery)
+        robotSdr.detach(preserveNetworkRecovery)
+    }
+
+    private fun resolveRobotIdentity(target: RobotTarget, robot: DiscoveredRobot?): RobotIdentity {
+        val liveMac = robot?.mac?.takeIf { it.isNotBlank() }
+        val rememberedMac = connectionPreferences.value.robots.firstOrNull {
+            it.ip == target.ip && it.appId.equals(target.appId, ignoreCase = true)
+        }?.mac.orEmpty()
+        val mac = liveMac ?: rememberedMac
+        return RobotIdentity(
+            mac = mac.uppercase(),
+            ip = target.ip,
+            appId = target.appId,
+            verifiedMac = liveMac != null,
+        )
+    }
+
+    private fun currentRobotIdentity(): RobotIdentity? = when (val slot = sessionSlot.load()) {
+        is SessionSlot.Active -> slot.identity
+        is SessionSlot.Connecting -> slot.identity
+        SessionSlot.Empty -> null
+    }
+
+    private fun findPendingScriptRun(identity: RobotIdentity): PendingScriptRun? =
+        pendingScriptRuns.load().firstOrNull { it.identity.matches(identity) }
+
+    private fun putPendingScriptRun(entry: PendingScriptRun) {
+        while (true) {
+            val current = pendingScriptRuns.load()
+            val updated = (current.filterNot { it.identity.matches(entry.identity) } + entry).takeLast(16)
+            if (pendingScriptRuns.compareAndSet(current, updated)) return
+        }
+    }
+
+    private fun clearPendingScriptRun(identity: RobotIdentity?) {
+        if (identity == null) return
+        while (true) {
+            val current = pendingScriptRuns.load()
+            val updated = current.filterNot { it.identity.matches(identity) }
+            if (updated.size == current.size || pendingScriptRuns.compareAndSet(current, updated)) return
+        }
+    }
+
+    private fun rememberPendingScriptIfUncertain(identity: RobotIdentity?, snapshot: ConsoleState, fallbackMessage: UiText) {
+        if (identity == null || !snapshot.scriptRunPhase.mayBeExecuting) return
+        val message = if (snapshot.scriptRunPhase == ScriptRunPhase.UNKNOWN) snapshot.scriptMessage else fallbackMessage
+        val preservedSign = activeScriptSign.load() ?: findPendingScriptRun(identity)?.sign
+        putPendingScriptRun(
+            PendingScriptRun(
+                identity = identity,
+                runId = snapshot.scriptRunId,
+                sign = preservedSign,
+                title = snapshot.scriptTitle,
+                message = message,
+                messages = snapshot.scriptMessages,
+                startedAtEpochMillis = snapshot.scriptStartedAtEpochMillis,
+            ),
+        )
+    }
+
     private suspend fun <T> agentOperation(block: suspend () -> T): T {
         check(acceptingWork.load() && state.value.connected) { tr(Res.string.robot_disconnected_or_app_not_in_foreground) }
-        val snapshot = state.value
-        check(!snapshot.busy && state.compareAndSet(snapshot, snapshot.copy(busy = true))) { tr(Res.string.another_operation_is_in_progress) }
-        return try { block() } finally { state.update { it.copy(busy = false) } }
+        val token = tryAcquireOperation() ?: error(tr(Res.string.another_operation_is_in_progress))
+        return try { block() } finally { releaseOperation(token) }
     }
 
     init {
@@ -696,10 +897,24 @@ internal class ConsoleModel(
     override fun setForeground(foreground: Boolean) {
         acceptingWork.store(foreground)
         foregroundState.value = foreground
-        session.load()?.setMobileSensorsActive(foreground)
+        session.load()?.setMobileSensorsActive(foreground && windowActive.value)
         if (!foreground) { robotMotion.cancelRead(); robotDisplay.cancelRead() }
         if (!foreground) labUiVisibleRun?.let { session.load()?.labUi?.setVisible(it, false) }
         if (!foreground) { robotCalibration.stopAutomaticContinuation(); robotAddressing.holdWheel(null); haltRemote(); voiceInput.cancel() }
+        robotArm.refreshVisibility(); robotExtensions.refreshVisibility()
+    }
+
+    override fun setWindowActive(active: Boolean) {
+        windowActive.value = active
+        session.load()?.setMobileSensorsActive(isForeground && active)
+        if (!active) {
+            cameraZoom.cancelTransition()
+            labUiVisibleRun?.let { session.load()?.labUi?.setVisible(it, false) }
+            robotCalibration.stopAutomaticContinuation()
+            robotAddressing.holdWheel(null)
+            clearRemoteInputs()
+            voiceInput.cancel()
+        }
         robotArm.refreshVisibility(); robotExtensions.refreshVisibility()
     }
 
@@ -708,14 +923,18 @@ internal class ConsoleModel(
         state.update { it.copy(logs = (it.logs + line).takeLast(500)) }
     }
 
+    private var connectingJob: Job? = null
+
     private fun work(allowDuringChat: Boolean = false, connecting: Boolean = false, block: suspend () -> Unit) {
         if (chat.state.value.running && !allowDuringChat) {
             state.update { it.copy(error = uiText(Res.string.cancel_the_current_chat_before_changing_connections_or_using)) }; return
         }
-        val snapshot = state.value
-        if (!acceptingWork.load() || snapshot.busy ||
-            !state.compareAndSet(snapshot, snapshot.copy(busy = true, connecting = connecting, error = null))) return
-        scope.launch {
+        if (!acceptingWork.load()) return
+        val token = tryAcquireOperation(connecting = connecting, clearError = true) ?: return
+        lateinit var launched: Job
+        // Use LAZY start + invokeOnCompletion registered before start() so cancellation before
+        // IO dispatch still releases the operation token and UI busy flag cleanly (R2-ARCH-10).
+        launched = connectionScope.launch(start = CoroutineStart.LAZY) {
             try { block() }
             catch (error: CancellationException) { throw error }
             catch (error: Exception) {
@@ -731,8 +950,36 @@ internal class ConsoleModel(
                 log(if (error is ConsoleOperationFailure || error is RobotTargetValidationException)
                     tr(Res.string.error_value, feedback.resolve()) else feedback.resolve())
                 state.update { it.copy(error = feedback) }
-            } finally { state.update { it.copy(busy = false, connecting = false) } }
+            } finally {
+                if (connecting && connectingJob === launched) connectingJob = null
+                releaseOperation(token)
+            }
         }
+        if (connecting) connectingJob = launched
+        launched.invokeOnCompletion {
+            if (connecting && connectingJob === launched) connectingJob = null
+            releaseOperation(token)
+        }
+        if (!launched.start()) {
+            if (connecting && connectingJob === launched) connectingJob = null
+            releaseOperation(token)
+        }
+    }
+
+    override fun cancelConnection() {
+        val current = connectingJob ?: return
+        val newRevision = connectionRevision.addAndFetch(1)
+        videoFrames.resetSession(newRevision)
+        val pending = sessionSlot.load()
+        if (pending is SessionSlot.Connecting) {
+            pending.lost.store(true)
+            if (sessionSlot.compareAndSet(pending, SessionSlot.Empty)) {
+                pending.session.close()
+            }
+        }
+        current.cancel()
+        connectingJob = null
+        state.update { it.copy(connecting = false, statusMessage = uiText(Res.string.connection_cancelled), error = null) }
     }
 
     override fun discover() {
@@ -760,12 +1007,27 @@ internal class ConsoleModel(
             try {
                 robotRuntime.acknowledgeRouterPairing(pairing, normalizedAppId)
             } catch (error: Exception) {
-                connectionRevision.addAndFetch(1)
-                session.exchange(null)?.close()
-                lab.store(null)
-                robotFiles.clear(); robotAudio.clear(); cameraZoom.clear(); robotCamera.clear(); robotAlbum.clear(); robotHealth.clear(); robotInformation.clear(); robotFirmware.detach(); robotArm.detach(); robotExtensions.detach(); robotCalibration.detach(); robotAddressing.detach(); robotPower.detach(); robotMotion.clear(); robotDisplay.clear(); robotWifi.detach(); robotSdr.detach()
-                state.update { it.copy(connected = false, connectedAddress = null, connecting = false,
-                    statusMessage = uiText(Res.string.connection_failed)) }
+                val toClose = withContext(NonCancellable) {
+                    sessionLifecycleMutex.withLock {
+                        val nextRev = connectionRevision.addAndFetch(1)
+                        videoFrames.resetSession(nextRev)
+                        val previous = sessionSlot.exchange(SessionSlot.Empty)
+                        val slotSession = sessionOf(previous)
+                        val activeSession = session.exchange(null)
+                        lab.store(null)
+                        detachControllers()
+                        state.update {
+                            it.copy(
+                                connected = false,
+                                connectedAddress = null,
+                                connecting = false,
+                                statusMessage = uiText(Res.string.connection_failed),
+                            )
+                        }
+                        listOfNotNull(slotSession, activeSession?.takeIf { it !== slotSession })
+                    }
+                }
+                toClose.forEach { it.close() }
                 throw error
             }
             log(tr(Res.string.router_pairing_completed))
@@ -779,11 +1041,12 @@ internal class ConsoleModel(
             val target = RobotTarget(ip.trim(), appId.trim())
             val revision = connectionRevision.addAndFetch(1)
             prepareNetwork()
-            val device = state.value.devices.firstOrNull { it.ip == target.ip }
+            // Manual IP/AppID connect has no fresh live discovery packet; never reuse stale devices
+            // from an earlier failed discovery as a verified MAC identity (R5-ARCH P1).
             val remembered = connectionPreferences.value.robots.firstOrNull {
                 it.ip == target.ip && it.appId.equals(target.appId, ignoreCase = true)
             }
-            connectTarget(target, revision, remembered?.mode ?: ConnectionMode.UNKNOWN, device)
+            connectTarget(target, revision, remembered?.mode ?: ConnectionMode.UNKNOWN, robot = null)
         }
     }
 
@@ -858,11 +1121,30 @@ internal class ConsoleModel(
         expectedSdr: cn.elonzh.hanppie.robot.network.SdrChange? = null,
     ): WifiVerification? {
         robotPower.clear()
-        state.update { ConsoleState(busy = true, connecting = true,
-            statusMessage = uiText(Res.string.connecting_to_value,target.ip), logs = it.logs, devices = it.devices) }
+        val identity = resolveRobotIdentity(target, robot)
+        val inheritedRun = findPendingScriptRun(identity)
+        videoFrames.resetSession(revision)
+        activeScriptSign.store(inheritedRun?.sign)
+        state.update {
+            ConsoleState(
+                busy = true,
+                connecting = true,
+                statusMessage = uiText(Res.string.connecting_to_value, target.ip),
+                logs = it.logs,
+                devices = it.devices,
+                scriptMessage = inheritedRun?.message ?: uiText(Res.string.no_script_running),
+                scriptMessages = inheritedRun?.messages ?: emptyList(),
+                scriptRunId = inheritedRun?.runId,
+                scriptTitle = inheritedRun?.title,
+                scriptRunPhase = if (inheritedRun != null) ScriptRunPhase.UNKNOWN else ScriptRunPhase.IDLE,
+                scriptStartedAtEpochMillis = inheritedRun?.startedAtEpochMillis,
+            )
+        }
         val attemptTarget = if (automaticProbe) target.forAutomaticProbe() else target
-        val candidate = newSession(attemptTarget)
-        session.store(candidate)
+        val lostFlag = AtomicBoolean(false)
+        val candidate = newSession(attemptTarget, revision, lostFlag)
+        val connecting = SessionSlot.Connecting(revision, identity, candidate, lostFlag)
+        sessionSlot.store(connecting)
         try {
             candidate.connect()
             candidate.safetyStop()
@@ -881,29 +1163,43 @@ internal class ConsoleModel(
             } }
             runCatching { candidate.setSpeakerVolume(mediaSettings.value.speakerVolume) }
             currentCoroutineContext().ensureActive()
-            check(revision == connectionRevision.load()) { tr(Res.string.connection_cancelled) }
-            session.store(candidate)
-            lab.store(candidate.lab)
-            robotFiles.attach(candidate.files)
-            robotAudio.attach(candidate.audio)
-            cameraZoom.attach(candidate.camera)
-            robotCamera.attach(candidate.camera)
-            robotAlbum.attach(candidate.album)
-            robotHealth.attach(candidate.health)
-            robotInformation.attach(candidate.information, candidate.health)
-            robotArm.attach(candidate.arm, target)
-            robotExtensions.attach(candidate.extensions)
-            robotPower.attach(candidate.power, candidate.information.systemStatus)
-            robotMotion.attach(candidate.motion)
-            robotDisplay.attach(candidate.display)
-            robotFirmware.attach(candidate.firmware, target)
-            robotCalibration.attach(candidate.calibration, target)
-            robotAddressing.attach(candidate.addressing, target)
-            robotWifi.attach(candidate.wifi, target)
-            robotSdr.attach(candidate.sdr, target, verifiedSdr)
-            state.update { it.copy(connected = true, connectedAddress = target.ip, connecting = false,
-                statusMessage = uiText(Res.string.connected_to_value,target.ip), error = null,
-                robotProduct = candidate.product, devices = emptyList()) }
+            val active = SessionSlot.Active(revision, identity, candidate, lostFlag)
+            // Serialize slot publication, controller attachment, and connected UI state so
+            // connectionLost can never interleave mid-commit or clobber a replacement session (R2-ARCH-3).
+            sessionLifecycleMutex.withLock {
+                check(
+                    acceptingWork.load() &&
+                        revision == connectionRevision.load() &&
+                        !lostFlag.load() &&
+                        candidate.connected &&
+                        sessionSlot.compareAndSet(connecting, active),
+                ) { tr(Res.string.connection_cancelled) }
+                session.store(candidate)
+                lab.store(candidate.lab)
+                // Do NOT clear pendingScriptRuns for other robots: connecting to robot B must keep robot A's
+                // unconfirmed run intact until robot A is explicitly recovered (R2-ARCH-2).
+                val verifiedMac = identity.takeIf { it.verifiedMac && it.mac.isNotBlank() }?.let { "mac:${it.mac.uppercase()}" }
+                robotFiles.attach(candidate.files, connectionRevision = revision, verifiedMac = verifiedMac)
+                robotAudio.attach(candidate.audio)
+                cameraZoom.attach(candidate.camera)
+                robotCamera.attach(candidate.camera)
+                robotAlbum.attach(candidate.album)
+                robotHealth.attach(candidate.health)
+                robotInformation.attach(candidate.information, candidate.health)
+                robotArm.attach(candidate.arm, target)
+                robotExtensions.attach(candidate.extensions)
+                robotPower.attach(candidate.power, candidate.information.systemStatus)
+                robotMotion.attach(candidate.motion)
+                robotDisplay.attach(candidate.display)
+                robotFirmware.attach(candidate.firmware, target)
+                robotCalibration.attach(candidate.calibration, target)
+                robotAddressing.attach(candidate.addressing, target)
+                robotWifi.attach(candidate.wifi, target)
+                robotSdr.attach(candidate.sdr, target, verifiedSdr)
+                state.update { it.copy(connected = true, connectedAddress = target.ip, connecting = false,
+                    statusMessage = uiText(Res.string.connected_to_value,target.ip), error = null,
+                    robotProduct = candidate.product, devices = emptyList()) }
+            }
             runCatching {
                 updateConnectionPreferences { preferences ->
                     val previous = preferences.robots.firstOrNull {
@@ -921,12 +1217,25 @@ internal class ConsoleModel(
             }.onFailure { log(tr(Res.string.connection_preferences_save_failed_value, it.message)) }
             return verifiedWifi
         } catch (error: Exception) {
-            if (session.load() === candidate) clearLabUiBinding()
-            candidate.close()
-            session.compareAndSet(candidate, null)
-            if (revision == connectionRevision.load()) {
-                robotFiles.clear(); robotAudio.clear(); cameraZoom.clear(); robotCamera.clear(); robotAlbum.clear(); robotHealth.clear(); robotInformation.clear(); robotFirmware.detach(); robotArm.detach(); robotExtensions.detach(); robotCalibration.detach(); robotAddressing.detach(); robotPower.detach(); robotMotion.clear(); robotDisplay.clear(); robotWifi.detach(); robotSdr.detach()
-                state.update { it.lost(tr(Res.string.connection_failed)).copy(connecting = false, statusMessage = uiText(Res.string.connection_failed)) }
+            withContext(NonCancellable) {
+                sessionLifecycleMutex.withLock {
+                    val slot = sessionSlot.load()
+                    val ownsSlot = slotMatches(slot, candidate, revision)
+                    if (ownsSlot) {
+                        sessionSlot.compareAndSet(slot, SessionSlot.Empty)
+                    }
+                    if (ownsSlot || session.load() === candidate) {
+                        clearLabUiBinding()
+                        session.compareAndSet(candidate, null)
+                        lab.compareAndSet(candidate.lab, null)
+                        if (revision == connectionRevision.load()) {
+                            videoFrames.resetSession(revision)
+                            detachControllers()
+                            state.update { it.lost(tr(Res.string.connection_failed)).copy(connecting = false, statusMessage = uiText(Res.string.connection_failed)) }
+                        }
+                    }
+                }
+                candidate.close()
             }
             throw error
         }
@@ -947,41 +1256,64 @@ internal class ConsoleModel(
         }
     }
 
-    private fun newSession(target: RobotTarget): RobotSession {
-        robotAudio.clear(); cameraZoom.clear(); robotCamera.clear(); robotAlbum.clear(); robotHealth.clear(); robotInformation.clear(); robotFirmware.detach(); robotArm.detach(); robotExtensions.detach(); robotCalibration.detach(); robotAddressing.detach(); robotPower.detach(); robotMotion.clear(); robotDisplay.clear(); robotWifi.detach(); robotSdr.detach()
-        val candidate = robotRuntime.open(target, ::receive, ::log, ::connectionLost)
-        candidate.setMobileSensorsActive(isForeground)
-        candidate.onVideo = { videoConsumer.load()?.invoke(it) }
-        candidate.onAudio = { audioConsumer.load()?.invoke(it) }
+    private fun isCurrentSlot(candidate: RobotSession, revision: Long, allowConnecting: Boolean): Boolean {
+        if (revision != connectionRevision.load()) return false
+        return when (val slot = sessionSlot.load()) {
+            is SessionSlot.Active -> slot.session === candidate && slot.revision == revision && !slot.lost.load()
+            is SessionSlot.Connecting -> allowConnecting && slot.session === candidate && slot.revision == revision && !slot.lost.load()
+            SessionSlot.Empty -> false
+        }
+    }
+
+    private fun newSession(target: RobotTarget, revision: Long, lostFlag: AtomicBoolean): RobotSession {
+        detachControllers()
+        lateinit var candidate: RobotSession
+        candidate = robotRuntime.open(
+            target = target,
+            onFrame = { frame -> if (!lostFlag.load() && isCurrentSlot(candidate, revision, allowConnecting = true)) receive(frame) },
+            onLog = { message -> if (!lostFlag.load() && isCurrentSlot(candidate, revision, allowConnecting = true)) log(message) },
+            onLost = { lostSession, reason -> connectionLost(lostSession, revision, lostFlag, reason) },
+        )
+        candidate.setMobileSensorsActive(isForeground && windowActive.value)
+        candidate.onVideo = { bytes ->
+            if (!lostFlag.load() && isCurrentSlot(candidate, revision, allowConnecting = false)) {
+                videoConsumer.load()?.invoke(bytes)
+            }
+        }
+        candidate.onAudio = { bytes ->
+            if (!lostFlag.load() && isCurrentSlot(candidate, revision, allowConnecting = false)) {
+                audioConsumer.load()?.invoke(bytes)
+            }
+        }
         trackingObserver?.cancel()
         tracking.value = TrackingState()
-        trackingObserver = scope.launch {
-            candidate.tracking.collect { value -> if (session.load() === candidate) tracking.value = value }
+        trackingObserver = connectionScope.launch {
+            candidate.tracking.collect { value -> if (isCurrentSlot(candidate, revision, allowConnecting = false)) tracking.value = value }
         }
         visionObserver?.cancel()
         vision.value = cn.elonzh.hanppie.robot.vision.VisionState()
-        visionObserver = scope.launch {
-            candidate.vision.collect { value -> if (session.load() === candidate) vision.value = value }
+        visionObserver = connectionScope.launch {
+            candidate.vision.collect { value -> if (isCurrentSlot(candidate, revision, allowConnecting = false)) vision.value = value }
         }
         challengeObserver?.cancel()
         gunCoolingObserver?.cancel()
         gunCooling.value = cn.elonzh.hanppie.robot.remote.GunCoolingState()
-        gunCoolingObserver = scope.launch {
-            candidate.gunCooling.collect { value -> if (session.load() === candidate) {
+        gunCoolingObserver = connectionScope.launch {
+            candidate.gunCooling.collect { value -> if (isCurrentSlot(candidate, revision, allowConnecting = false)) {
                 gunCooling.value = value
                 if (value.ownsCooling) stopFiring()
             } }
         }
         challenge.value = cn.elonzh.hanppie.robot.challenge.ChallengeState()
-        challengeObserver = scope.launch {
-            candidate.challenge.collect { value -> if (session.load() === candidate) {
+        challengeObserver = connectionScope.launch {
+            candidate.challenge.collect { value -> if (isCurrentSlot(candidate, revision, allowConnecting = false)) {
                 challenge.value = value
                 if (value.blocksControl) { gimbalCentering.cancel(); stopFiring() }
             } }
         }
         clearLabUiBinding()
-        labUiObserver = scope.launch {
-            candidate.labUi.state.collect { value -> if (session.load() === candidate) {
+        labUiObserver = connectionScope.launch {
+            candidate.labUi.state.collect { value -> if (isCurrentSlot(candidate, revision, allowConnecting = false)) {
                 if (value.issue != null && (labUi.value.runId != value.runId || labUi.value.issue != value.issue))
                     log("程序面板更新失败：${value.issue}")
                 labUi.value = value
@@ -996,46 +1328,138 @@ internal class ConsoleModel(
         labUi.value = LabUiState(); labUiVisibleRun = null
     }
 
-    private fun connectionLost(candidate: RobotSession, reason: String) {
-        if (session.load() === candidate) gunCooling.value = cn.elonzh.hanppie.robot.remote.GunCoolingState()
-        if (session.load() === candidate) clearLabUiBinding()
-        if (session.load() === candidate) vision.value = cn.elonzh.hanppie.robot.vision.VisionState()
-        tracking.value = TrackingState()
-        gimbalCentering.cancel()
-        remoteEnabled.value = false
-        stopFiring()
-        remoteInput.value = List(5) { 0.0 }
-        cameraYaw.value = null
+    private fun sessionOf(slot: SessionSlot): RobotSession? = when (slot) {
+        is SessionSlot.Active -> slot.session
+        is SessionSlot.Connecting -> slot.session
+        SessionSlot.Empty -> null
+    }
+
+    private fun identityOf(slot: SessionSlot): RobotIdentity? = when (slot) {
+        is SessionSlot.Active -> slot.identity
+        is SessionSlot.Connecting -> slot.identity
+        SessionSlot.Empty -> null
+    }
+
+    private fun slotMatches(slot: SessionSlot, candidate: RobotSession, revision: Long): Boolean = when (slot) {
+        is SessionSlot.Active -> slot.session === candidate && slot.revision == revision
+        is SessionSlot.Connecting -> slot.session === candidate && slot.revision == revision
+        SessionSlot.Empty -> false
+    }
+
+    private fun connectionLost(candidate: RobotSession, revision: Long, lostFlag: AtomicBoolean, reason: String) {
+        if (!lostFlag.compareAndSet(false, true)) return
+        // Serialize loss teardown under sessionLifecycleMutex so it can neither interleave with
+        // connectTarget publication nor clobber a newer replacement session (R2-ARCH-3).
         scope.launch {
-            if (session.load() !== candidate) return@launch
-            session.store(null)
-            lab.store(null)
-            robotFiles.clear(); robotAudio.clear(); cameraZoom.clear(); robotCamera.clear(); robotAlbum.clear(); robotHealth.clear(); robotInformation.clear(); robotFirmware.detach(); robotArm.detach(); robotExtensions.detach(); robotCalibration.detach(); robotAddressing.detach(); robotPower.detach(); robotMotion.clear(); robotDisplay.clear(); robotWifi.detach(); robotSdr.detach()
-            candidate.close()
-            log(reason)
-            state.update { it.lost(reason).copy(busy = false, connecting = false) }
+            val toClose = sessionLifecycleMutex.withLock {
+                val slot = sessionSlot.load()
+                if (!slotMatches(slot, candidate, revision)) return@withLock emptyList()
+                val matchingIdentity = identityOf(slot)
+                if (!sessionSlot.compareAndSet(slot, SessionSlot.Empty)) return@withLock emptyList()
+                val nextRevision = connectionRevision.addAndFetch(1)
+                videoFrames.resetSession(nextRevision)
+                session.compareAndSet(candidate, null)
+                lab.compareAndSet(candidate.lab, null)
+                rememberPendingScriptIfUncertain(
+                    matchingIdentity,
+                    state.value,
+                    uiText(Res.string.connection_lost_robot_execution_state_unknown),
+                )
+                activeScriptSign.store(null)
+                gunCooling.value = cn.elonzh.hanppie.robot.remote.GunCoolingState()
+                clearLabUiBinding()
+                vision.value = cn.elonzh.hanppie.robot.vision.VisionState()
+                challenge.value = cn.elonzh.hanppie.robot.challenge.ChallengeState()
+                tracking.value = TrackingState()
+                gimbalCentering.cancel()
+                remoteEnabled.value = false
+                stopFiring()
+                remoteInput.value = List(5) { 0.0 }
+                cameraYaw.value = null
+                detachControllers()
+                log(reason)
+                state.update { current ->
+                    val op = operationSlot.load()
+                    current.lost(reason).copy(
+                        busy = op.owner != null || stoppingScript.load(),
+                        connecting = op.connecting,
+                    )
+                }
+                listOf(candidate)
+            }
+            toClose.forEach { it.close() }
         }
     }
 
     override fun disconnect() = work { closeConnection(preserveNetworkRecovery = false) }
 
-    private fun closeConnection(preserveNetworkRecovery: Boolean) {
-        connectionRevision.addAndFetch(1)
+    private fun teardownActiveSessionLocked(
+        preserveNetworkRecovery: Boolean,
+        scriptUnknownMessage: UiText,
+    ): List<RobotSession> {
+        val nextRevision = connectionRevision.addAndFetch(1)
+        val previous = sessionSlot.exchange(SessionSlot.Empty)
+        val identity = identityOf(previous)
+        rememberPendingScriptIfUncertain(
+            identity,
+            state.value,
+            scriptUnknownMessage,
+        )
+        activeScriptSign.store(null)
         clearLabUiBinding()
         haltRemote()
-        session.exchange(null)?.close(); lab.store(null); tracking.value = TrackingState(); vision.value = cn.elonzh.hanppie.robot.vision.VisionState()
+        videoFrames.resetSession(nextRevision)
+        val slotSession = sessionOf(previous)
+        val activeSession = session.exchange(null)
+        lab.store(null)
+        tracking.value = TrackingState()
+        vision.value = cn.elonzh.hanppie.robot.vision.VisionState()
         challenge.value = cn.elonzh.hanppie.robot.challenge.ChallengeState()
-        robotFiles.clear(); robotAudio.clear(); cameraZoom.clear(); robotCamera.clear(); robotAlbum.clear(); robotHealth.clear(); robotInformation.clear(); robotFirmware.detach(); robotArm.detach(); robotExtensions.detach(); robotCalibration.detach(); robotAddressing.detach(); robotPower.detach(); robotMotion.clear(); robotDisplay.clear(); robotWifi.detach(preserveNetworkRecovery); robotSdr.detach(preserveNetworkRecovery)
+        detachControllers(preserveNetworkRecovery)
         gunCooling.value = cn.elonzh.hanppie.robot.remote.GunCoolingState()
         state.update {
             val uncertain = it.scriptRunPhase.mayBeExecuting
-            it.copy(connected = false, connectedAddress = null, connecting = false,
+            it.copy(
+                connected = false, connectedAddress = null, connecting = false,
                 statusMessage = uiText(Res.string.disconnected), error = null,
                 scriptRunPhase = if (uncertain) ScriptRunPhase.UNKNOWN else it.scriptRunPhase,
-                scriptMessage = if (uncertain) uiText(Res.string.session_ended_robot_state_unknown) else it.scriptMessage,
-                robotProduct = RobotProduct(), battery = null, signalQuality = null, values = emptyList(), gimbal = null, gimbalReceivedAtMillis = null, chassisAttitude = null, chassisReceivedAtMillis = null, wheels = null, wheelsReceivedAtMillis = null)
+                scriptMessage = if (uncertain) scriptUnknownMessage else it.scriptMessage,
+                robotProduct = RobotProduct(), battery = null, signalQuality = null, values = emptyList(),
+                gimbal = null, gimbalReceivedAtMillis = null, chassisAttitude = null, chassisReceivedAtMillis = null,
+                wheels = null, wheelsReceivedAtMillis = null,
+            )
         }
+        return listOfNotNull(slotSession, activeSession?.takeIf { it !== slotSession })
+    }
+
+    private suspend fun closeConnection(preserveNetworkRecovery: Boolean) {
+        val toClose = withContext(NonCancellable) {
+            sessionLifecycleMutex.withLock {
+                teardownActiveSessionLocked(
+                    preserveNetworkRecovery = preserveNetworkRecovery,
+                    scriptUnknownMessage = uiText(Res.string.session_ended_robot_state_unknown),
+                )
+            }
+        }
+        toClose.forEach { it.close() }
         log(tr(Res.string.connection_closed_scripts_on_the_robot_may_still_be))
+    }
+
+    private fun closeConnectionSyncOrLaunch(preserveNetworkRecovery: Boolean) {
+        if (sessionLifecycleMutex.tryLock()) {
+            val toClose = try {
+                teardownActiveSessionLocked(
+                    preserveNetworkRecovery = preserveNetworkRecovery,
+                    scriptUnknownMessage = uiText(Res.string.session_ended_robot_state_unknown),
+                )
+            } finally {
+                sessionLifecycleMutex.unlock()
+            }
+            toClose.forEach { it.close() }
+            log(tr(Res.string.connection_closed_scripts_on_the_robot_may_still_be))
+        } else {
+            scope.launch { closeConnection(preserveNetworkRecovery) }
+        }
     }
 
     private suspend fun changePower(source: cn.elonzh.hanppie.robot.product.RobotPowerService, action: suspend () -> Unit) {
@@ -1140,7 +1564,7 @@ internal class ConsoleModel(
             acceptingWork.load() && current.connected && matches(current) && robotSdr.state.value.recovery == null && !chat.state.value.running &&
             !snapshot.scriptRunPhase.mayBeExecuting && !robotAlbum.state.value.nativeBusy && !robotCamera.state.value.storageBusy &&
             robotCamera.state.value.storage?.recording != true && !pushToTalk.state.value.active) { tr(activeMessage) }
-        check(!snapshot.busy && state.compareAndSet(snapshot, snapshot.copy(busy = true))) { tr(activeMessage) }
+        val token = tryAcquireOperation() ?: error(tr(activeMessage))
         val revision = connectionRevision.load()
         try {
             if (maintenanceOwner != MaintenanceOwner.ARM) robotArm.pauseAndJoin()
@@ -1152,12 +1576,14 @@ internal class ConsoleModel(
             check(session.load() === current && current.connected) { tr(changedMessage) }
             action()
         } finally {
-            if (revision == connectionRevision.load()) state.update { it.copy(busy = false) }
+            // Always synchronize UI busy/connecting with operationSlot so link loss during a
+            // maintenance/network op never leaves DevicePage buttons stuck busy (R3-ARCH P2-4).
+            releaseOperation(token)
         }
     }
 
     private fun retireWifiSession(source: RobotWifiService) {
-        if (session.load()?.wifi === source) closeConnection(preserveNetworkRecovery = true)
+        if (session.load()?.wifi === source) closeConnectionSyncOrLaunch(preserveNetworkRecovery = true)
     }
 
     private suspend fun reconnectSdr(origin: RobotTarget, change: cn.elonzh.hanppie.robot.network.SdrChange) {
@@ -1165,12 +1591,13 @@ internal class ConsoleModel(
     }
 
     private suspend fun <T> reconnectNetwork(action: suspend (Long) -> T): T {
-        val snapshot = state.value
-        check(acceptingWork.load() && session.load() == null && !chat.state.value.running && !snapshot.busy &&
-            state.compareAndSet(snapshot, snapshot.copy(busy = true, connecting = true, error = null))) { tr(Res.string.wifi_task_active) }
+        check(acceptingWork.load() && session.load() == null && !chat.state.value.running) { tr(Res.string.wifi_task_active) }
+        val token = tryAcquireOperation(connecting = true, clearError = true) ?: error(tr(Res.string.wifi_task_active))
         val revision = connectionRevision.addAndFetch(1)
         try { awaitConnectionPreferences(); prepareNetwork(); return action(revision) }
-        finally { if (revision == connectionRevision.load()) state.update { it.copy(busy = false, connecting = false) } }
+        finally {
+            releaseOperation(token)
+        }
     }
 
     private suspend fun reconnectWifi(origin: RobotTarget, expected: RobotWifiProfile, radio: WifiRadioTarget?): WifiVerification {
@@ -1195,66 +1622,120 @@ internal class ConsoleModel(
         check(!robotExtensions.state.value.changing && session.load()?.extensions?.state?.value?.busy != true) { tr(Res.string.extensions_task_active) }
         robotExtensions.pauseAndJoin()
         val controller = checkNotNull(lab.load()) { tr(Res.string.robot_is_not_connected) }
-        val startedAt = clock.now().toEpochMilliseconds()
-        state.update { it.copy(scriptRunId = null, scriptTitle = title,
-            scriptRunPhase = ScriptRunPhase.UPLOADING, scriptStartedAtEpochMillis = startedAt,
-            scriptFinishedAtEpochMillis = null, scriptMessage = uiText(Res.string.uploading),
-            scriptMessages = listOf(tr(Res.string.script_trace_uploading))) }
-        val upload = try {
-            controller.upload(source, title, audio)
-        } catch (error: Exception) {
-            state.update { it.copy(scriptRunPhase = ScriptRunPhase.FAILED,
-                scriptFinishedAtEpochMillis = clock.now().toEpochMilliseconds(), scriptMessage = uiText(Res.string.upload_failed)) }
-            throw error
-        }
-        state.update { it.copy(scriptRunId = upload.runId, scriptRunPhase = ScriptRunPhase.STARTING,
-            scriptMessage = uiText(Res.string.waiting_for_script_start),
-            scriptMessages = (it.scriptMessages + tr(Res.string.script_trace_uploaded)).takeLast(200)
-        )
-        }
-        val packetBaseline = state.value.packets
-        val labMessageBaseline = state.value.labMessagePackets
+        val launchJob = currentCoroutineContext()[Job]
+        activeScriptLaunchJob.store(launchJob)
         try {
-            check(controller.start() == upload.runId) { "启动运行标识不匹配" }
-        } catch (error: Exception) {
-            state.update { it.copy(scriptRunPhase = ScriptRunPhase.UNKNOWN,
-                scriptMessage = uiText(Res.string.script_start_state_unknown)) }
-            throw error
-        }
-        state.update { current -> if (current.scriptRunId == upload.runId &&
-            current.scriptRunPhase == ScriptRunPhase.STARTING) current.copy(
-            scriptMessages = (current.scriptMessages + tr(Res.string.script_trace_start_sent)).takeLast(
-                200
-            ),
-        ) else current }
-        scope.launch {
-            delay(scriptStartConfirmationTimeoutMillis)
-            state.update { current ->
-                if (current.scriptRunId == upload.runId && current.scriptRunPhase == ScriptRunPhase.STARTING) {
-                    current.copy(
-                        scriptRunPhase = ScriptRunPhase.UNKNOWN,
-                        scriptMessage = uiText(Res.string.script_start_confirmation_timed_out),
-                        scriptMessages = (current.scriptMessages + tr(Res.string.script_trace_start_timeout)).takeLast(
-                            200
-                        ),
-                    )
-                } else {
-                    current
+            clearPendingScriptRun(currentRobotIdentity())
+            activeScriptSign.store(null)
+            val startedAt = clock.now().toEpochMilliseconds()
+            state.update { it.copy(scriptRunId = null, scriptTitle = title,
+                scriptRunPhase = ScriptRunPhase.UPLOADING, scriptStartedAtEpochMillis = startedAt,
+                scriptFinishedAtEpochMillis = null, scriptMessage = uiText(Res.string.uploading),
+                scriptMessages = listOf(tr(Res.string.script_trace_uploading))) }
+            val upload = try {
+                controller.upload(source, title, audio)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                state.update { it.copy(scriptRunPhase = ScriptRunPhase.FAILED,
+                    scriptFinishedAtEpochMillis = clock.now().toEpochMilliseconds(), scriptMessage = uiText(Res.string.upload_failed)) }
+                throw error
+            }
+            activeScriptSign.store(upload.sign.takeIf { it.isNotBlank() })
+            currentCoroutineContext().ensureActive()
+            state.update { it.copy(scriptRunId = upload.runId, scriptRunPhase = ScriptRunPhase.STARTING,
+                scriptMessage = uiText(Res.string.waiting_for_script_start),
+                scriptMessages = (it.scriptMessages + tr(Res.string.script_trace_uploaded)).takeLast(200)
+            )
+            }
+            try {
+                // Pass upload.stopFence so an emergency stop during STARTING irreversibly fences
+                // any queued start dispatch even if this coroutine was paused before calling start() (R2-ARCH-9).
+                check(controller.start(upload.stopFence) == upload.runId) { "启动运行标识不匹配" }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (stoppingScript.load() ||
+                    state.value.scriptRunPhase in setOf(ScriptRunPhase.STOPPING, ScriptRunPhase.STOP_UNCONFIRMED)
+                ) {
+                    throw CancellationException("Script launch aborted by stop", error)
+                }
+                state.update { it.copy(scriptRunPhase = ScriptRunPhase.UNKNOWN,
+                    scriptMessage = uiText(Res.string.script_start_state_unknown)) }
+                throw error
+            }
+            state.update { current -> if (current.scriptRunId == upload.runId &&
+                current.scriptRunPhase == ScriptRunPhase.STARTING) current.copy(
+                scriptMessages = (current.scriptMessages + tr(Res.string.script_trace_start_sent)).takeLast(
+                    200
+                ),
+            ) else current }
+            connectionScope.launch {
+                delay(scriptStartConfirmationTimeoutMillis)
+                state.update { current ->
+                    if (current.scriptRunId == upload.runId && current.scriptRunPhase == ScriptRunPhase.STARTING) {
+                        current.copy(
+                            scriptRunPhase = ScriptRunPhase.UNKNOWN,
+                            scriptMessage = uiText(Res.string.script_start_confirmation_timed_out),
+                            scriptMessages = (current.scriptMessages + tr(Res.string.script_trace_start_timeout)).takeLast(
+                                200
+                            ),
+                        )
+                    } else {
+                        current
+                    }
                 }
             }
+            return upload.runId
+        } finally {
+            activeScriptLaunchJob.compareAndSet(launchJob, null)
         }
-        return upload.runId
     }
 
-    override fun stop() = work(allowDuringChat = true) {
-        chat.cancelAndJoin()
-        stopScriptWithoutConfirmation()
+    override fun stop() {
+        if (!acceptingWork.load() || !state.value.connected) return
+        // Cancel chat and any in-flight script launch job immediately so queued starts cannot
+        // dispatch after stop(), while never blocking the emergency stop on chat I/O (R2-ARCH-9).
+        chat.cancel()
+        activeScriptLaunchJob.exchange(null)?.cancel()
+        if (!stoppingScript.compareAndSet(false, true)) return
+        syncOperationStateToUi(clearError = true)
+        connectionScope.launch {
+            try {
+                stopScriptWithoutConfirmation()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                consoleLogger.error(error) { "Console stop operation failed" }
+                val feedback = uiText(Res.string.error_value, error.message ?: error.toString())
+                log(feedback.resolve())
+                state.update { it.copy(error = feedback) }
+            } finally {
+                stoppingScript.store(false)
+                syncOperationStateToUi()
+            }
+        }
     }
 
     private suspend fun stopScriptWithoutConfirmation() {
+        val identity = currentRobotIdentity()
+        val inheritedPending = identity?.let { findPendingScriptRun(it) }
         state.update { it.copy(scriptRunPhase = ScriptRunPhase.STOPPING, scriptMessage = uiText(Res.string.stopping_script)) }
         try {
-            checkNotNull(lab.load()) { tr(Res.string.robot_is_not_connected) }.stop()
+            val controller = checkNotNull(lab.load()) { tr(Res.string.robot_is_not_connected) }
+            if (inheritedPending != null) {
+                // After reconnecting to the same robot, dispatch an actual Lab stop using the
+                // saved program runId/sign; never release run permission if no stop frame was sent (R2-ARCH-1).
+                val targetRunId = inheritedPending.runId.orEmpty()
+                val targetSign = inheritedPending.sign.orEmpty()
+                val dispatched = targetRunId.isNotBlank() && targetSign.isNotBlank() &&
+                    controller.stopRun(targetRunId, targetSign)
+                check(dispatched) { tr(Res.string.script_stop_state_unknown) }
+            } else {
+                controller.stop()
+            }
+            clearPendingScriptRun(identity)
+            activeScriptSign.store(null)
             state.update { it.copy(
                 scriptRunPhase = ScriptRunPhase.STOP_UNCONFIRMED,
                 scriptMessage = uiText(Res.string.stop_command_sent_robot_stop_is_unconfirmed),
@@ -1344,15 +1825,42 @@ internal class ConsoleModel(
     }
 
     private fun finishReportedRun(runId: String, completed: Boolean, errorText: String = "") {
-        val snapshot = state.value
-        if (snapshot.scriptRunId != runId || snapshot.scriptRunPhase == ScriptRunPhase.COMPLETING ||
-            !snapshot.scriptRunPhase.mayBeExecuting) return
-        if (!state.compareAndSet(snapshot, snapshot.copy(scriptRunPhase = ScriptRunPhase.COMPLETING,
-                scriptMessage = uiText(Res.string.finishing_completed_script)))) return
-        scope.launch {
+        var claimed = false
+        state.update { current ->
+            if (current.scriptRunId != runId || current.scriptRunPhase == ScriptRunPhase.COMPLETING ||
+                !current.scriptRunPhase.mayBeExecuting
+            ) {
+                claimed = false
+                current
+            } else {
+                claimed = true
+                current.copy(
+                    scriptRunPhase = ScriptRunPhase.COMPLETING,
+                    scriptMessage = uiText(Res.string.finishing_completed_script),
+                )
+            }
+        }
+        if (!claimed) return
+        connectionScope.launch {
             try {
                 val accepted = lab.load()?.complete(runId) == true
-                if (!accepted) return@launch
+                if (!accepted) {
+                    // When a reconnected session's LabController did not originate this run, never
+                    // leave the UI stranded in COMPLETING with both Run and Stop disabled (R3-ARCH P1-5).
+                    state.update { current ->
+                        if (current.scriptRunId == runId && current.scriptRunPhase == ScriptRunPhase.COMPLETING) {
+                            current.copy(
+                                scriptRunPhase = ScriptRunPhase.UNKNOWN,
+                                scriptMessage = uiText(Res.string.completed_marker_received_but_cleanup_failed),
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                    return@launch
+                }
+                clearPendingScriptRun(currentRobotIdentity())
+                activeScriptSign.store(null)
                 val phase = if (completed) ScriptRunPhase.COMPLETED else ScriptRunPhase.FAILED
                 val message =
                     if (completed) uiText(Res.string.script_completed) else uiText(Res.string.script_failed)
@@ -1376,20 +1884,83 @@ internal class ConsoleModel(
 
     override fun clearLogs() { state.update { it.copy(logs = emptyList(), frames = emptyList()) } }
     override suspend fun pauseConnection() {
-        connectionRevision.addAndFetch(1)
-        clearLabUiBinding()
-        chat.cancelAndJoin()
-        scope.coroutineContext[Job]?.children?.toList()?.forEach { it.cancelAndJoin() }
-        session.exchange(null)?.close(); lab.store(null); tracking.value = TrackingState(); vision.value = cn.elonzh.hanppie.robot.vision.VisionState()
-        robotFiles.clear(); robotAudio.clear(); cameraZoom.clear(); robotCamera.clear(); robotAlbum.clear(); robotHealth.clear(); robotInformation.clear(); robotFirmware.detach(); robotArm.detach(); robotExtensions.detach(); robotCalibration.detach(); robotAddressing.detach(); robotPower.detach(); robotMotion.clear(); robotDisplay.clear(); robotWifi.detach(); robotSdr.detach()
-        state.update {
-            val uncertain = it.scriptRunPhase.mayBeExecuting
-            it.copy(connected = false, connectedAddress = null, connecting = false, busy = false,
-                statusMessage = uiText(Res.string.disconnected), battery = null, signalQuality = null,
-                values = emptyList(), gimbal = null, gimbalReceivedAtMillis = null, chassisAttitude = null, chassisReceivedAtMillis = null, wheels = null, wheelsReceivedAtMillis = null,
-                scriptRunPhase = if (uncertain) ScriptRunPhase.UNKNOWN else it.scriptRunPhase,
-                scriptMessage = if (uncertain) uiText(Res.string.connection_closed_robot_state_unknown) else it.scriptMessage)
+        // Cancel chat non-blockingly and tear down robot sockets/actuators FIRST so background
+        // pause never waits on chat persistence before releasing robot resources (R2-AGENT-9).
+        chat.cancel()
+        val toClose = withContext(NonCancellable) {
+            sessionLifecycleMutex.withLock {
+                val nextRevision = connectionRevision.addAndFetch(1)
+                val previous = sessionSlot.exchange(SessionSlot.Empty)
+                val identity = identityOf(previous)
+                rememberPendingScriptIfUncertain(
+                    identity,
+                    state.value,
+                    uiText(Res.string.connection_closed_robot_state_unknown),
+                )
+                activeScriptSign.store(null)
+                clearLabUiBinding()
+                haltRemote()
+                videoFrames.resetSession(nextRevision)
+                val slotSession = sessionOf(previous)
+                val activeSession = session.exchange(null)
+                lab.store(null)
+                tracking.value = TrackingState()
+                vision.value = cn.elonzh.hanppie.robot.vision.VisionState()
+                challenge.value = cn.elonzh.hanppie.robot.challenge.ChallengeState()
+                gunCooling.value = cn.elonzh.hanppie.robot.remote.GunCoolingState()
+                listOfNotNull(slotSession, activeSession?.takeIf { it !== slotSession })
+            }
         }
+        toClose.forEach { it.close() }
+        connectionScope.coroutineContext[Job]?.children?.toList()?.forEach { it.cancelAndJoin() }
+        withContext(NonCancellable) {
+            sessionLifecycleMutex.withLock {
+                detachControllers(preserveNetworkRecovery = true)
+                clearAllOperations()
+                state.update {
+                    val uncertain = it.scriptRunPhase.mayBeExecuting
+                    it.copy(
+                        connected = false, connectedAddress = null, connecting = false, busy = false,
+                        statusMessage = uiText(Res.string.disconnected), battery = null, signalQuality = null,
+                        values = emptyList(), gimbal = null, gimbalReceivedAtMillis = null,
+                        chassisAttitude = null, chassisReceivedAtMillis = null, wheels = null, wheelsReceivedAtMillis = null,
+                        scriptRunPhase = if (uncertain) ScriptRunPhase.UNKNOWN else it.scriptRunPhase,
+                        scriptMessage = if (uncertain) uiText(Res.string.connection_closed_robot_state_unknown) else it.scriptMessage,
+                    )
+                }
+            }
+        }
+        // Bound chat persistence join so a blocked chat write cannot stall foreground resume (R3-AGENT P2-9).
+        withTimeoutOrNull(1_500) { chat.cancelAndJoin() }
     }
-    override fun close() { connectionRevision.addAndFetch(1); clearLabUiBinding(); robotFiles.close(); robotAudio.clear(); cameraZoom.clear(); robotCamera.clear(); robotAlbum.clear(); robotHealth.clear(); robotInformation.clear(); robotFirmware.clear(); robotArm.clear(); robotExtensions.clear(); robotCalibration.clear(); robotAddressing.clear(); robotPower.clear(); robotMotion.clear(); robotDisplay.clear(); robotWifi.close(); robotSdr.close(); pushToTalk.close(); voiceInput.close(); audioImporter.close(); modelTester.close(); chat.close(); session.exchange(null)?.close(); lab.store(null); tracking.value = TrackingState(); vision.value = cn.elonzh.hanppie.robot.vision.VisionState(); mediaRequests.close(); ledRequests.close(); mediaScope.cancel(); connectionPreferencesScope.cancel(); settings.close(); scope.cancel() }
+    override fun close() {
+        acceptingWork.store(false)
+        connectionRevision.addAndFetch(1)
+        val previous = sessionSlot.exchange(SessionSlot.Empty)
+        when (previous) {
+            is SessionSlot.Active -> previous.lost.store(true)
+            is SessionSlot.Connecting -> previous.lost.store(true)
+            SessionSlot.Empty -> Unit
+        }
+        clearLabUiBinding()
+        robotFiles.close(); robotAudio.clear(); cameraZoom.clear(); robotCamera.clear(); robotAlbum.clear(); robotHealth.clear(); robotInformation.clear()
+        robotFirmware.clear(); robotArm.clear(); robotExtensions.clear(); robotCalibration.clear(); robotAddressing.clear(); robotPower.clear()
+        robotMotion.clear(); robotDisplay.clear(); robotWifi.close(); robotSdr.close()
+        pushToTalk.close(); voiceInput.close(); audioImporter.close(); modelTester.close(); chat.close()
+        val slotSession = when (previous) {
+            is SessionSlot.Active -> previous.session
+            is SessionSlot.Connecting -> previous.session
+            SessionSlot.Empty -> null
+        }
+        val activeSession = session.exchange(null)
+        slotSession?.close()
+        if (activeSession != null && activeSession !== slotSession) activeSession.close()
+        lab.store(null)
+        tracking.value = TrackingState()
+        vision.value = cn.elonzh.hanppie.robot.vision.VisionState()
+        challenge.value = cn.elonzh.hanppie.robot.challenge.ChallengeState()
+        gunCooling.value = cn.elonzh.hanppie.robot.remote.GunCoolingState()
+        mediaRequests.close(); ledRequests.close(); mediaScope.cancel(); connectionPreferencesScope.cancel()
+        settings.close(); connectionScope.cancel(); scope.cancel()
+    }
 }

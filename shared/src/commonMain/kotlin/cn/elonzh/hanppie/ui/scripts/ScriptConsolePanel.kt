@@ -166,8 +166,8 @@ private fun ScriptRunStatusRow(state: ConsoleState, tight: Boolean, onCollapse: 
             if (onCollapse != null) {
                 val collapseLabel = tr(Res.string.script_console_collapse)
                 Box(
-                    Modifier.padding(start = 6.dp)
-                        .size(28.dp)
+                    Modifier.size(HanppieTheme.sizes.touchTarget)
+                        .testTag("script-console-collapse")
                         .clickable(role = Role.Button, onClick = onCollapse)
                         .semantics { contentDescription = collapseLabel },
                     contentAlignment = Alignment.Center,

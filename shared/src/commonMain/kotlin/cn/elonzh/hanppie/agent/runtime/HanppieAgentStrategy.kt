@@ -45,8 +45,12 @@ internal fun hanppieAgentStrategy(
                 "Model output was truncated"
             }
             val response = frames.withUsableToolCalls(toolsWithoutRequiredArguments).toMessageResponse().withStableToolCallIds()
-            check(response.hasToolCall() || response.visibleText().isNotBlank()) {
+            val toolCalls = response.parts.filterIsInstance<MessagePart.Tool.Call>()
+            check(toolCalls.isNotEmpty() || response.visibleText().isNotBlank()) {
                 "Model returned neither visible text nor a tool call"
+            }
+            check(toolCalls.size <= 1 || toolCalls.none { call -> call.tool in terminalToolNames }) {
+                "Terminal robot control tool must be invoked alone in a single response"
             }
             onMessage(response)
             appendPrompt { message(response) }

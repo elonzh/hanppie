@@ -42,9 +42,6 @@ kotlin {
     sourceSets {
         commonMain { kotlin.srcDir(generateHanppieVersion) }
         val jvmSharedMain = create("jvmSharedMain") { dependsOn(commonMain.get()) }
-        jvmSharedMain.dependencies {
-            implementation(libs.coil.network)
-        }
         named("androidMain") {
             dependsOn(jvmSharedMain)
             dependencies {
@@ -63,9 +60,7 @@ kotlin {
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.compose.resources)
             implementation(libs.markdown.core)
-            implementation(libs.markdown.coil3)
             implementation(libs.markdown.code)
-            implementation(libs.coil.compose)
             implementation(project(":packages:robot-core"))
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
@@ -96,7 +91,6 @@ kotlin {
         }
         iosMain.dependencies {
             implementation(libs.ktor.darwin)
-            implementation(libs.coil.network.ktor)
         }
         jvmTest.dependencies { implementation(libs.compose.test) }
     }

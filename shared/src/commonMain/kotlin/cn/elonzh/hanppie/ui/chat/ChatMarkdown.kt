@@ -19,7 +19,6 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import com.mikepenz.markdown.coil3.Coil3ImageTransformerImpl
 import com.mikepenz.markdown.compose.Markdown
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.highlightedCodeBlock
@@ -38,8 +37,10 @@ import androidx.compose.ui.text.AnnotatedString
 import cn.elonzh.hanppie.ui.code.rememberPythonHighlight
 import com.mikepenz.markdown.model.DefaultMarkdownColors
 import com.mikepenz.markdown.model.DefaultMarkdownTypography
+import com.mikepenz.markdown.model.NoOpImageTransformerImpl
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.rememberStreamingMarkdownState
+import org.intellij.markdown.ast.getTextInNode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -55,7 +56,8 @@ internal fun ChatMarkdown(content: String, modifier: Modifier = Modifier) {
         Markdown(markdownState = state, modifier = modifier.heightIn(min = minimumHeight).onSizeChanged {
             if (parsed is State.Success) measuredHeight = it.height
         },
-            imageTransformer = Coil3ImageTransformerImpl, components = chatComponents(),
+            // Never auto-fetch untrusted LLM-generated image URLs over the network.
+            imageTransformer = NoOpImageTransformerImpl(), components = chatComponents(),
             typography = chatTypography(), colors = chatColors())
     }
 }
@@ -73,12 +75,16 @@ internal fun StreamingReply(content: String, modifier: Modifier = Modifier) {
     }
     SelectionContainer {
         Markdown(streamingMarkdownState = state, modifier = modifier.fillMaxWidth(),
-            imageTransformer = Coil3ImageTransformerImpl, components = chatComponents(),
+            imageTransformer = NoOpImageTransformerImpl(), components = chatComponents(),
             typography = chatTypography(), colors = chatColors())
     }
 }
 
 private fun chatComponents() = markdownComponents(
+    image = { model ->
+        val raw = model.node.getTextInNode(model.content).toString()
+        MarkdownBasicText(text = AnnotatedString(raw), style = model.typography.paragraph)
+    },
     codeBlock = highlightedCodeBlock,
     codeFence = { model ->
         MarkdownCodeFence(model.content, model.node, model.typography.code) { code, language, style ->
@@ -120,7 +126,7 @@ private fun chatTypography() = with(MiuixTheme.textStyles) {
         code = body2.copy(fontFamily = FontFamily.Monospace),
         inlineCode = text.copy(fontFamily = FontFamily.Monospace),
         quote = text, paragraph = text, ordered = text, bullet = text, list = text,
-        textLink = TextLinkStyles(style = text.copy(color = MiuixTheme.colorScheme.primary,
+        textLink = TextLinkStyles(style = text.copy(color = cn.elonzh.hanppie.ui.design.HanppieTheme.colors.accentText,
             textDecoration = TextDecoration.Underline).toSpanStyle()), table = text)
 }
 

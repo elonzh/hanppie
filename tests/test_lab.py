@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import xml.etree.ElementTree as ET
+from typing import BinaryIO
 
 from hanppie.lab import build_lab_program, upload_lab_program
 
@@ -34,7 +35,7 @@ class FakeFTP:
     def voidcmd(self, command: str) -> None:
         self.calls.append(("voidcmd", command))
 
-    def storbinary(self, command: str, source) -> None:
+    def storbinary(self, command: str, source: BinaryIO) -> None:
         self.calls.append(("storbinary", command))
         self.payload = source.read()
 

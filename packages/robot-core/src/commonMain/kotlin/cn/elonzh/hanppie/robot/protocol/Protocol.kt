@@ -260,7 +260,7 @@ class AppEnvelope(var session: Int, private val initialTick: Int) {
         val tick = controlTick
         controlTick = (tick + 8) and 65535
         return ByteArray(34 + duss.size).apply {
-            this[0] = size.toByte(); this[1] = 0x80.toByte()
+            this[0] = size.toByte(); this[1] = (0x80 or ((size ushr 8) and 0x0f)).toByte()
             put16(2, session); this[6] = 4; checksum(this)
             put16(8, tick); put16(10, tick)
             val received = receivedDirectTick ?: initialTick

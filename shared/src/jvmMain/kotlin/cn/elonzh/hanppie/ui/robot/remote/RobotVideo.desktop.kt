@@ -30,10 +30,13 @@ import kotlinx.coroutines.withContext
     val recorder = remember { AtomicReference<DesktopVideoRecorder?>(null) }
     val uiScope = rememberCoroutineScope()
     val state by model.state.collectAsState()
-    val frame = model.videoFrames.image(state.connectedAddress)
+    val mediaState by controls.state.collectAsState()
+    val connectionRevision = model.currentConnectionRevision
+    val frame = model.videoFrames.image(state.connectedAddress, connectionRevision)
     val display by model.displaySettings.collectAsState()
     val mediaSettings by model.mediaSettings.collectAsState()
     val resolution = mediaSettings.videoResolution
+    var retryEpoch by remember { mutableStateOf(0L) }
 
     fun finishRecording() {
         val active = recorder.getAndSet(null) ?: return
@@ -75,6 +78,7 @@ import kotlinx.coroutines.withContext
         var previous = controls.requests.value
         controls.requests.collect { request ->
             if (request.video != previous.video) playing = !playing
+            if (request.retryVideo != previous.retryVideo) { playing = true; retryEpoch += 1 }
             if (request.photo != previous.photo) takePhoto()
             if (request.recording != previous.recording) toggleRecording()
             if (request.robotMicrophone != previous.robotMicrophone && !recording) { sound = !sound; if (sound) playing = true }
@@ -92,16 +96,25 @@ import kotlinx.coroutines.withContext
             recorder.getAndSet(null)?.let { active -> thread(name = "hanppie-recorder-finish", isDaemon = true) { runCatching { active.finish() } } }
         }
     }
-    DisposableEffect(playing, streamEnabled, state.connected, resolution) {
+    DisposableEffect(playing, streamEnabled, state.connected, state.connectedAddress, connectionRevision, resolution, retryEpoch) {
         controls.videoReady(false)
+        if (!playing || !streamEnabled || !state.connected) {
+            model.videoFrames.clearFreshness()
+        }
         if (!playing) { latestFrame.set(null); controls.discardPreview() }
+        val connectedAddress = state.connectedAddress
+        val connectedRevision = connectionRevision
         val decoderActive = java.util.concurrent.atomic.AtomicBoolean(true)
+        // Single-slot latest-frame coalescer bounds display heap usage and preserves decode-time freshness.
+        val pendingDisplay = AtomicReference<Pair<ByteArray, kotlin.time.TimeMark>?>(null)
+        val displayScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
         var media: DesktopMedia? = null
         val lifecycleLock = Any()
         if (playing && streamEnabled && state.connected) thread(name = "hanppie-video-start", isDaemon = true) {
           try {
             val started = DesktopMedia(false, onVideo = { bytes ->
                 if (!decoderActive.get()) return@DesktopMedia
+                val decodedAt = kotlin.time.TimeSource.Monotonic.markNow()
                 latestFrame.set(bytes)
                 recorder.get()?.let { active -> runCatching { active.frame(bytes) }.onFailure { error ->
                     if (recorder.compareAndSet(active, null)) {
@@ -113,14 +126,50 @@ import kotlinx.coroutines.withContext
                         }
                     }
                 } }
-                uiScope.launch {
-                    if (!decoderActive.get()) return@launch
-                    model.videoFrames.publish(state.connectedAddress, org.jetbrains.skia.Image.makeRaster(
-                        org.jetbrains.skia.ImageInfo(resolution.width, resolution.height, org.jetbrains.skia.ColorType.BGRA_8888, org.jetbrains.skia.ColorAlphaType.OPAQUE),
-                        bytes, resolution.width * 4).toComposeImageBitmap())
-                    controls.videoReady(true)
+                pendingDisplay.set(bytes to decodedAt)
+                if (displayScheduled.compareAndSet(false, true)) {
+                    uiScope.launch {
+                        try {
+                            while (decoderActive.get()) {
+                                val next = pendingDisplay.getAndSet(null) ?: break
+                                val (frameBytes, frameAt) = next
+                                model.videoFrames.publish(
+                                    connectedAddress,
+                                    org.jetbrains.skia.Image.makeRaster(
+                                        org.jetbrains.skia.ImageInfo(resolution.width, resolution.height, org.jetbrains.skia.ColorType.BGRA_8888, org.jetbrains.skia.ColorAlphaType.OPAQUE),
+                                        frameBytes, resolution.width * 4,
+                                    ).toComposeImageBitmap(),
+                                    receivedAt = frameAt,
+                                    connectionRevision = connectedRevision,
+                                )
+                                controls.videoReady(true)
+                            }
+                        } finally {
+                            displayScheduled.set(false)
+                            if (decoderActive.get() && pendingDisplay.get() != null && displayScheduled.compareAndSet(false, true)) {
+                                uiScope.launch {
+                                    try {
+                                        val next = pendingDisplay.getAndSet(null) ?: return@launch
+                                        if (!decoderActive.get()) return@launch
+                                        model.videoFrames.publish(
+                                            connectedAddress,
+                                            org.jetbrains.skia.Image.makeRaster(
+                                                org.jetbrains.skia.ImageInfo(resolution.width, resolution.height, org.jetbrains.skia.ColorType.BGRA_8888, org.jetbrains.skia.ColorAlphaType.OPAQUE),
+                                                next.first, resolution.width * 4,
+                                            ).toComposeImageBitmap(),
+                                            receivedAt = next.second,
+                                            connectionRevision = connectedRevision,
+                                        )
+                                        controls.videoReady(true)
+                                    } finally {
+                                        displayScheduled.set(false)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            }, onStatus = { message -> if (message.isNotBlank()) uiScope.launch { if (decoderActive.get()) { playing = false; controls.notice(uiText(Res.string.media_video_failed)) } } }, resolution = resolution)
+            }, onStatus = { message -> if (message.isNotBlank()) uiScope.launch { if (decoderActive.get()) { playing = false; controls.videoFailed(uiText(Res.string.media_video_failed)) } } }, resolution = resolution)
             val installed = synchronized(lifecycleLock) {
                 if (decoderActive.get()) {
                     media = started
@@ -131,13 +180,15 @@ import kotlinx.coroutines.withContext
             }
             if (!installed) started.close()
           } catch (e: Exception) {
-              uiScope.launch { if (decoderActive.get()) { playing = false; controls.notice(uiText(Res.string.media_video_failed)) } }
+              uiScope.launch { if (decoderActive.get()) { playing = false; controls.videoFailed(uiText(Res.string.media_video_failed)) } }
           }
         }
         onDispose {
             val closing = synchronized(lifecycleLock) {
                 decoderActive.set(false)
+                pendingDisplay.set(null)
                 controls.videoReady(false)
+                model.videoFrames.clearFreshness()
                 media?.also { model.stopMedia() }
             }
             if (closing != null) thread(name = "hanppie-video-close", isDaemon = true) { closing.close() }
@@ -159,7 +210,14 @@ import kotlinx.coroutines.withContext
     }
     Box(modifier.background(Color.Black)) {
         VideoPicture(frame?.width ?: resolution.width, frame?.height ?: resolution.height, display.fillVideo) {
-            frame?.let { Image(it,tr(Res.string.robot_live_video),Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            frame?.let {
+                Image(
+                    it,
+                    contentDescription = if (mediaState.videoReady && model.videoFrames.isFresh(state.connectedAddress, connectionRevision)) tr(Res.string.robot_live_video) else null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                )
+            }
         }
     }
 }

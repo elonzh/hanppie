@@ -240,6 +240,31 @@ class DesignUiTest {
             saveDesignSnapshot("phone-landscape-settings-rail", onRoot(), 822, 369)
         } finally { model.close() }
     }
+
+    @Test fun semanticTextColorsMeetWcagAaContrast() {
+        fun relativeLuminance(color: androidx.compose.ui.graphics.Color): Double {
+            fun linear(c: Float): Double = if (c <= 0.03928f) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+            return 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
+        }
+        fun contrastRatio(fg: androidx.compose.ui.graphics.Color, bg: androidx.compose.ui.graphics.Color): Double {
+            val l1 = maxOf(relativeLuminance(fg), relativeLuminance(bg))
+            val l2 = minOf(relativeLuminance(fg), relativeLuminance(bg))
+            return (l1 + 0.05) / (l2 + 0.05)
+        }
+        val light = hanppieSemanticColors(dark = false)
+        val dark = hanppieSemanticColors(dark = true)
+        assertTrue(contrastRatio(light.accentText, GraphiteOrangeLightColors.background) >= 4.5)
+        assertTrue(contrastRatio(light.accentText, GraphiteOrangeLightColors.surfaceContainer) >= 4.5)
+        assertTrue(contrastRatio(light.accentText, GraphiteOrangeLightColors.primaryVariant) >= 4.5)
+        assertTrue(contrastRatio(light.accentText, GraphiteOrangeLightColors.secondaryContainer) >= 4.5)
+        assertTrue(contrastRatio(GraphiteOrangeLightColors.onSurface, GraphiteOrangeLightColors.background) >= 4.5)
+        assertTrue(contrastRatio(GraphiteOrangeLightColors.onSurfaceVariantSummary, GraphiteOrangeLightColors.background) >= 4.5)
+        assertTrue(contrastRatio(dark.accentText, GraphiteOrangeDarkColors.background) >= 4.5)
+        assertTrue(contrastRatio(dark.accentText, GraphiteOrangeDarkColors.surfaceContainer) >= 4.5)
+        assertTrue(contrastRatio(dark.accentText, GraphiteOrangeDarkColors.primaryVariant) >= 4.5)
+        assertTrue(contrastRatio(GraphiteOrangeDarkColors.onSurface, GraphiteOrangeDarkColors.background) >= 4.5)
+        assertTrue(contrastRatio(GraphiteOrangeDarkColors.onSurfaceVariantSummary, GraphiteOrangeDarkColors.background) >= 4.5)
+    }
 }
 
 private fun saveDesignSnapshot(name: String, node: SemanticsNodeInteraction, width: Int, height: Int) {

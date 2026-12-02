@@ -89,6 +89,7 @@ internal object HanppieDesignTokens {
 @Immutable
 internal data class HanppieSemanticColors(
     val dark: Boolean,
+    val accentText: Color,
     val success: Color,
     val neutralStatus: Color,
     val codeKeyword: Color,
@@ -118,6 +119,7 @@ internal fun hanppieSemanticColors(dark: Boolean): HanppieSemanticColors =
     if (dark) {
         HanppieSemanticColors(
             dark = true,
+            accentText = GraphiteOrangeDarkColors.onPrimaryVariant,
             success = HanppieDesignTokens.Dark.Success,
             neutralStatus = HanppieDesignTokens.Dark.NeutralStatus,
             codeKeyword = HanppieDesignTokens.Dark.CodeKeyword,
@@ -145,6 +147,7 @@ internal fun hanppieSemanticColors(dark: Boolean): HanppieSemanticColors =
     } else {
         HanppieSemanticColors(
             dark = false,
+            accentText = GraphiteOrangeLightColors.onPrimaryVariant,
             success = HanppieDesignTokens.Light.Success,
             neutralStatus = HanppieDesignTokens.Light.NeutralStatus,
             codeKeyword = HanppieDesignTokens.Light.CodeKeyword,

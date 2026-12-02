@@ -78,11 +78,16 @@ internal fun ChatPage(
     val state by model.chat.state.collectAsState()
     val config by model.modelSettings.collectAsState()
     val microphone by model.voiceInput.state.collectAsState()
+    var composerValue by remember(state.sessionId) { mutableStateOf(TextFieldValue(state.draft)) }
+    var dictationOrigin by remember { mutableStateOf<Pair<String?, Long>?>(null) }
     DisposableEffect(model) {
         model.voicePageActive = true
-        onDispose { model.voicePageActive = false; model.voiceInput.cancel() }
+        onDispose {
+            model.voicePageActive = false
+            dictationOrigin = null
+            model.voiceInput.cancel()
+        }
     }
-    var composerValue by remember(state.sessionId) { mutableStateOf(TextFieldValue(state.draft)) }
     LaunchedEffect(state.sessionId, state.draft) {
         // Collection can lag a local edit; never replace it with an older collected draft.
         val draft = model.chat.state.value.draft
@@ -90,11 +95,30 @@ internal fun ChatPage(
             composerValue = TextFieldValue(draft, TextRange(draft.length))
         }
     }
-    LaunchedEffect(microphone.resultId, state.sessionId) {
+    LaunchedEffect(microphone.active) {
+        if (microphone.active && dictationOrigin == null) {
+            val current = model.chat.state.value
+            dictationOrigin = current.sessionId to current.draftGeneration
+        }
+    }
+    LaunchedEffect(state.sessionId, state.draftGeneration) {
+        val origin = dictationOrigin
+        val current = state.sessionId to state.draftGeneration
+        if (origin != null && origin != current) {
+            dictationOrigin = null
+            if (microphone.active || microphone.processing) {
+                model.voiceInput.cancel()
+            }
+        }
+    }
+    LaunchedEffect(microphone.resultId) {
         if (microphone.result.isNotBlank()) {
-            val draft = model.chat.state.value.draft
-            model.chat.updateDraft(draft + (if (draft.isBlank()) "" else "\n") + microphone.result)
+            val origin = dictationOrigin
+            if (origin != null) {
+                model.chat.acceptDictation(origin.first, origin.second, microphone.result)
+            }
             model.voiceInput.consumeResult()
+            dictationOrigin = null
         }
     }
     val focus = LocalFocusManager.current
@@ -107,13 +131,10 @@ internal fun ChatPage(
     var historyOpen by historyState
     var renameTarget by remember { mutableStateOf<AgentSession?>(null) }
     var renameTitle by rememberSaveable { mutableStateOf("") }
-    fun submit(): Boolean {
+    var deleteTarget by remember { mutableStateOf<AgentSession?>(null) }
+    fun sendDraft(): Boolean {
         val current = model.chat.state.value
         val message = current.draft
-        if (current.running) {
-            model.chat.cancel()
-            return true
-        }
         if (current.canSend && message.isNotBlank() && !microphone.active) {
             if (config.apiKey.isBlank()) {
                 focus.clearFocus()
@@ -121,10 +142,17 @@ internal fun ChatPage(
                 onSettings()
                 return true
             } else {
-                return model.chat.send(message, config)
+                return model.chat.send(message, config, current.sessionId, current.draftGeneration)
             }
         }
         return false
+    }
+    fun primaryAction(): Boolean {
+        if (model.chat.state.value.viewingActiveRun) {
+            model.chat.cancel()
+            return true
+        }
+        return sendDraft()
     }
     val list = key(state.sessionId) { rememberLazyListState() }
     val scrollbarInteraction = remember { MutableInteractionSource() }
@@ -172,12 +200,12 @@ internal fun ChatPage(
     var observedContent by remember(list) { mutableStateOf(false) }
     // Only new conversation content can request following. Layout changes (including tool
     // expansion and lazy item measurement) must never move the reader to the bottom.
-    LaunchedEffect(list, state.lines, state.streaming, state.running, state.approval, forceLatest) {
+    LaunchedEffect(list, state.lines, state.streaming, state.viewingActiveRun, state.approval, forceLatest) {
         val returningToSavedPosition = !observedContent && !forceLatest
         observedContent = true
         if (!returningToSavedPosition && (followLatest || forceLatest) && !draggingScrollbar) {
             val bottomIndex = state.lines.size.coerceAtLeast(1) +
-                (if (state.running) 1 else 0) + (if (state.approval != null) 1 else 0)
+                (if (state.viewingActiveRun) 1 else 0) + (if (state.viewingActiveRun && state.approval != null) 1 else 0)
             var stableFrames = 0
             var previousLayout = list.layoutInfo
             // Markdown can gain height on the next layout after its lazy item is composed.
@@ -208,22 +236,54 @@ internal fun ChatPage(
             }
         }
     }
+    deleteTarget?.let { conversation ->
+        WorkbenchDialog(
+            show = true,
+            onDismissRequest = { deleteTarget = null },
+            title = tr(Res.string.delete_conversation),
+            summary = tr(Res.string.delete_conversation_warning, conversation.title),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ deleteTarget = null }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr(Res.string.cancel)) }
+                Button(
+                    onClick = { model.chat.deleteSession(conversation.id); deleteTarget = null },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("chat-delete-confirm"),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) { Text(tr(Res.string.delete)) }
+            }
+        }
+    }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val expanded = maxWidth >= 840.dp
         val shortWindow = maxHeight < 220.dp
         val localHistoryControl = historyOpenState == null
         val inlineHistoryButton = localHistoryControl && !expanded && maxHeight < cn.elonzh.hanppie.ui.design.HanppieDesignTokens.CompactHeightBreakpoint
         val compactHistoryListHeightLimit = (maxHeight - 220.dp).coerceIn(120.dp, 420.dp)
+        val switchConversation: (String) -> Unit = { id ->
+            if (id != state.sessionId) {
+                dictationOrigin = null
+                if (microphone.active || microphone.processing) {
+                    model.voiceInput.cancel()
+                }
+            }
+            model.chat.openSession(id)
+        }
+        val startNewConversation: () -> Unit = {
+            dictationOrigin = null
+            if (microphone.active || microphone.processing) {
+                model.voiceInput.cancel()
+            }
+            model.chat.newSession()
+        }
         if (historyOpen && !expanded) {
             WorkbenchDialog(show = true, onDismissRequest = { historyOpen = false }, title = tr(Res.string.conversations)) {
                 ConversationList(state.sessions, state.sessionId,
-                    onOpen = { model.chat.openSession(it); historyOpen = false },
-                    onNew = { model.chat.newSession(); historyOpen = false },
+                    activeRunSessionId = state.activeRunSessionId,
+                    onOpen = { switchConversation(it); historyOpen = false },
+                    onNew = { startNewConversation(); historyOpen = false },
                     onRename = { item -> renameTitle = item.title; renameTarget = item },
-                    // Deleting is the explicit choice already: the menu row acts at once instead of asking
-                    // the user to confirm wording about their own conversation.
-                    onDelete = { id -> model.chat.deleteSession(id) },
-                    enabled = state.ready,
+                    onDelete = { item -> deleteTarget = item },
+                    enabled = state.canBrowseSessions,
                     listHeightLimit = compactHistoryListHeightLimit,
                     fillAvailableHeight = false,
                     modifier = Modifier.fillMaxWidth())
@@ -231,13 +291,13 @@ internal fun ChatPage(
         }
         Row(Modifier.fillMaxSize().testTag("chat-surface").focusRequester(surfaceFocus).onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            if (event.key == Key.Escape && state.running) {
+            if (event.key == Key.Escape && state.viewingActiveRun) {
                 model.chat.cancel()
                 return@onPreviewKeyEvent true
             }
             if (!event.isCtrlPressed && !event.isMetaPressed) return@onPreviewKeyEvent false
             when (event.key) {
-                Key.N -> { if (state.ready) model.chat.newSession(); true }
+                Key.N -> { if (state.canBrowseSessions) startNewConversation(); true }
                 Key.B -> { historyOpen = !historyOpen; true }
                 Key.L -> { composerFocus.requestFocus(); true }
                 Key.Comma -> { onSettings(); true }
@@ -245,24 +305,51 @@ internal fun ChatPage(
             }
         }.focusable(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         if (expanded) ConversationList(state.sessions, state.sessionId,
-            onOpen = model.chat::openSession,
-            onNew = model.chat::newSession,
+            activeRunSessionId = state.activeRunSessionId,
+            onOpen = switchConversation,
+            onNew = startNewConversation,
             onRename = { item -> renameTitle = item.title; renameTarget = item },
-            onDelete = { id -> model.chat.deleteSession(id) },
-            enabled = state.ready,
+            onDelete = { item -> deleteTarget = item },
+            enabled = state.canBrowseSessions,
             fillAvailableHeight = true,
             modifier = Modifier.width(280.dp).fillMaxHeight())
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(if (inlineHistoryButton) 6.dp else 10.dp)) {
         if (localHistoryControl && !expanded && !inlineHistoryButton) Row(Modifier.fillMaxWidth()) {
             ComposerIcon(tr(Res.string.conversations), WorkbenchGlyph.CHAT,
-                enabled = state.ready) { historyOpen = true }
+                enabled = state.canBrowseSessions) { historyOpen = true }
+        }
+        val backgroundRunId = state.activeRunSessionId?.takeIf { state.running && !state.viewingActiveRun }
+        if (backgroundRunId != null) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("chat-active-run-banner"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    tr(if (state.approval != null) Res.string.chat_active_approval_elsewhere else Res.string.chat_active_run_elsewhere),
+                    Modifier.weight(1f),
+                    fontSize = 13.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Button(
+                    onClick = { model.chat.openSession(backgroundRunId) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("chat-active-run-jump"),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text(tr(Res.string.chat_return_to_active_run))
+                }
+            }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val emptyStateHeight = maxHeight
             val compactEmptyState = emptyStateHeight < 280.dp
             LazyColumn(Modifier.fillMaxSize().nestedScroll(userScroll).padding(end = 12.dp).testTag("chat-messages"), state = list,
                 verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
-                if (state.lines.isEmpty() && emptyStateHeight >= 96.dp) item {
+                if (state.lines.isEmpty() && !state.viewingActiveRun && emptyStateHeight >= 96.dp) item {
                     Column(Modifier.fillMaxWidth().padding(
                         top = if (compactEmptyState) 8.dp else 48.dp,
                         bottom = if (compactEmptyState) 8.dp else 32.dp,
@@ -279,7 +366,7 @@ internal fun ChatPage(
                 items(state.lines) { line ->
                     ChatMessage(line, onOpenScript)
                 }
-                if (state.running) item {
+                if (state.viewingActiveRun) item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (state.streamingReasoning.isNotBlank()) ChatReasoning(state.streamingReasoning, streaming = true)
                         if (state.streaming.isNotBlank()) key(state.lines) {
@@ -290,7 +377,7 @@ internal fun ChatPage(
                         }
                     }
                 }
-                state.approval?.let { approval -> item {
+                if (state.viewingActiveRun) state.approval?.let { approval -> item {
                     Column(Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(18.dp)).padding(16.dp)) {
                         val approvalTitle = when (approval.toolCall.tool) {
                             ExecuteLabPythonTool.NAME -> Res.string.run_this_script
@@ -321,8 +408,8 @@ internal fun ChatPage(
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Button({ model.chat.approve(false) }, Modifier.testTag("chat-approval-reject")) { Text(tr(Res.string.reject)) }
-                            Button({ model.chat.approve(true) }, Modifier.testTag("chat-approval-confirm"), colors = ButtonDefaults.buttonColorsPrimary()) {
+                            Button({ model.chat.approve(approval.id, false) }, Modifier.testTag("chat-approval-reject")) { Text(tr(Res.string.reject)) }
+                            Button({ model.chat.approve(approval.id, true) }, Modifier.testTag("chat-approval-confirm"), colors = ButtonDefaults.buttonColorsPrimary()) {
                                 Text(tr(approvalAction))
                             }
                         }
@@ -364,7 +451,7 @@ internal fun ChatPage(
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             if (inlineHistoryButton) ComposerIcon(tr(Res.string.conversations), WorkbenchGlyph.CHAT,
-                enabled = state.ready) { focus.clearFocus(); keyboard?.hide(); historyOpen = true }
+                enabled = state.canBrowseSessions) { focus.clearFocus(); keyboard?.hide(); historyOpen = true }
             TextField(composerValue, { value ->
                 if (value.text.length <= 12000) {
                     composerValue = value
@@ -374,24 +461,33 @@ internal fun ChatPage(
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown && event.key == Key.Enter &&
                         !event.isShiftPressed && composerValue.composition == null) {
-                        submit()
+                        if (model.chat.state.value.viewingActiveRun) true else sendDraft()
                     } else false
                 },
                 label = tr(Res.string.message), maxLines = if (shortWindow) 1 else 4, enabled = !microphone.active)
 
             if (onVoiceInput != null) ComposerIcon(
                 if (!microphone.active) tr(Res.string.voice_input) else if (microphone.processing) tr(Res.string.cancel_recognition) else tr(Res.string.finish_recording),
-                if (microphone.active) WorkbenchGlyph.STOP else WorkbenchGlyph.MICROPHONE, enabled = state.ready,
+                if (microphone.active) WorkbenchGlyph.STOP else WorkbenchGlyph.MICROPHONE, enabled = state.canBrowseSessions,
                 modifier = Modifier.testTag("voice-input"),
             ) {
                 if (microphone.active) {
-                    if (microphone.processing) model.voiceInput.cancel() else model.voiceInput.finish()
-                } else onVoiceInput()
+                    if (microphone.processing) {
+                        dictationOrigin = null
+                        model.voiceInput.cancel()
+                    } else {
+                        model.voiceInput.finish()
+                    }
+                } else {
+                    val current = model.chat.state.value
+                    dictationOrigin = current.sessionId to current.draftGeneration
+                    onVoiceInput()
+                }
             }
-            ComposerIcon(if (state.running) tr(Res.string.cancel) else tr(Res.string.send),
-                if (state.running) WorkbenchGlyph.STOP else WorkbenchGlyph.SEND,
-                enabled = state.running || (state.canSend && composerValue.text.isNotBlank() && !microphone.active),
-                primary = true, onClick = { submit() })
+            ComposerIcon(if (state.viewingActiveRun) tr(Res.string.cancel) else tr(Res.string.send),
+                if (state.viewingActiveRun) WorkbenchGlyph.STOP else WorkbenchGlyph.SEND,
+                enabled = state.viewingActiveRun || (state.canSend && composerValue.text.isNotBlank() && !microphone.active),
+                primary = true, onClick = { primaryAction() })
         }
         Spacer(Modifier.height(4.dp))
         }
@@ -403,10 +499,11 @@ internal fun ChatPage(
 private fun ConversationList(
     sessions: List<AgentSession>,
     selectedId: String?,
+    activeRunSessionId: String?,
     onOpen: (String) -> Unit,
     onNew: () -> Unit,
     onRename: (AgentSession) -> Unit,
-    onDelete: (String) -> Unit,
+    onDelete: (AgentSession) -> Unit,
     enabled: Boolean,
     fillAvailableHeight: Boolean,
     listHeightLimit: Dp? = null,
@@ -436,8 +533,9 @@ private fun ConversationList(
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(sessions, key = { it.id }) { item ->
                 ConversationRow(item, selected = item.id == selectedId,
+                    canDelete = item.id != activeRunSessionId,
                     onClick = { if (enabled) onOpen(item.id) },
-                    onRename = { onRename(item) }, onDelete = { onDelete(item.id) }, enabled = enabled)
+                    onRename = { onRename(item) }, onDelete = { onDelete(item) }, enabled = enabled)
             }
         }
     }
@@ -447,6 +545,7 @@ private fun ConversationList(
 private fun ConversationRow(
     item: AgentSession,
     selected: Boolean,
+    canDelete: Boolean,
     onClick: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
@@ -460,12 +559,12 @@ private fun ConversationRow(
         // One line per conversation: the title is the whole row and long titles are ellipsized.
         Text(item.title, Modifier.weight(1f).padding(end = 4.dp), maxLines = 1,
             overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        ConversationActions(onRename, onDelete, enabled)
+        ConversationActions(onRename, onDelete, enabled, canDelete)
     }
 }
 
 @Composable
-private fun ConversationActions(onRename: () -> Unit, onDelete: () -> Unit, enabled: Boolean) {
+private fun ConversationActions(onRename: () -> Unit, onDelete: () -> Unit, enabled: Boolean, canDelete: Boolean) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }, enabled = enabled, cornerRadius = 14.dp,
@@ -478,10 +577,13 @@ private fun ConversationActions(onRename: () -> Unit, onDelete: () -> Unit, enab
         }
         WindowListPopup(expanded, onDismissRequest = { expanded = false }) {
             ListPopupColumn {
-                DropdownImpl(DropdownItem(tr(Res.string.rename)), 2, false, 0,
+                val count = if (canDelete) 2 else 1
+                DropdownImpl(DropdownItem(tr(Res.string.rename)), count, false, 0,
                     onSelectedIndexChange = { expanded = false; onRename() })
-                DropdownImpl(DropdownItem(tr(Res.string.delete)), 2, false, 1,
-                    onSelectedIndexChange = { expanded = false; onDelete() })
+                if (canDelete) {
+                    DropdownImpl(DropdownItem(tr(Res.string.delete)), count, false, 1,
+                        onSelectedIndexChange = { expanded = false; onDelete() })
+                }
             }
         }
     }

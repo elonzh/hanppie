@@ -135,7 +135,7 @@ internal fun AboutSettingsContent(
                         text = "v${buildInfo.versionName}",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.primary,
+                        color = cn.elonzh.hanppie.ui.design.HanppieTheme.colors.accentText,
                     )
                 }
             }

@@ -4,9 +4,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import kotlinx.coroutines.flow.first
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -20,7 +22,7 @@ class PhoneSettingsUiTest {
     @Test fun saveAndRestoreAfterActivityIsDestroyed() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val settingsFile = settingsDataStoreFile(context)
-        val original = settingsFile.takeIf(File::exists)?.readBytes()
+        val original = withSettingsDataStore(context) { it.data.first() }
         val importRequested = InstrumentationRegistry.getArguments().getString("importProvidedKey") == "1"
         val key = if (importRequested) File(context.filesDir, "live-test-key").let {
             try { it.readText().trim().also { value -> check(value.isNotBlank()) } } finally { it.delete() }
@@ -28,7 +30,9 @@ class PhoneSettingsUiTest {
         var scenario: ActivityScenario<MainActivity>? = null
         try {
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            rule.onNodeWithContentDescription("设置").performClick()
+            rule.leaveHomeScene {
+                onNodeWithContentDescription("设置").performClick()
+            }
             rule.onNodeWithTag("settings-category-model").performClick()
             rule.waitUntil(5000) {
                 rule.onNodeWithText("API Key").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled) == null
@@ -39,7 +43,9 @@ class PhoneSettingsUiTest {
             check(settingsFile.readBytes().toString(Charsets.ISO_8859_1).contains(key)) { "API key was not stored in DataStore" }
             scenario.close()
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            rule.onNodeWithContentDescription("设置").performClick()
+            rule.leaveHomeScene {
+                onNodeWithContentDescription("设置").performClick()
+            }
             rule.onNodeWithTag("settings-category-model").performClick()
             rule.waitUntil(5000) {
                 rule.onNodeWithText("API Key").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled) == null
@@ -50,7 +56,15 @@ class PhoneSettingsUiTest {
         } finally {
             scenario?.close()
             if (!importRequested) {
-                if (original == null) settingsFile.delete() else settingsFile.writeBytes(original)
+                withSettingsDataStore(context) { store ->
+                    store.edit { preferences ->
+                        preferences.clear()
+                        preferences.putAll(*original.asMap().entries.map { (k, v) ->
+                            @Suppress("UNCHECKED_CAST")
+                            (k as androidx.datastore.preferences.core.Preferences.Key<Any>) to v
+                        }.toTypedArray())
+                    }
+                }
             }
         }
     }

@@ -71,6 +71,11 @@ internal interface ConsoleController : AutoCloseable {
     fun reconnectCalibration()
     val chat: ChatAgent
     val foregroundState: MutableStateFlow<Boolean>
+    val windowActive: StateFlow<Boolean>
+    val currentConnectionRevision: Long
+    val currentRobotIdentityKey: String? get() = state.value.connectedAddress
+    /** Freshly observed MAC for the active connection (never inherited from saved history). */
+    val currentVerifiedRobotMac: String? get() = null
     val tracking: StateFlow<TrackingState>
     fun startObjectTracking()
     fun selectTrackingTarget(x: Float, y: Float)
@@ -122,9 +127,11 @@ internal interface ConsoleController : AutoCloseable {
     fun stopMedia()
     fun setRemoteLed(color: RobotLedColor?)
     fun setForeground(foreground: Boolean)
+    fun setWindowActive(active: Boolean)
     fun log(message: String)
     fun discover()
     fun pairRouter(ssid: String, password: String)
+    fun cancelConnection()
     fun connect(ip: String, appId: String)
     fun disconnect()
     fun runScript(source: String, title: String, audio: List<LabAudioClip> = emptyList())

@@ -80,8 +80,13 @@ private fun IosWorkbench(platform: IosPlatformServices) {
     var wifiGuidance by remember { mutableStateOf(false) }
     DisposableEffect(holder, owner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) holder.pauseConnection()
-            if (event == Lifecycle.Event.ON_START) holder.resumeConnection()
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> holder.setWindowActive(false)
+                Lifecycle.Event.ON_RESUME -> holder.setWindowActive(true)
+                Lifecycle.Event.ON_STOP -> holder.pauseConnection()
+                Lifecycle.Event.ON_START -> holder.resumeConnection()
+                else -> Unit
+            }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer); holder.shutdown() }

@@ -56,12 +56,19 @@ internal class CameraCommands(
     private val request: suspend (receiver: Int, set: Int, id: Int, payload: ByteArray) -> ByteArray,
     private val storageAccess: Mutex = Mutex(),
     private val localNow: () -> CameraDate = CameraDate::localNow,
+    private val checkStorageAllowed: () -> Unit = {},
     private val nowMillis: () -> Long,
 ) : RobotCameraService {
     private val mutableState = MutableStateFlow(CameraState())
     override val state = mutableState.asStateFlow()
     @Volatile private var lastReceived = 0L
     @Volatile private var closed = false
+    @Volatile private var storageWriteInFlight: Boolean = false
+    @Volatile private var storageWriteAwaitingIdle: Boolean = false
+    @Volatile private var deviceStorageBusy: Boolean = false
+    @Volatile private var storageWriteRevision = 0L
+    val storageWritePending: Boolean
+        get() = storageWriteInFlight || storageWriteAwaitingIdle || deviceStorageBusy
     private val storageOperation = Mutex()
 
     fun receive(frame: DussFrame) {
@@ -70,10 +77,17 @@ internal class CameraCommands(
             frame.attr != Protocol.ATTR_NO_ACK || frame.set != Protocol.CMDSET_CAMERA || frame.id != 0xe4 || frame.payload.size < 26) return
         val zoom = frame.payload.u16(8)
         lastReceived = nowMillis()
-        mutableState.value = CameraState(zoom.takeIf { it in 100..400 }, state.value.revision + 1,
-            frame.payload.u16(5) and 0xc0 != 0, CameraStorageStatus.decode(frame.payload), frame.payload.u16(5) and 3,
+        val storage = CameraStorageStatus.decode(frame.payload)
+        val nextRevision = state.value.revision + 1
+        mutableState.value = CameraState(zoom.takeIf { it in 100..400 }, nextRevision,
+            frame.payload.u16(5) and 0xc0 != 0, storage, frame.payload.u16(5) and 3,
             CameraImagingStatus(frame.payload.u8(6) and 15, frame.payload.u8(7) and 15,
                 (frame.payload.u16(5) ushr 4) and 3, (frame.payload.u16(5) ushr 2) and 3))
+        val activeWrite = storage.recording || storage.formatting || storage.shooting
+        deviceStorageBusy = activeWrite
+        if (!activeWrite && !storageWriteInFlight && nextRevision > storageWriteRevision) {
+            storageWriteAwaitingIdle = false
+        }
     }
 
     fun expire() {
@@ -213,9 +227,38 @@ internal class CameraCommands(
     override suspend fun formatStorage() = storageTask {
         check(storageAccess.tryLock()) { "存储卡传输正在进行" }
         try {
+            checkStorageAllowed()
             check(freshStorage().canFormat) { "存储卡状态已变化，不能格式化" }
-            command(0x72, byteArrayOf(0))
+            beginStorageWrite()
+            try {
+                command(0x72, byteArrayOf(0))
+                completeStorageWriteDispatch()
+            } catch (error: RobotRequestException) {
+                finishStorageWriteError(rejected = error.problem == RequestProblem.REJECTED)
+                throw error
+            } catch (error: Throwable) {
+                finishStorageWriteError(rejected = false)
+                throw error
+            }
         } finally { storageAccess.unlock() }
+    }
+
+    private fun beginStorageWrite() {
+        storageWriteInFlight = true
+        storageWriteRevision = state.value.revision
+        storageWriteAwaitingIdle = true
+    }
+
+    private fun completeStorageWriteDispatch() {
+        storageWriteRevision = state.value.revision
+        storageWriteInFlight = false
+    }
+
+    private fun finishStorageWriteError(rejected: Boolean) {
+        storageWriteRevision = state.value.revision
+        storageWriteInFlight = false
+        // Clearing our request's awaiting flag never clears an independently observed deviceStorageBusy (R4-CORE P2).
+        if (rejected) storageWriteAwaitingIdle = false
     }
 
     fun canReadStorage(): Boolean = !closed && nowMillis() - lastReceived < 1_500 &&
@@ -232,17 +275,54 @@ internal class CameraCommands(
     }
 
     override suspend fun takePhoto() = storageTask {
-        prepareCapture(0)
-        val before = state.value.revision
-        command(0x01, byteArrayOf(1))
-        awaitStatus(before) { it.storage != null && it.workMode == 0 }
+        check(storageAccess.tryLock()) { "存储卡传输正在进行" }
+        try {
+            checkStorageAllowed()
+            prepareCapture(0)
+            val before = state.value.revision
+            beginStorageWrite()
+            try {
+                command(0x01, byteArrayOf(1))
+                completeStorageWriteDispatch()
+            } catch (error: RobotRequestException) {
+                finishStorageWriteError(rejected = error.problem == RequestProblem.REJECTED)
+                throw error
+            } catch (error: Throwable) {
+                finishStorageWriteError(rejected = false)
+                throw error
+            }
+            awaitStatus(before) { it.storage != null && it.workMode == 0 }
+        } finally { storageAccess.unlock() }
     }
 
     override suspend fun setRecording(active: Boolean) = storageTask {
-        if (active) prepareCapture(1)
-        val before = state.value.revision
-        command(0x02, byteArrayOf(if (active) 1 else 0))
-        awaitStatus(before) { it.storage?.recording == active }
+        if (active) {
+            check(storageAccess.tryLock()) { "存储卡传输正在进行" }
+            try {
+                checkStorageAllowed()
+                prepareCapture(1)
+                val before = state.value.revision
+                beginStorageWrite()
+                try {
+                    command(0x02, byteArrayOf(1))
+                    completeStorageWriteDispatch()
+                } catch (error: RobotRequestException) {
+                    finishStorageWriteError(rejected = error.problem == RequestProblem.REJECTED)
+                    throw error
+                } catch (error: Throwable) {
+                    finishStorageWriteError(rejected = false)
+                    throw error
+                }
+                awaitStatus(before) { it.storage?.recording == true }
+            } finally { storageAccess.unlock() }
+        } else {
+            val before = state.value.revision
+            command(0x02, byteArrayOf(0))
+            awaitStatus(before) { it.storage?.recording == false }
+            if (!deviceStorageBusy && state.value.storage?.let { !it.recording && !it.formatting && !it.shooting } == true) {
+                storageWriteAwaitingIdle = false
+            }
+        }
     }
 
     fun close() {

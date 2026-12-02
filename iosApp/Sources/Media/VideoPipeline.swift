@@ -19,9 +19,12 @@ final class VideoPipeline {
         set { lifecycleLock.lock(); lifecycleGeneration = newValue; lifecycleLock.unlock() }
     }
     private var recordingGeneration = 0
-    private var frameCallback: ((Data) -> Void)?
+    private var frameCallback: ((Data, Int64) -> Void)?
     private var errorCallback: ((String) -> Void)?
     private let context = CIContext()
+    private let displayLock = NSLock()
+    private var pendingDisplay: (pixel: CVPixelBuffer, decodedAt: CFTimeInterval, token: Int)?
+    private var displayScheduled = false
     private var latest: UIImage?
     private var cacheStamp = 0.0
     private var writer: AVAssetWriter?
@@ -32,10 +35,12 @@ final class VideoPipeline {
     private var recordingStart = 0.0
     private var recordingRequested = false
     init() { view.contentMode = .scaleAspectFit; view.backgroundColor = .clear }
-    func configure(frame: @escaping (Data) -> Void, error: @escaping (String) -> Void) {
+    func configure(frame: @escaping (Data, Int64) -> Void, error: @escaping (String) -> Void) {
         queue.sync {
             reset(); generation += 1
+            lifecycleLock.lock()
             frameCallback = frame; errorCallback = error
+            lifecycleLock.unlock()
         }
     }
     func receive(_ bytes: Data) {
@@ -86,9 +91,12 @@ final class VideoPipeline {
             guard status == noErr, let format else { throw NSError(domain: "H264", code: Int(status)) }
             var callback = VTDecompressionOutputCallbackRecord(decompressionOutputCallback: { ref, frameToken, status, _, pixel, _, _ in
                 guard status == noErr, let ref, let pixel else { return }
+                // Capture monotonic decode completion time immediately in the VideoToolbox output callback
+                // so queue wait time is included in freshness age (R3-ARCH P1-1 / R3-UI P1-4).
+                let decodedAt = CACurrentMediaTime()
                 let pipeline = Unmanaged<VideoPipeline>.fromOpaque(ref).takeUnretainedValue()
                 let token = Int(bitPattern: frameToken) - 1
-                pipeline.queue.async { guard pipeline.generation == token else { return }; pipeline.display(pixel) }
+                pipeline.queue.async { guard pipeline.generation == token else { return }; pipeline.display(pixel, decodedAt: decodedAt) }
             }, decompressionOutputRefCon: Unmanaged.passUnretained(self).toOpaque())
             let decoderStatus = VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: format,
                 decoderSpecification: nil, imageBufferAttributes: [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA] as CFDictionary,
@@ -110,17 +118,9 @@ final class VideoPipeline {
         let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], frameRefcon: UnsafeMutableRawPointer(bitPattern: generation + 1), infoFlagsOut: nil)
         if status != noErr { resetDecoder(); throw NSError(domain: "H264", code: Int(status)) }
     }
-    private func display(_ pixel: CVPixelBuffer) {
-        guard let cg = context.createCGImage(CIImage(cvPixelBuffer: pixel), from: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(pixel), height: CVPixelBufferGetHeight(pixel))) else { return }
-        let image = UIImage(cgImage: cg)
+    private func display(_ pixel: CVPixelBuffer, decodedAt: CFTimeInterval) {
         let now = CACurrentMediaTime()
-        let cached = now - cacheStamp > 0.5 ? image.pngData() ?? Data() : Data()
-        if !cached.isEmpty { cacheStamp = now }
-        let callback = frameCallback, token = generation
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.generation == token else { return }
-            self.latest = image; self.view.image = image; callback?(cached)
-        }
+        let token = generation
         if recordingRequested {
             do {
                 if writer == nil { try beginWriter(pixel); recordingStart = now }
@@ -128,10 +128,63 @@ final class VideoPipeline {
                 if writerInput?.isReadyForMoreMediaData == true {
                     guard adaptor?.append(pixel, withPresentationTime: stamp) == true else { throw writer?.error ?? MediaError.noFrame }
                 }
-            } catch { recordingRequested = false; writer?.cancelWriting()
-                if let recordingURL { try? FileManager.default.removeItem(at: recordingURL) }
-                writer = nil; writerInput = nil; audioInput = nil; adaptor = nil; recordingURL = nil
-                report(error) }
+            } catch {
+                // Recording failures must abort only the writer without tearing down healthy live video (R3-ARCH P2-7).
+                abortRecordingWriter()
+            }
+        }
+        // Single-slot display coalescing keeps memory bounded and preserves decode-time age (R2-ARCH-5).
+        displayLock.lock()
+        pendingDisplay = (pixel, decodedAt, token)
+        let shouldSchedule = !displayScheduled
+        if shouldSchedule { displayScheduled = true }
+        displayLock.unlock()
+        if shouldSchedule {
+            DispatchQueue.main.async { [weak self] in
+                self?.drainPendingDisplay()
+            }
+        }
+    }
+    private func abortRecordingWriter() {
+        recordingRequested = false
+        writer?.cancelWriting()
+        if let recordingURL { try? FileManager.default.removeItem(at: recordingURL) }
+        writer = nil; writerInput = nil; audioInput = nil; adaptor = nil; recordingURL = nil
+    }
+    private func drainPendingDisplay() {
+        while true {
+            displayLock.lock()
+            let next = pendingDisplay
+            pendingDisplay = nil
+            if next == nil {
+                displayScheduled = false
+                displayLock.unlock()
+                return
+            }
+            displayLock.unlock()
+            guard let next, self.generation == next.token else { continue }
+            guard let cg = context.createCGImage(
+                CIImage(cvPixelBuffer: next.pixel),
+                from: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(next.pixel), height: CVPixelBufferGetHeight(next.pixel))
+            ) else { continue }
+            let image = UIImage(cgImage: cg)
+            let renderNow = CACurrentMediaTime()
+            displayLock.lock()
+            let shouldSnapshot = renderNow - cacheStamp > 0.5
+            if shouldSnapshot { cacheStamp = renderNow }
+            displayLock.unlock()
+            let cached = shouldSnapshot ? (image.pngData() ?? Data()) : Data()
+            // Compute total age right before invoking the cross-bridge callback so PNG encoding time is included.
+            let deliveredAt = CACurrentMediaTime()
+            let ageMillis = max(Int64(0), Int64(((deliveredAt - next.decodedAt) * 1000.0).rounded()))
+            lifecycleLock.lock()
+            let callback = frameCallback
+            let currentGen = lifecycleGeneration
+            lifecycleLock.unlock()
+            guard currentGen == next.token else { continue }
+            self.latest = image
+            self.view.image = image
+            callback?(cached, ageMillis)
         }
     }
     private func beginWriter(_ pixel: CVPixelBuffer) throws {
@@ -171,7 +224,7 @@ final class VideoPipeline {
             guard CMSampleBufferSetDataBufferFromAudioBufferList(sample, blockBufferAllocator: kCFAllocatorDefault,
                 blockBufferMemoryAllocator: kCFAllocatorDefault, flags: 0, bufferList: pcm.audioBufferList) == noErr else { return }
             CMSampleBufferSetDataReady(sample)
-            if !input.append(sample) { self.report(self.writer?.error ?? MediaError.invalidAudio) }
+            if !input.append(sample) { self.abortRecordingWriter() }
         }
     }
     func record(_ enabled: Bool, completion: @escaping (String?, String?) -> Void) {
@@ -219,16 +272,27 @@ final class VideoPipeline {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in DispatchQueue.main.async { completion(status == .authorized || status == .limited) } }
     }
     private func report(_ error: Error) {
+        lifecycleLock.lock()
         let callback = errorCallback
+        lifecycleLock.unlock()
         DispatchQueue.main.async { callback?(error.localizedDescription) }
     }
     private func resetDecoder() {
         if let session { VTDecompressionSessionInvalidate(session) }
         session = nil; format = nil; waitingForKey = true
     }
-    private func reset() { resetDecoder(); sps = nil; pps = nil; cacheStamp = 0 }
+    private func reset() {
+        resetDecoder(); sps = nil; pps = nil
+        displayLock.lock()
+        pendingDisplay = nil
+        cacheStamp = 0
+        displayLock.unlock()
+    }
     func stop() { queue.sync {
-        generation += 1; recordingGeneration += 1; reset(); frameCallback = nil; errorCallback = nil
+        generation += 1; recordingGeneration += 1; reset()
+        lifecycleLock.lock()
+        frameCallback = nil; errorCallback = nil
+        lifecycleLock.unlock()
         let token = generation
         DispatchQueue.main.async { [weak self] in guard let self, self.generation == token else { return }; self.latest = nil; self.view.image = nil }
         if recordingRequested || writer != nil { finishRecording { _, _ in } }

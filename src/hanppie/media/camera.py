@@ -5,12 +5,15 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from typing import Any, TypeVar
 
 from .. import protocol
 from ..connection import AppConnection
 from .audio import OpusDecoder
 
 __all__ = ["Camera"]
+
+_T = TypeVar("_T")
 
 
 class Camera:
@@ -155,7 +158,9 @@ class Camera:
             bytes((control & 0xFF, state & 0x0F, resolution & 0xFF)),
         )
 
-    def read_video_frame(self, *, timeout: float = 3.0, strategy: str = "pipeline"):
+    def read_video_frame(
+        self, *, timeout: float = 3.0, strategy: str = "pipeline"
+    ) -> object | None:
         if strategy not in {"pipeline", "newest"}:
             raise ValueError("strategy must be pipeline or newest")
         try:
@@ -187,7 +192,7 @@ class Camera:
                 decoder = av.CodecContext.create("h264", "r")
 
     @staticmethod
-    def _put_latest(target: queue.Queue[object], value: object) -> None:
+    def _put_latest(target: queue.Queue[_T], value: _T) -> None:
         try:
             target.put_nowait(value)
         except queue.Full:
@@ -198,7 +203,7 @@ class Camera:
             target.put_nowait(value)
 
     @staticmethod
-    def _clear(target: queue.Queue[object]) -> None:
+    def _clear(target: queue.Queue[Any]) -> None:
         while True:
             try:
                 target.get_nowait()

@@ -3,7 +3,6 @@ kotlin = "2.4.20"
 compose = "1.12.1"
 filament = "0.7.1"
 markdown = "0.45.0"
-coil = "3.6.3"
 coroutines = "1.11.0"
 kotlinx-io = "0.9.1"
 kotlinx-datetime = "0.8.0"
@@ -34,11 +33,7 @@ jave-nativebin = "4.2.0"
 filament-compose = { module = "io.github.erkko68.filament:filament-compose", version.ref = "filament" }
 miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui", version = "0.9.4" }
 markdown-core = { module = "com.mikepenz:multiplatform-markdown-renderer", version.ref = "markdown" }
-markdown-coil3 = { module = "com.mikepenz:multiplatform-markdown-renderer-coil3", version.ref = "markdown" }
 markdown-code = { module = "com.mikepenz:multiplatform-markdown-renderer-code", version.ref = "markdown" }
-coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
-coil-network = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
-coil-network-ktor = { module = "io.coil-kt.coil3:coil-network-ktor3", version.ref = "coil" }
 commons-net = { module = "commons-net:commons-net", version = "3.13.0" }
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-io-core = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version.ref = "kotlinx-io" }

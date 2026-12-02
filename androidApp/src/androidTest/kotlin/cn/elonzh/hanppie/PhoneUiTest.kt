@@ -18,17 +18,20 @@ class PhoneUiTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(localeRule).around(rule)
 
     @Test fun phonePagesAndKeyboard() {
+        rule.leaveHomeScene {
+            onNodeWithTag("device-page").assertIsDisplayed()
+            onNodeWithText("自动连接").assertIsDisplayed()
+            screenshot("device")
+            onNodeWithContentDescription("设置").performClick()
+        }
         rule.onNodeWithTag("bottom-navigation").assertIsDisplayed()
-        rule.onNodeWithText("自动连接").assertIsDisplayed()
-        screenshot("device")
-        rule.onNodeWithContentDescription("设置").performClick()
         rule.onNodeWithTag("settings-category-general").performClick()
-        rule.onNodeWithContentDescription("language-selector").performClick()
-        rule.onNodeWithContentDescription("language-en").performClick()
+        rule.onNodeWithTag("language-selector").performClick()
+        rule.onNodeWithTag("language-en").performScrollTo().performClick()
         rule.onNodeWithText("Language", substring=false).assertIsDisplayed()
         screenshot("settings-english")
-        rule.onNodeWithContentDescription("language-selector").performClick()
-        rule.onNodeWithContentDescription("language-zh").performClick()
+        rule.onNodeWithTag("language-selector").performClick()
+        rule.onNodeWithTag("language-zh").performScrollTo().performClick()
         rule.onNodeWithText("语言", substring=false).assertIsDisplayed()
         rule.onNodeWithContentDescription("脚本").performClick()
         rule.onNodeWithTag("script-new").performClick()
@@ -55,7 +58,14 @@ class PhoneUiTest {
 
     @Test fun directModeOpensSystemWifiSettings() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        rule.onNodeWithTag("connection-guide").performClick()
+        rule.leaveHomeScene {
+            onNodeWithTag("connection-status").performClick()
+            waitUntil(5_000) {
+                mainClock.advanceTimeByFrame()
+                onAllNodesWithTag("connection-guide").fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithTag("connection-guide").performClick()
+        }
         rule.onNodeWithTag("direct-mode").performClick()
         rule.onNodeWithText("切换为直连模式").assertIsDisplayed()
         val monitor = instrumentation.addMonitor(IntentFilter(Settings.ACTION_WIFI_SETTINGS), null, true)
@@ -68,8 +78,10 @@ class PhoneUiTest {
     }
 
     @Test fun systemBackReturnsFromUnmodifiedPresetWithoutDiscardDialog() {
-        rule.onNodeWithContentDescription("脚本").performClick()
-        rule.onNodeWithContentDescription("script-preset-music-sprinkler").performScrollTo().performClick()
+        rule.leaveHomeScene {
+            onNodeWithContentDescription("脚本").performClick()
+        }
+        rule.onNodeWithTag("script-preset-music-sprinkler").performScrollTo().performClick()
         rule.onNodeWithTag("script-editor").assertIsDisplayed()
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.onNodeWithTag("script-library").assertIsDisplayed()

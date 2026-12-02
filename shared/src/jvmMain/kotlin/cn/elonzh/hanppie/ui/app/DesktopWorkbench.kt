@@ -80,7 +80,7 @@ private fun createDesktopWorkbenchViewModel(): WorkbenchViewModel {
             skills = storage.skills::await,
             createAgentHttpClient = ::createAgentHttpClient,
             runtimeDefaults = { desktopModelOverrides(ModelSettings()) },
-            applyModelOverrides = ::desktopModelOverrides,
+            applyModelOverrides = { desktopModelOverrides(it) },
         )
         WorkbenchViewModel(model, storage, Locale.getDefault().toLanguageTag())
     } catch (error: Exception) {
@@ -89,15 +89,37 @@ private fun createDesktopWorkbenchViewModel(): WorkbenchViewModel {
     }
 }
 
-private fun desktopModelOverrides(settings: ModelSettings): ModelSettings {
-    val provider = System.getenv("HANPPIE_LLM_PROVIDER")?.uppercase()
+internal fun desktopModelOverrides(
+    settings: ModelSettings,
+    env: (String) -> String? = System::getenv,
+): ModelSettings {
+    val provider = env("HANPPIE_LLM_PROVIDER")?.uppercase()
         ?.let { runCatching { ModelProviderPreset.valueOf(it) }.getOrNull() }
         ?: settings.provider
-    val providerDefaults = if (provider == settings.provider) settings else ModelCatalog.defaults(provider)
+    val providerChanged = provider != settings.provider
+    val providerDefaults = if (providerChanged) ModelCatalog.defaults(provider) else settings
+    val overriddenEndpoint = env("HANPPIE_LLM_ENDPOINT")
+    val resolvedEndpoint = overriddenEndpoint ?: providerDefaults.endpoint
+    val endpointOriginChanged = overriddenEndpoint != null &&
+        cn.elonzh.hanppie.ui.settings.normalizedEndpointOrigin(resolvedEndpoint) !=
+        cn.elonzh.hanppie.ui.settings.normalizedEndpointOrigin(settings.endpoint)
+    val explicitApiKey = env("HANPPIE_LLM_API_KEY")
+    // Only bind a bare HANPPIE_LLM_API_KEY when its target origin is explicitly set in env or still
+    // matches the provider's default origin so a user-redirected endpoint never silently receives
+    // the previous provider's env key after restart (R3-ARCH P1-3 / R3-AGENT P1-4).
+    val envKeyMatchesTargetOrigin = overriddenEndpoint != null ||
+        providerChanged ||
+        cn.elonzh.hanppie.ui.settings.normalizedEndpointOrigin(resolvedEndpoint) ==
+        cn.elonzh.hanppie.ui.settings.normalizedEndpointOrigin(provider.defaultEndpoint)
+    val resolvedApiKey = when {
+        explicitApiKey != null && envKeyMatchesTargetOrigin -> explicitApiKey
+        providerChanged || endpointOriginChanged -> ""
+        else -> settings.apiKey
+    }
     return providerDefaults.copy(
-        endpoint = System.getenv("HANPPIE_LLM_ENDPOINT") ?: providerDefaults.endpoint,
-        model = System.getenv("HANPPIE_LLM_MODEL") ?: providerDefaults.model,
-        apiKey = System.getenv("HANPPIE_LLM_API_KEY") ?: settings.apiKey,
+        endpoint = resolvedEndpoint,
+        model = env("HANPPIE_LLM_MODEL") ?: providerDefaults.model,
+        apiKey = resolvedApiKey,
     )
 }
 

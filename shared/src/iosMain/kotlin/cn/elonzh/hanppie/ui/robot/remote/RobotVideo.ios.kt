@@ -19,11 +19,18 @@ import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.platform.LocalIosPlatformServices
 import cn.elonzh.hanppie.ui.platform.toPlatformData
 import cn.elonzh.hanppie.ui.platform.toByteArray
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.launch
 import org.jetbrains.skia.Image
 import top.yukonga.miuix.kmp.basic.Text
 
-@Composable internal actual fun RemoteOrientation(onBack: (() -> Unit)?) = Unit
+@Composable internal actual fun RemoteOrientation(onBack: (() -> Unit)?) {
+    val platform = LocalIosPlatformServices.current
+    DisposableEffect(platform) {
+        platform.setLandscapeLocked(true)
+        onDispose { platform.setLandscapeLocked(false) }
+    }
+}
 
 @Composable internal actual fun RobotVideo(model: ConsoleController, controls: RemoteMediaController, modifier: Modifier) {
     val platform = LocalIosPlatformServices.current
@@ -37,6 +44,7 @@ import top.yukonga.miuix.kmp.basic.Text
     var playing by remember { mutableStateOf(true) }
     var sound by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
+    var retryEpoch by remember { mutableStateOf(0L) }
     fun takePhoto() {
         if (!media.videoReady) return
         platform.takePhoto { _, error -> scope.launch {
@@ -57,6 +65,7 @@ import top.yukonga.miuix.kmp.basic.Text
         var previous = controls.requests.value
         controls.requests.collect { request ->
             if (request.video != previous.video) playing = !playing
+            if (request.retryVideo != previous.retryVideo) { playing = true; retryEpoch += 1 }
             if (request.photo != previous.photo) takePhoto()
             if (request.recording != previous.recording) toggleRecording()
             if (request.robotMicrophone != previous.robotMicrophone && !recording) { sound = !sound; if (sound) playing = true }
@@ -65,19 +74,27 @@ import top.yukonga.miuix.kmp.basic.Text
     }
     SideEffect { controls.state.value = controls.state.value.copy(playing = playing, sound = sound) }
 
-    DisposableEffect(state.connected, playing, streamEnabled, sound, settings.videoResolution) {
+    val connectionRevision = model.currentConnectionRevision
+    DisposableEffect(state.connected, state.connectedAddress, connectionRevision, playing, streamEnabled, sound, settings.videoResolution, retryEpoch) {
         controls.videoReady(false)
+        if (!playing || !streamEnabled || !state.connected) {
+            model.videoFrames.clearFreshness()
+        }
         var active = true
+        val connectedAddress = state.connectedAddress
+        val connectedRevision = connectionRevision
         if (state.connected && playing && streamEnabled) {
-            platform.configureVideo({ data ->
+            platform.configureVideo({ data, ageMillis ->
+                val decodedAt = kotlin.time.TimeSource.Monotonic.markNow() - ageMillis.coerceAtLeast(0L).milliseconds
                 val png = data.toByteArray()
                 scope.launch {
                 if (active) {
-                    if (png.isNotEmpty()) model.videoFrames.publish(state.connectedAddress,
-                        Image.makeFromEncoded(png).toComposeImageBitmap())
+                    if (png.isNotEmpty()) model.videoFrames.publish(connectedAddress,
+                        Image.makeFromEncoded(png).toComposeImageBitmap(), receivedAt = decodedAt, connectionRevision = connectedRevision)
+                    else model.videoFrames.recordLiveFrame(connectedAddress, decodedAt, connectedRevision)
                     controls.videoReady(true)
                 }
-            } }, { error -> scope.launch { if (active) { playing = false; controls.notice(cn.elonzh.hanppie.ui.i18n.uiText(Res.string.media_video_failed)); controls.videoReady(false) } } })
+            } }, { error -> scope.launch { if (active) { playing = false; controls.videoFailed(cn.elonzh.hanppie.ui.i18n.uiText(Res.string.media_video_failed)) } } })
             val parser = cn.elonzh.hanppie.robot.media.AnnexB()
             val units = cn.elonzh.hanppie.robot.media.H264AccessUnits()
             model.videoSink = { bytes -> parser.accept(bytes).forEach { nal -> units.accept(nal)?.let { platform.videoPacket(it.toPlatformData()) } } }
@@ -87,13 +104,14 @@ import top.yukonga.miuix.kmp.basic.Text
         onDispose {
             active = false
             controls.videoReady(false); controls.recording(false); recording = false
+            model.videoFrames.clearFreshness()
             model.stopMedia(); platform.stopVideo()
         }
     }
     Box(modifier) {
         VideoPicture(settings.videoResolution.width, settings.videoResolution.height, display.fillVideo) {
             UIKitView(factory = platform::videoView, modifier = Modifier.fillMaxSize())
-            if (!media.videoReady) model.videoFrames.image(state.connectedAddress)?.let {
+            if (!media.videoReady) model.videoFrames.image(state.connectedAddress, connectionRevision)?.let {
                 Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
         }

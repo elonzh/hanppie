@@ -105,8 +105,67 @@ private class PolicyAgentEnvironment(
         }
 
         config.onStarting(toolCall)
+        // Execute registered tools directly here instead of delegating to Koog's GenericAgentEnvironment,
+        // which logs the full decoded Tool.Args (including Python script source) on decode/execution failures (R3-AGENT P1-7).
         return withTimeout(config.operationTimeoutMillis) {
-            delegate.executeTool(toolCall, executionMetadata)
+            executeRegisteredToolSafely(toolCall, tool, executionMetadata)
+        }
+    }
+
+    private suspend fun executeRegisteredToolSafely(
+        toolCall: MessagePart.Tool.Call,
+        tool: ToolBase<*, *>,
+        metadata: ToolCallMetadata,
+    ): ReceivedToolResult {
+        @Suppress("UNCHECKED_CAST")
+        val typedTool = tool as ToolBase<Any?, Any?>
+        val argsJson = try {
+            toolCall.argsJson.toKoogJSONObject()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            toolExecutionLogger.error {
+                "Tool argument parse failed tool=${toolCall.tool} toolCallId=${toolCall.id} category=${error::class.simpleName}"
+            }
+            return validationFailure(toolCall, tool, error)
+        }
+        val args = try {
+            typedTool.decodeArgs(argsJson, config.serializer)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            toolExecutionLogger.error {
+                "Tool argument decode failed tool=${toolCall.tool} toolCallId=${toolCall.id} category=${error::class.simpleName}"
+            }
+            return validationFailure(toolCall, tool, error, argsJson)
+        }
+        return try {
+            val result = typedTool.execute(args, metadata)
+            ReceivedToolResult(
+                id = toolCall.id,
+                tool = toolCall.tool,
+                toolArgs = argsJson,
+                toolDescription = tool.descriptor.description,
+                output = typedTool.encodeResultToStringUnsafe(result, config.serializer),
+                resultKind = ToolResultKind.Success,
+                result = typedTool.encodeResult(result, config.serializer),
+                parts = typedTool.encodeResultToPartsUnsafe(result, config.serializer),
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            toolExecutionLogger.error {
+                "Tool execution failed tool=${toolCall.tool} toolCallId=${toolCall.id} category=${error::class.simpleName}"
+            }
+            ReceivedToolResult(
+                id = toolCall.id,
+                tool = toolCall.tool,
+                toolArgs = argsJson,
+                toolDescription = tool.descriptor.description,
+                output = error.message ?: error::class.simpleName.orEmpty(),
+                resultKind = ToolResultKind.Failure(error),
+                result = null,
+            )
         }
     }
 
@@ -122,8 +181,8 @@ private class PolicyAgentEnvironment(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            toolExecutionLogger.error(error) {
-                "Tool approval arguments could not be parsed tool=${toolCall.tool} toolCallId=${toolCall.id}"
+            toolExecutionLogger.error {
+                "Tool approval arguments could not be parsed tool=${toolCall.tool} toolCallId=${toolCall.id} category=${error::class.simpleName}"
             }
             throw ToolApprovalPreparationException(JSONObject(emptyMap()), error)
         }
@@ -143,8 +202,8 @@ private class PolicyAgentEnvironment(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            toolExecutionLogger.error(error) {
-                "Tool approval preparation failed tool=${toolCall.tool} toolCallId=${toolCall.id}"
+            toolExecutionLogger.error {
+                "Tool approval preparation failed tool=${toolCall.tool} toolCallId=${toolCall.id} category=${error::class.simpleName}"
             }
             throw ToolApprovalPreparationException(argsJson, error)
         }

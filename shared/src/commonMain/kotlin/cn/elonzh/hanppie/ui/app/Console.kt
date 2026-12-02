@@ -273,12 +273,15 @@ internal fun Console(
         if (backStack.lastOrNull() != DebugRoute) backStack.add(DebugRoute)
     }
     val chatHistoryOpen = rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(state.connected, currentRoute) {
+    LaunchedEffect(state.connected, state.busy, currentRoute) {
         if (state.connected && manual) {
             manual = false
             manualAttempted = false
         }
-        if (state.connected && currentRoute in listOf(ConnectionGuideRoute, DirectConnectionGuideRoute, RouterConnectionGuideRoute)) {
+        // Only leave connection guides once the whole pairing/connection workflow has settled
+        // (including final router-pairing acknowledgement) so failure stays visible with Retry (R2-UI-3).
+        if (state.connected && !state.busy &&
+            currentRoute in listOf(ConnectionGuideRoute, DirectConnectionGuideRoute, RouterConnectionGuideRoute)) {
             navigate(0)
         }
     }
@@ -448,7 +451,7 @@ internal fun Console(
                                                         label = tr(Res.string.conversations),
                                                         glyph = WorkbenchGlyph.CHAT,
                                                         onClick = { focus.clearFocus(); keyboard?.hide(); chatHistoryOpen.value = true },
-                                                        enabled = armChat.ready,
+                                                        enabled = armChat.canBrowseSessions,
                                                         quiet = true,
                                                     )
                                                 }
@@ -534,7 +537,9 @@ internal fun Console(
                                             routerPassword = connectionPreferences.routerPassword,
                                             appId = connectionPreferences.appId,
                                             onPairRouter = model::pairRouter,
+                                            onCancelPair = model::cancelConnection,
                                             busy = state.busy,
+                                            pairError = state.error,
                                         )
                                         DirectConnectionGuideRoute, RouterConnectionGuideRoute -> ConnectionGuidePage(
                                             mode = if (route == DirectConnectionGuideRoute) ConnectionGuideMode.DIRECT else ConnectionGuideMode.ROUTER,
@@ -548,7 +553,9 @@ internal fun Console(
                                             routerPassword = connectionPreferences.routerPassword,
                                             appId = connectionPreferences.appId,
                                             onPairRouter = model::pairRouter,
+                                            onCancelPair = model::cancelConnection,
                                             busy = state.busy,
+                                            pairError = state.error,
                                         )
                                     }
                                 }

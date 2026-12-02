@@ -170,7 +170,7 @@ internal fun WorkbenchIconButton(
     Box(
         modifier = tagged.size(HanppieTheme.sizes.touchTarget)
             .clip(HanppieTheme.shapes.iconButton)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .semantics {
                 contentDescription = label
                 role = Role.Button
@@ -205,10 +205,11 @@ internal fun WorkbenchSmallIconButton(
         modifier.then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .size(30.dp)
             .clip(RoundedCornerShape(50))
-            .clickable(enabled = enabled, onClick = onClick)
+            .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .semantics {
                 contentDescription = label
                 role = Role.Button
+                if (!enabled) disabled()
             },
         contentAlignment = Alignment.Center,
     ) {

@@ -47,6 +47,8 @@ internal data class RobotAlbumState(
     val error: UiText? = null,
     val localError: UiText? = null,
     val localLoading: Boolean = false,
+    val localLoaded: Boolean = false,
+    val localLoadFailed: Boolean = false,
 ) {
     val busy: Boolean get() = operation != null
 }
@@ -86,7 +88,7 @@ internal class RobotAlbumController(private val scope: CoroutineScope, private v
         localJob?.cancel()
         val load = localLoadRevision.addAndFetch(1)
         val version = localRevision.load()
-        state.update { it.copy(localLoading = true, localError = null) }
+        state.update { it.copy(localLoading = true, localError = null, localLoadFailed = false) }
         localJob = scope.launch {
         try {
             val files = withContext(Dispatchers.IO) {
@@ -102,11 +104,16 @@ internal class RobotAlbumController(private val scope: CoroutineScope, private v
                 (stored + additionalMedia()).distinctBy { it.file.path }.sortedByDescending { it.downloadedAt }
 
             }
-            if (localRevision.load() == version) state.update { old -> old.copy(local = files,
+            if (localRevision.load() == version) state.update { old -> old.copy(local = files, localLoaded = true, localLoadFailed = false,
                 localThumbnails = old.localThumbnails.filterKeys { path -> files.any { it.file.path == path && it in old.local } }) }
             loadLocalPreviews()
         } catch (error: CancellationException) { throw error }
-        catch (_: Exception) { if (localLoadRevision.load() == load) state.update { it.copy(localError = uiText(Res.string.album_local_failed)) } }
+        catch (_: Exception) {
+            if (localLoadRevision.load() == load) state.update { old ->
+                if (!old.localLoaded && old.local.isEmpty()) old.copy(localLoadFailed = true, localError = null)
+                else old.copy(localError = uiText(Res.string.album_local_failed))
+            }
+        }
         finally { if (localLoadRevision.load() == load) state.update { it.copy(localLoading = false) } }
     } }
 

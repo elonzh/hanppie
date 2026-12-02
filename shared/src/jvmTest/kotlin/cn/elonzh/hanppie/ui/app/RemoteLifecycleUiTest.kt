@@ -51,6 +51,12 @@ class RemoteLifecycleUiTest {
                         packet.port = robot.localPort
                         super.send(packet)
                     }
+                    override fun receive(packet: DatagramPacket) {
+                        super.receive(packet)
+                        if (packet.port == robot.localPort) {
+                            packet.port = cn.elonzh.hanppie.robot.protocol.Protocol.ROBOT_CONTROL_PORT
+                        }
+                    }
                 }
             }
             val model = testConsoleModel(robotNetwork = { network })

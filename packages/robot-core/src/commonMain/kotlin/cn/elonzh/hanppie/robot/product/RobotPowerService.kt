@@ -18,15 +18,16 @@ interface RobotPowerService {
 }
 
 /** Configuration and actions are distinct native operations; success is an ACK, never physical proof. */
-internal class PowerCommands(private val request: suspend (Int, Int, Int, ByteArray) -> ByteArray) : RobotPowerService {
+internal class PowerCommands(
+    private val request: suspend (Int, Int, Int, ByteArray, () -> Unit) -> ByteArray,
+) : RobotPowerService {
     private val access = Mutex()
     @Volatile private var closed = false
 
     private suspend fun command(node: Int, set: Int, id: Int, payload: ByteArray = byteArrayOf(), onDispatch: () -> Unit = {}): ByteArray {
         currentCoroutineContext().ensureActive()
         if (closed) throw RobotRequestException(RequestProblem.DISCONNECTED)
-        onDispatch()
-        return request(node, set, id, payload)
+        return request(node, set, id, payload, onDispatch)
     }
     override suspend fun readPolicy(): LowPowerPolicy = task {
         val p = command(9, 0x3f, 0x4b)

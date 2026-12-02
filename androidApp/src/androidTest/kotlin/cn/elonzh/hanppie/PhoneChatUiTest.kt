@@ -19,8 +19,9 @@ class PhoneChatUiTest {
     @After fun closeActivity() { activity?.close(); activity = null }
 
     @Test fun chatPageAndKeyboard() {
-        rule.waitUntil(15_000) { rule.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithContentDescription("对话").performClick()
+        rule.leaveHomeScene {
+            onNodeWithContentDescription("对话").performClick()
+        }
         rule.onNodeWithText("语音", substring = false).assertDoesNotExist()
         rule.onNodeWithContentDescription("语音输入").assertIsDisplayed().performClick()
         rule.onNodeWithText("使用手机麦克风").assertIsDisplayed()

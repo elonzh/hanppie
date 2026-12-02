@@ -10,13 +10,17 @@ from __future__ import annotations
 import importlib.util
 import sys
 import types
+from typing import TYPE_CHECKING, cast
 
 __all__ = ["H264Decoder", "OpusDecoder", "install_media_codec_compat"]
+
+if TYPE_CHECKING:
+    import av
 
 
 class H264Decoder:
     def __init__(self) -> None:
-        self._codec = None
+        self._codec: av.VideoCodecContext | None = None
 
     def decode(self, data: bytes) -> list[tuple[bytes, int, int, int]]:
         if self._codec is None:
@@ -34,13 +38,13 @@ class H264Decoder:
 
 class OpusDecoder:
     def __init__(self) -> None:
-        self._codec = None
+        self._codec: av.AudioCodecContext | None = None
 
     def decode(self, data: bytes) -> bytes:
         if self._codec is None:
             import av
 
-            self._codec = av.CodecContext.create("opus", "r")
+            self._codec = cast("av.AudioCodecContext", av.CodecContext.create("opus", "r"))
         pcm = bytearray()
         for packet in self._codec.parse(data):
             for frame in self._codec.decode(packet):
@@ -59,7 +63,7 @@ def install_media_codec_compat() -> bool:
     if importlib.util.find_spec("libmedia_codec") is not None:
         return False
     module = types.ModuleType("libmedia_codec")
-    module.H264Decoder = H264Decoder
-    module.OpusDecoder = OpusDecoder
+    module.__dict__["H264Decoder"] = H264Decoder
+    module.__dict__["OpusDecoder"] = OpusDecoder
     sys.modules["libmedia_codec"] = module
     return True

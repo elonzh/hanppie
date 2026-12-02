@@ -185,7 +185,7 @@ internal class RobotSessionFixture : RobotSession {
     override val lab: RobotLabSession = object : RobotLabSession {
         override fun invalidateMode() { labUiState.value = cn.elonzh.hanppie.robot.lab.ui.LabUiState() }
         override suspend fun upload(source: String, title: String, audio: List<LabAudioClip>): LabUpload =
-            LabUpload("hash", "0123456789abcdef0123456789abcdef")
+            LabUpload("hash", "0123456789abcdef0123456789abcdef", "0123456789abcdef", 0L)
         override suspend fun start(): String {
             labStartCount.incrementAndGet()
             labStartError?.let { throw it }

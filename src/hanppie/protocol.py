@@ -9,7 +9,7 @@ from __future__ import annotations
 import secrets
 import struct
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 __all__ = [
     "APP_CONNECTION_SETUP",
@@ -1008,7 +1008,7 @@ def crc16(data: Sequence[int], init: int = CRC16_INIT) -> int:
     return crc
 
 
-def xor_header(data: bytes) -> int:
+def xor_header(data: Sequence[int]) -> int:
     result = 0
     for byte in data:
         result ^= byte
@@ -1064,6 +1064,7 @@ class DussFrame:
     cmdid: int
     payload: bytes
     valid: bool
+    received_at: float | None = field(default=None, compare=False)
 
 
 def parse_duss_frames(data: bytes) -> list[DussFrame]:
@@ -1172,7 +1173,7 @@ class AppEnvelope:
         tick = self.control_tick
         self.control_tick = (self.control_tick + 8) & 0xFFFF
         total = 34 + len(duss)
-        packet = bytearray((total & 0xFF, 0x80))
+        packet = bytearray((total & 0xFF, 0x80 | ((total >> 8) & 0x0F)))
         packet += self.session + b"\x00\x00\x04\x00"
         packet[7] = xor_header(packet[:7])
         packet += struct.pack("<H", tick) * 2 + b"\x00" * 4

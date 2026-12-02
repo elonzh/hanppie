@@ -211,12 +211,13 @@ internal fun ModelSettingsContent(model: ConsoleController) {
     SettingsDropdown(tr(Res.string.model_provider), "model-provider", config.provider.name,
         ModelCatalog.providers.map { it.name to it.displayName }) { id ->
         val provider = ModelProviderPreset.valueOf(id)
+        if (provider == config.provider) return@SettingsDropdown
         model.settingsMessage.value = null
         model.modelSettings.value = if (provider == ModelProviderPreset.CUSTOM) {
-            config.copy(provider = provider)
-        } else ModelCatalog.defaults(provider).copy(apiKey = config.apiKey)
+            config.copy(provider = provider, apiKey = "")
+        } else ModelCatalog.defaults(provider)
     }
-    TextField(config.endpoint, { model.settingsMessage.value = null; model.modelSettings.value = config.copy(endpoint = it) }, label = tr(Res.string.api_endpoint), modifier = Modifier.fillMaxWidth().testTag("model-endpoint"), enabled = !chat.running && !settingsBusy, singleLine = true)
+    TextField(config.endpoint, { model.settingsMessage.value = null; model.modelSettings.value = config.withEndpoint(it) }, label = tr(Res.string.api_endpoint), modifier = Modifier.fillMaxWidth().testTag("model-endpoint"), enabled = !chat.running && !settingsBusy, singleLine = true)
     TextField(config.apiKey, { model.settingsMessage.value = null; model.modelSettings.value = config.copy(apiKey = it) }, label = tr(Res.string.api_key), modifier = Modifier.fillMaxWidth().testTag("model-api-key"), enabled = !chat.running && !settingsBusy, singleLine = true,
         visualTransformation = PasswordVisualTransformation())
     val discoveredModels = modelCatalog.models.takeIf { modelCatalog.matches(config) }.orEmpty()

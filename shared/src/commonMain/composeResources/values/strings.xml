@@ -1737,4 +1737,11 @@
     <string name="script_console_expand">Expand run log</string>
     <string name="script_console_collapse">Collapse run log</string>
     <string name="restore_defaults_summary">Reset language, appearance, and all app preferences</string>
+    <string name="cockpit_waiting_video">Waiting for live camera…</string>
+    <string name="cockpit_video_timeout">Camera feed did not arrive in time. Check the robot connection or try again.</string>
+    <string name="delete_conversation">Delete conversation</string>
+    <string name="delete_conversation_warning">Delete “%1$s”? This removes the conversation history permanently.</string>
+    <string name="chat_active_run_elsewhere">Another conversation is currently running.</string>
+    <string name="chat_active_approval_elsewhere">Another conversation is awaiting your approval.</string>
+    <string name="chat_return_to_active_run">View</string>
 </resources>

@@ -41,19 +41,14 @@ class RobotExtensionUiTest {
             onNodeWithTag("extensions-raw").performScrollTo().assertTextContains("有效标志 1", substring = true)
             waitUntil(timeoutMillis = 3000) { versions.contains(RobotVersionTarget.SERVO_4) }
             onNodeWithTag("robot-info-value-extension-SERVO_4").performScrollTo().assertTextEquals("01.02.03.04")
+            onNodeWithTag("robot-info-query-extension-SERVO_4").assertDoesNotExist()
             val count = versions.size
             for (locale in AppLanguage.entries) {
                 runOnIdle { Localization.select(locale.preference) }
-                val action = onNodeWithTag("robot-info-query-extension-SERVO_4").performScrollTo().fetchSemanticsNode().config
-                assertEquals(listOf(tr(Res.string.robot_info_query_target,
-                    "${tr(Res.string.module_servo, 4)} · ${tr(Res.string.extensions_version)}")), action[SemanticsProperties.ContentDescription])
-                assertEquals("01.02.03.04", action[SemanticsProperties.StateDescription])
+                onNodeWithTag("robot-info-value-extension-SERVO_4").performScrollTo().assertTextEquals("01.02.03.04")
             }
             assertEquals(count, versions.size)
             runOnIdle { Localization.select("zh") }
-            onNodeWithTag("robot-info-query-extension-SERVO_4").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
-            waitUntil(timeoutMillis = 3000) { versions.size == count + 1 }
-            assertEquals(RobotVersionTarget.SERVO_4, versions.last())
             runOnIdle { service.state.value = service.state.value.copy(readings = mapOf(RobotComponent.SERVO_4 to ServoReading(RobotComponent.SERVO_4, false, 32767, -999))) }
             waitUntil(timeoutMillis = 3000) { model.robotExtensions.state.value.task.readings[RobotComponent.SERVO_4] is ServoReading &&
                 (model.robotExtensions.state.value.task.readings[RobotComponent.SERVO_4] as ServoReading).valid == false }
@@ -62,9 +57,6 @@ class RobotExtensionUiTest {
             onNodeWithTag("extensions-raw").performScrollTo().assertTextContains("角度 -999", substring = true)
             onNodeWithTag("extensions-family-TOF").performScrollTo().performClick()
             onNodeWithTag("extensions-module-TOF_2").performScrollTo().performClick()
-            onNodeWithTag("robot-info-query-extension-TOF_2").performScrollTo().assert(SemanticsMatcher.expectValue(
-                SemanticsProperties.ContentDescription, listOf(tr(Res.string.robot_info_query_target,
-                    "${tr(Res.string.module_tof, 2)} · ${tr(Res.string.extensions_version)}"))))
             waitUntil(timeoutMillis = 3000) { extensionIdle(model) && service.state.value.kind == ExtensionKind.TOF }; service.sample()
             waitUntil(timeoutMillis = 3000) { model.robotExtensions.state.value.task.fresh &&
                 model.robotExtensions.state.value.task.readings[RobotComponent.TOF_2] is TofReading }
@@ -79,9 +71,8 @@ class RobotExtensionUiTest {
             onNodeWithTag("extensions-adapter-port1").performScrollTo().assertTextEquals("端口 1：IO 1 · ADC 1023")
             onNodeWithTag("extensions-adapter-port2").assertTextEquals("端口 2：IO 255 · ADC 65535")
             waitUntil(timeoutMillis = 3000) { versions.contains(RobotVersionTarget.ADAPTER_6) }
-            onNodeWithTag("robot-info-query-extension-ADAPTER_6").performScrollTo().assert(SemanticsMatcher.expectValue(
-                SemanticsProperties.ContentDescription, listOf(tr(Res.string.robot_info_query_target,
-                    "${tr(Res.string.module_adapter, 6)} · ${tr(Res.string.extensions_version)}"))))
+            onNodeWithTag("robot-info-value-extension-ADAPTER_6").performScrollTo().assertTextEquals("01.02.03.04")
+            onNodeWithTag("robot-info-query-extension-ADAPTER_6").assertDoesNotExist()
             runOnIdle { service.state.value = service.state.value.copy(online = service.state.value.online!! - RobotComponent.SENSOR_ADAPTER_6) }
             waitUntil(timeoutMillis = 3000) { model.robotExtensions.state.value.selected == null && extensionIdle(model) }
             onNodeWithTag("extensions-adapter-port1").assertDoesNotExist(); onNodeWithTag("extensions-error").performScrollTo().assertIsDisplayed()

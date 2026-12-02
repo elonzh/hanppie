@@ -28,12 +28,14 @@ import cn.elonzh.hanppie.robot.protocol.RouterProvisioning
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.design.WorkbenchIconButton
+import cn.elonzh.hanppie.ui.i18n.UiText
 import cn.elonzh.hanppie.ui.i18n.tr
 import io.github.alexzhirkevich.qrose.rememberQrCodePainter
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -54,6 +56,8 @@ internal fun ConnectionGuidePage(
     appId: String,
     onPairRouter: (String, String) -> Unit,
     busy: Boolean,
+    onCancelPair: () -> Unit = {},
+    pairError: UiText? = null,
 ) {
     LazyColumn(
         modifier.fillMaxWidth().testTag("connection-guide-page"),
@@ -83,7 +87,9 @@ internal fun ConnectionGuidePage(
                         routerPassword,
                         appId,
                         onPairRouter,
+                        onCancelPair,
                         busy,
+                        pairError,
                     )
                 }
             }
@@ -163,7 +169,9 @@ private fun ConnectionSteps(
     routerPassword: String,
     appId: String,
     onPairRouter: (String, String) -> Unit,
+    onCancelPair: () -> Unit,
     busy: Boolean,
+    pairError: UiText?,
 ) {
     val direct = mode == ConnectionGuideMode.DIRECT
     val colors = MiuixTheme.colorScheme
@@ -203,7 +211,7 @@ private fun ConnectionSteps(
                 }
             }
         } else {
-            RouterProvisioningCard(compact, routerSsid, routerPassword, appId, onPairRouter, busy)
+            RouterProvisioningCard(compact, routerSsid, routerPassword, appId, onPairRouter, onCancelPair, busy, pairError)
         }
         Card(
             Modifier.fillMaxWidth(),
@@ -248,23 +256,32 @@ private fun RouterProvisioningCard(
     savedPassword: String,
     appId: String,
     onPairRouter: (String, String) -> Unit,
+    onCancelPair: () -> Unit,
     busy: Boolean,
+    pairError: UiText?,
 ) {
     val colors = MiuixTheme.colorScheme
     var ssid by remember(savedSsid) { mutableStateOf(savedSsid) }
     var password by remember(savedPassword) { mutableStateOf(savedPassword) }
-    val ssidBytes = ssid.encodeToByteArray().size
-    val passwordBytes = password.encodeToByteArray().size
+    var submitted by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pairAttempted by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(busy) {
+        if (!busy) submitted = null
+    }
+    val activeSsid = if (busy && submitted != null) submitted!!.first else ssid
+    val activePassword = if (busy && submitted != null) submitted!!.second else password
+    val ssidBytes = activeSsid.encodeToByteArray().size
+    val passwordBytes = activePassword.encodeToByteArray().size
     val validationMessage = when {
         ssidBytes > RouterProvisioning.MAX_SSID_BYTES -> tr(Res.string.router_network_name_too_long)
-        password.isNotEmpty() && passwordBytes !in RouterProvisioning.MIN_PASSWORD_BYTES..RouterProvisioning.MAX_PASSWORD_BYTES ->
+        activePassword.isNotEmpty() && passwordBytes !in RouterProvisioning.MIN_PASSWORD_BYTES..RouterProvisioning.MAX_PASSWORD_BYTES ->
             tr(Res.string.router_network_password_invalid)
         else -> null
     }
     val valid = ssidBytes in 1..RouterProvisioning.MAX_SSID_BYTES &&
         passwordBytes in RouterProvisioning.MIN_PASSWORD_BYTES..RouterProvisioning.MAX_PASSWORD_BYTES
-    val payload = remember(ssid, password, appId) {
-        if (valid && Regex("[0-9a-f]{8}").matches(appId)) RouterProvisioning.encode(ssid, password, appId) else null
+    val payload = remember(activeSsid, activePassword, appId) {
+        if (valid && Regex("[0-9a-f]{8}").matches(appId)) RouterProvisioning.encode(activeSsid, activePassword, appId) else null
     }
 
     Card(
@@ -276,7 +293,7 @@ private fun RouterProvisioningCard(
             ConnectionStep(1, tr(Res.string.switch_to_router_mode), tr(Res.string.switch_to_router_mode_detail))
             ConnectionStep(2, tr(Res.string.configure_robot_network), tr(Res.string.configure_robot_network_detail))
             if (compact) {
-                RouterCredentials(ssid, { ssid = it }, password, { password = it }, validationMessage, valid)
+                RouterCredentials(activeSsid, { ssid = it }, activePassword, { password = it }, validationMessage, valid, enabled = !busy)
                 RouterQrCode(payload, Modifier.align(Alignment.CenterHorizontally))
             } else {
                 Row(
@@ -285,25 +302,61 @@ private fun RouterProvisioningCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RouterCredentials(
-                        ssid,
+                        activeSsid,
                         { ssid = it },
-                        password,
+                        activePassword,
                         { password = it },
                         validationMessage,
                         valid,
-                        Modifier.weight(1f),
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
                     )
                     RouterQrCode(payload)
                 }
             }
             ConnectionStep(3, tr(Res.string.scan_router_qr), tr(Res.string.scan_router_qr_detail))
-            Button(
-                onClick = { onPairRouter(ssid, password) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("pair-router"),
-                enabled = valid && !busy,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) {
-                Text(tr(if (busy) Res.string.waiting_for_robot_to_scan_qr else Res.string.start_waiting_for_scan))
+            if (busy) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp).testTag("pair-router-progress"))
+                    Text(
+                        tr(Res.string.waiting_for_robot_to_scan_qr),
+                        fontSize = 13.sp,
+                        color = colors.onSurfaceVariantSummary,
+                        modifier = Modifier.testTag("pair-router-waiting"),
+                    )
+                }
+            } else if (pairAttempted && pairError != null) {
+                Text(
+                    pairError.resolve(),
+                    fontSize = 13.sp,
+                    color = colors.error,
+                    modifier = Modifier.testTag("pair-router-error"),
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        submitted = ssid to password
+                        pairAttempted = true
+                        onPairRouter(ssid, password)
+                    },
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("pair-router"),
+                    enabled = valid && !busy,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text(tr(if (pairAttempted && pairError != null) Res.string.album_retry else Res.string.start_waiting_for_scan))
+                }
+                if (busy) {
+                    Button(
+                        onClick = {
+                            submitted = null
+                            onCancelPair()
+                        },
+                        modifier = Modifier.heightIn(min = 52.dp).testTag("pair-router-cancel"),
+                    ) {
+                        Text(tr(Res.string.cancel))
+                    }
+                }
             }
             ConnectionStep(4, tr(Res.string.join_the_same_network), tr(Res.string.join_the_same_network_detail))
         }
@@ -318,6 +371,7 @@ private fun RouterCredentials(
     onPasswordChange: (String) -> Unit,
     validationMessage: String?,
     valid: Boolean,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -327,6 +381,7 @@ private fun RouterCredentials(
             onValueChange = onSsidChange,
             modifier = Modifier.fillMaxWidth().testTag("router-ssid"),
             label = tr(Res.string.router_network_name),
+            enabled = enabled,
             singleLine = true,
         )
         TextField(
@@ -334,6 +389,7 @@ private fun RouterCredentials(
             onValueChange = onPasswordChange,
             modifier = Modifier.fillMaxWidth().testTag("router-password"),
             label = tr(Res.string.router_network_password),
+            enabled = enabled,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             singleLine = true,

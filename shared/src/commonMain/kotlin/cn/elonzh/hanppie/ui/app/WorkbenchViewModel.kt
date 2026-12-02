@@ -7,14 +7,17 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cn.elonzh.hanppie.resources.Res
+import cn.elonzh.hanppie.resources.firmware_target_changed
 import cn.elonzh.hanppie.resources.no_application_can_open_this_file
 import cn.elonzh.hanppie.resources.host_file_failed_value
 import cn.elonzh.hanppie.resources.host_preferences_load_failed_value
 import cn.elonzh.hanppie.resources.host_preferences_save_failed_value
+import cn.elonzh.hanppie.resources.robot_is_not_connected
 import cn.elonzh.hanppie.robot.files.RobotFileEntry
 import cn.elonzh.hanppie.ui.i18n.Localization
 import cn.elonzh.hanppie.ui.i18n.UiText
 import cn.elonzh.hanppie.ui.i18n.uiText
+import cn.elonzh.hanppie.ui.robot.files.RobotFileUploadResult
 import cn.elonzh.hanppie.ui.scripts.EditorDocument
 import cn.elonzh.hanppie.ui.scripts.suggestedScriptFileName
 import cn.elonzh.hanppie.ui.settings.AppearanceController
@@ -27,6 +30,7 @@ import io.github.vinceglb.filekit.cacheDir
 import io.github.vinceglb.filekit.copyTo
 import cn.elonzh.hanppie.ui.robot.album.LocalRobotMedia
 import io.github.vinceglb.filekit.createDirectories
+import io.github.vinceglb.filekit.delete
 import io.github.vinceglb.filekit.dialogs.FileKitType
 import io.github.vinceglb.filekit.dialogs.openFilePicker
 import io.github.vinceglb.filekit.dialogs.openFileSaver
@@ -42,14 +46,21 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.io.buffered
-import kotlinx.io.readByteArray
 
 private val workbenchLogger = KotlinLogging.logger {}
 private class HostFileFailure(val feedback: UiText, cause: Exception) : IllegalStateException(cause)
@@ -85,9 +96,18 @@ internal class WorkbenchViewModel(
         }
     }
 
+    private data class PendingRobotUpload(
+        val verifiedMac: String,
+        val directory: String,
+        val name: String,
+        val stagedFile: PlatformFile,
+    )
+
     private val closed = AtomicBoolean(false)
     private var transition: Job? = null
     private var fileAction: Job? = null
+    private val fileActionBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private var pendingUpload: PendingRobotUpload? = null
     private var foreground = true
     private var systemLanguage = systemLanguage
     private val persistLanguage: (String) -> Unit = { language ->
@@ -96,6 +116,50 @@ internal class WorkbenchViewModel(
 
     init {
         Localization.initialize(systemLanguage, null, persistLanguage)
+        viewModelScope.launch {
+            combine(
+                model.state.map { it.connected }.distinctUntilChanged(),
+                model.robotFiles.state.map { it.busy }.distinctUntilChanged(),
+                fileActionBusy,
+            ) { connected, filesBusy, hostBusy -> connected && !filesBusy && !hostBusy }
+                .distinctUntilChanged()
+                .filter { it }
+                .collect {
+                    val pending = pendingUpload ?: return@collect
+                    if (model.currentVerifiedRobotMac != pending.verifiedMac) {
+                        pendingUpload = null
+                        withContext(Dispatchers.IO) { runCatching { pending.stagedFile.delete(mustExist = false) } }
+                        return@collect
+                    }
+                    pendingUpload = null
+                    launchFileAction("resume staged robot upload") {
+                        try {
+                            val outcome = model.robotFiles.uploadSuspending(
+                                directory = pending.directory,
+                                name = pending.name,
+                                expectedVerifiedMac = pending.verifiedMac,
+                                onFinished = {
+                                    withContext(NonCancellable + Dispatchers.IO) {
+                                        runCatching { pending.stagedFile.delete(mustExist = false) }
+                                    }
+                                },
+                            ) { pending.stagedFile.source().buffered() }
+                            if (outcome == RobotFileUploadResult.BUSY) {
+                                // Keep the staged file if another file operation beat us to the controller (R3-ARCH P2-3).
+                                if (pendingUpload == null) pendingUpload = pending
+                                else withContext(NonCancellable + Dispatchers.IO) {
+                                    runCatching { pending.stagedFile.delete(mustExist = false) }
+                                }
+                            }
+                        } catch (error: Throwable) {
+                            withContext(NonCancellable + Dispatchers.IO) {
+                                runCatching { pending.stagedFile.delete(mustExist = false) }
+                            }
+                            throw error
+                        }
+                    }
+                }
+        }
         viewModelScope.launch {
             try {
                 val preferences = storage.settings.loadUi()
@@ -134,11 +198,11 @@ internal class WorkbenchViewModel(
         document.value = EditorDocument(source = file.readString(), path = file.name)
     }
 
-    /** Reads one host audio file and hands the bytes to the script's custom audio library. */
+    /** Reads one host audio file with bounded size checks and hands it to the script's custom audio library. */
     fun importScriptAudio() = launchFileAction("import audio") {
         val file = FileKit.openFilePicker(AUDIO_EXTENSIONS) ?: return@launchFileAction
-        val bytes = withContext(Dispatchers.IO) { file.source().buffered().use { it.readByteArray() } }
-        try { model.scriptAudio.import(file.name, bytes) }
+        val knownSize = runCatching { withContext(Dispatchers.IO) { file.size() } }.getOrNull()
+        try { model.scriptAudio.import(file.name, knownSize = knownSize) { file.source().buffered() } }
         catch (error: CancellationException) { throw error }
         catch (_: Exception) { /* The library presents its own localized operation feedback. */ }
     }
@@ -153,24 +217,124 @@ internal class WorkbenchViewModel(
     }
 
     fun importRobotFirmware() = launchFileAction("select firmware package") {
+        // Firmware package selection inspects the archive locally; actual installation is
+        // independently guarded by RobotFirmwareController's connection & manifest checks (R2-ARCH-8).
         val file = FileKit.openFilePicker(FileKitType.File("tar")) ?: return@launchFileAction
+        transition?.join()
         model.robotFirmware.selectPackage(file.name, { file.size() }) { file.source().buffered() }
     }
 
     fun uploadRobotFile(directory: String) = launchFileAction("select robot upload") {
-        val file = FileKit.openFilePicker(FileKitType.File()) ?: return@launchFileAction
-        model.robotFiles.upload(directory, file.name) {
-            file.source().buffered()
+        uploadRobotFileWithPicker(directory) { FileKit.openFilePicker(FileKitType.File()) }
+    }
+
+    internal suspend fun uploadRobotFileWithPicker(
+        directory: String,
+        pickFile: suspend () -> PlatformFile?,
+    ) {
+        val originRevision = model.currentConnectionRevision
+        val originVerifiedMac = model.currentVerifiedRobotMac
+        val file = pickFile() ?: return
+        // Stage a managed temporary copy immediately while the picker's read permission is active
+        // so an Android ON_STOP background transition during picking cannot lose the file (R2-ARCH-8).
+        val stageDir = PlatformFile(FileKit.cacheDir, "robot-uploads").apply { createDirectories() }
+        val staged = PlatformFile(stageDir, "${Uuid.random()}-${file.name.replace('/', '_')}")
+        var handedOff = false
+        try {
+            withContext(Dispatchers.IO) { file.copyTo(staged) }
+            transition?.join()
+            val sameSession = model.state.value.connected && model.currentConnectionRevision == originRevision
+            val sameVerifiedRobot = model.state.value.connected &&
+                originVerifiedMac != null && model.currentVerifiedRobotMac == originVerifiedMac
+            if (sameSession || sameVerifiedRobot) {
+                handedOff = true
+                val outcome = model.robotFiles.uploadSuspending(
+                    directory = directory,
+                    name = file.name,
+                    expectedConnectionRevision = originRevision,
+                    expectedVerifiedMac = originVerifiedMac,
+                    onFinished = {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            runCatching { staged.delete(mustExist = false) }
+                        }
+                    },
+                ) { staged.source().buffered() }
+                if (outcome == RobotFileUploadResult.BUSY) {
+                    if (originVerifiedMac != null) {
+                        val previous = pendingUpload
+                        pendingUpload = PendingRobotUpload(originVerifiedMac, directory, file.name, staged)
+                        if (previous != null) {
+                            withContext(NonCancellable + Dispatchers.IO) {
+                                runCatching { previous.stagedFile.delete(mustExist = false) }
+                            }
+                        }
+                    } else {
+                        handedOff = false
+                    }
+                }
+            } else if (originVerifiedMac != null && !model.state.value.connected) {
+                // Robot paused while picker was open: preserve staged file ONLY when bound to a
+                // freshly observed hardware MAC so same-IP replacement robots never receive it (R4-ARCH P1).
+                val previous = pendingUpload
+                pendingUpload = PendingRobotUpload(originVerifiedMac, directory, file.name, staged)
+                handedOff = true
+                if (previous != null) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { previous.stagedFile.delete(mustExist = false) }
+                    }
+                }
+            } else {
+                throw HostFileFailure(uiText(Res.string.robot_is_not_connected), IllegalStateException("target robot changed during file pick"))
+            }
+        } finally {
+            if (!handedOff) {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { staged.delete(mustExist = false) }
+                }
+            }
         }
     }
 
     fun downloadRobotFile(entry: RobotFileEntry) = launchFileAction("select robot download") {
-        val file = FileKit.openFileSaver(
-            suggestedName = entry.name,
-            defaultExtension = entry.name.substringAfterLast('.', "").ifBlank { null },
-        ) ?: return@launchFileAction
-        model.robotFiles.download(entry) {
-            file.sink().buffered()
+        downloadRobotFileWithSaver(entry) { suggestedName, extension ->
+            FileKit.openFileSaver(suggestedName = suggestedName, defaultExtension = extension)
+        }
+    }
+
+    internal suspend fun downloadRobotFileWithSaver(
+        entry: RobotFileEntry,
+        openSaver: suspend (suggestedName: String, extension: String?) -> PlatformFile?,
+    ) {
+        // Download to app cache while the robot session is still active so opening a full-screen
+        // system saver on mobile (which can trigger ON_STOP) cannot interrupt the robot transfer,
+        // and clean up the temporary cache unconditionally across all failure/cancel paths (R2-ARCH-11).
+        val directory = PlatformFile(FileKit.cacheDir, "robot-files").apply { createDirectories() }
+        val extension = entry.name.substringAfterLast('.', "").takeIf {
+            it.isNotBlank() && it.length <= 12 && it.all(Char::isLetterOrDigit)
+        }
+        val temporary = PlatformFile(directory, "${Uuid.random()}${extension?.let { ".$it" }.orEmpty()}")
+        try {
+            val transferred = model.robotFiles.downloadToCache(entry) { temporary.sink().buffered() }
+            if (!transferred) return
+            val destination = openSaver(entry.name, extension)
+            if (destination == null) {
+                model.robotFiles.cancelPendingDownload()
+                return
+            }
+            withContext(Dispatchers.IO) { temporary.copyTo(destination) }
+            model.robotFiles.completeDownloaded(entry)
+        } catch (error: CancellationException) {
+            model.robotFiles.cancelPendingDownload()
+            throw error
+        } catch (error: Exception) {
+            val feedback = (error as? HostFileFailure)?.feedback
+                ?: uiText(Res.string.host_file_failed_value, error.message ?: error::class.simpleName.orEmpty())
+            model.robotFiles.failPendingDownload(feedback)
+            throw error
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { temporary.delete(mustExist = false) }
+            }
         }
     }
 
@@ -180,18 +344,27 @@ internal class WorkbenchViewModel(
             it.isNotBlank() && it.length <= 12 && it.all(Char::isLetterOrDigit)
         }
         val temporary = PlatformFile(directory, "${Uuid.random()}${extension?.let { ".$it" }.orEmpty()}")
-        model.robotFiles.open(entry, { temporary.sink().buffered() }) {
-            viewModelScope.launch {
-                try {
-                    FileKit.openFileWithDefaultApplication(temporary)
-                    clearFileError()
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    workbenchLogger.warn(error) { "No application could open ${entry.name}" }
-                    updateHostError(uiText(Res.string.no_application_can_open_this_file))
-                }
-            }
+        val transferred = try {
+            model.robotFiles.downloadToCache(entry) { temporary.sink().buffered() }
+        } catch (error: CancellationException) {
+            withContext(NonCancellable + Dispatchers.IO) { runCatching { temporary.delete(mustExist = false) } }
+            throw error
+        }
+        if (!transferred) {
+            withContext(NonCancellable + Dispatchers.IO) { runCatching { temporary.delete(mustExist = false) } }
+            return@launchFileAction
+        }
+        try {
+            FileKit.openFileWithDefaultApplication(temporary)
+            model.robotFiles.cancelPendingDownload()
+            clearFileError()
+        } catch (error: CancellationException) {
+            model.robotFiles.cancelPendingDownload()
+            throw error
+        } catch (error: Exception) {
+            model.robotFiles.cancelPendingDownload()
+            workbenchLogger.warn(error) { "No application could open ${entry.name}" }
+            updateHostError(uiText(Res.string.no_application_can_open_this_file))
         }
     }
 
@@ -207,8 +380,13 @@ internal class WorkbenchViewModel(
         file.file.copyTo(destination)
     }
 
+    fun setWindowActive(active: Boolean) {
+        model.setWindowActive(active)
+    }
+
     fun pauseConnection() {
         foreground = false
+        model.setWindowActive(false)
         model.setForeground(false)
         val previous = transition
         transition = viewModelScope.launch {
@@ -234,9 +412,25 @@ internal class WorkbenchViewModel(
         if (!closed.compareAndSet(expectedValue = false, newValue = true)) return
         viewModelScope.cancel()
         transition?.cancel()
+        val staged = pendingUpload
+        pendingUpload = null
+        // Release robot sockets and platform resources immediately without waiting on chat I/O (R2-AGENT-9).
+        val completed = AtomicBoolean(false)
+        val finishOnce = { if (completed.compareAndSet(expectedValue = false, newValue = true)) onComplete() }
+        val shutdownGuard = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        if (staged != null) {
+            shutdownGuard.launch(Dispatchers.IO) { runCatching { staged.stagedFile.delete(mustExist = false) } }
+        }
+        val timeoutJob = shutdownGuard.launch {
+            delay(3_000)
+            finishOnce()
+            shutdownGuard.cancel()
+        }
         model.chat.closeWhenSettled {
             storage.close()
-            onComplete()
+            timeoutJob.cancel()
+            finishOnce()
+            shutdownGuard.cancel()
         }
         model.close()
         releasePlatformResources()
@@ -249,6 +443,7 @@ internal class WorkbenchViewModel(
     private fun documentOperation(name: String, action: suspend () -> Unit) {
         if (document.value.busy || fileAction?.isActive == true) return
         document.value = document.value.copy(busy = true)
+        fileActionBusy.value = true
         fileAction = viewModelScope.launch {
             try {
                 action()
@@ -260,12 +455,14 @@ internal class WorkbenchViewModel(
                 updateHostError((error as? HostFileFailure)?.feedback ?: uiText(Res.string.host_file_failed_value, error.message ?: error::class.simpleName.orEmpty()))
             } finally {
                 document.value = document.value.copy(busy = false)
+                fileActionBusy.value = false
             }
         }
     }
 
     private fun launchFileAction(name: String, action: suspend () -> Unit) {
         if (fileAction?.isActive == true) return
+        fileActionBusy.value = true
         fileAction = viewModelScope.launch {
             try {
                 action()
@@ -275,6 +472,8 @@ internal class WorkbenchViewModel(
             } catch (error: Exception) {
                 workbenchLogger.error(error) { "Could not $name" }
                 updateHostError((error as? HostFileFailure)?.feedback ?: uiText(Res.string.host_file_failed_value, error.message ?: error::class.simpleName.orEmpty()))
+            } finally {
+                fileActionBusy.value = false
             }
         }
     }

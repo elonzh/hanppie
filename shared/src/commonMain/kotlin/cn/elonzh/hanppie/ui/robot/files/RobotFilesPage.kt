@@ -28,6 +28,7 @@ import cn.elonzh.hanppie.robot.files.RobotFilePath
 import cn.elonzh.hanppie.ui.app.ConsoleController
 import cn.elonzh.hanppie.ui.design.DesktopListScrollbar
 import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
+import cn.elonzh.hanppie.ui.design.HanppieTheme
 import cn.elonzh.hanppie.ui.design.WorkbenchDialog
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
@@ -171,7 +172,7 @@ internal fun RobotFilesPage(
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         state.error?.let { Text(it.resolve(), fontSize = 13.sp, color = MiuixTheme.colorScheme.error,
                             modifier = Modifier.fillMaxWidth().heightIn(max = 80.dp).verticalScroll(rememberScrollState()).testTag("robot-files-error")) }
-                        state.message?.let { Text(it.resolve(), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary,
+                        state.message?.let { Text(it.resolve(), fontSize = 13.sp, color = cn.elonzh.hanppie.ui.design.HanppieTheme.colors.accentText,
                             modifier = Modifier.testTag("robot-files-message")) }
                         Text(tr(Res.string.ftp_data_boundary), color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
@@ -251,7 +252,7 @@ private fun RobotFileRow(entry: RobotFileEntry, selected: Boolean, busy: Boolean
             Text(fileMetadata(entry), fontSize = 11.sp, color = colors.onSurfaceVariantSummary, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
             if (entry.isProtected) Text(tr(Res.string.reserved_lab_slot), fontSize = 11.sp,
-                color = colors.primary, fontWeight = FontWeight.SemiBold)
+                color = HanppieTheme.colors.accentText, fontWeight = FontWeight.SemiBold)
         }
     }
 }

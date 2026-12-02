@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -158,12 +159,28 @@ fun AndroidWorkbench(autoConnectOnStart: Boolean = true) {
     var confirmExit by remember { mutableStateOf(false) }
     val state by holder.model.state.collectAsState()
     BackHandler(enabled = holder.document.value.dirty || state.connected || state.busy) { confirmExit = true }
+    val windowInfo = LocalWindowInfo.current
+    var resumed by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    LaunchedEffect(holder, resumed, windowInfo.isWindowFocused) {
+        holder.setWindowActive(resumed && windowInfo.isWindowFocused)
+    }
     DisposableEffect(owner, holder) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && (context as? Activity)?.isChangingConfigurations != true) {
-                holder.pauseConnection()
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    resumed = false
+                    holder.setWindowActive(false)
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    resumed = true
+                    holder.setWindowActive(windowInfo.isWindowFocused)
+                }
+                Lifecycle.Event.ON_STOP -> if ((context as? Activity)?.isChangingConfigurations != true) {
+                    holder.pauseConnection()
+                }
+                Lifecycle.Event.ON_START -> holder.resumeConnection()
+                else -> Unit
             }
-            if (event == Lifecycle.Event.ON_START) holder.resumeConnection()
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
