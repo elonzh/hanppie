@@ -299,7 +299,9 @@ class AppSession(private val target: RobotTarget,
     private var socket: RobotDatagram? = null
     private val receiverScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var receiver: Job? = null
-    private val videoDispatch = Channel<ByteArray>(capacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    // Channel 2 carries ~1 KB H.264 Annex-B UDP fragments; a single IDR frame bursts dozens of packets.
+    private val videoDispatch = Channel<ByteArray>(capacity = VIDEO_DISPATCH_CAPACITY)
+    private val videoDiscontinuityMarker = ByteArray(0)
     private val audioDispatch = Channel<ByteArray>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val frameDispatch = Channel<DussFrame>(capacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     @Volatile private var mode = Protocol.MODE_NORMAL
@@ -464,6 +466,7 @@ class AppSession(private val target: RobotTarget,
     }
     fun stopTracking() = txLock.withLock { objectTracking.stop() }
     @Volatile var onVideo: ((ByteArray) -> Unit)? = null
+    @Volatile var onVideoDiscontinuity: (() -> Unit)? = null
     @Volatile var onAudio: ((ByteArray) -> Unit)? = null
 
     suspend fun enterRemote() = withContext(Dispatchers.IO) {
@@ -714,6 +717,8 @@ class AppSession(private val target: RobotTarget,
     override val connected: Boolean get() = active.load()
 
     companion object {
+        internal const val VIDEO_DISPATCH_CAPACITY = 512
+
         suspend fun discover(timeoutMillis: Long = 3000, localIp: String = "0.0.0.0", network: RobotTransport = RobotTransport.Default): List<DiscoveredRobot> =
             withContext(Dispatchers.IO) {
                 require(timeoutMillis in 1..30000)
@@ -1159,10 +1164,23 @@ class AppSession(private val target: RobotTarget,
         return true
     }
 
+    private fun enqueueVideoChunk(payload: ByteArray) {
+        if (videoDispatch.trySend(payload).isSuccess || !active.load()) return
+        // Raw H.264 UDP fragments cannot be silently dropped mid-NALU: flush stale chunks
+        // and signal a discontinuity so downstream decoders reset and wait for the next IDR.
+        while (videoDispatch.tryReceive().isSuccess) {}
+        videoDispatch.trySend(videoDiscontinuityMarker)
+        videoDispatch.trySend(payload)
+    }
+
     private fun startCallbackDispatchers() {
         receiverScope.launch(Dispatchers.Default) {
             for (payload in videoDispatch) {
-                runCatching { onVideo?.invoke(payload) }
+                if (payload === videoDiscontinuityMarker) {
+                    runCatching { onVideoDiscontinuity?.invoke() }
+                } else {
+                    runCatching { onVideo?.invoke(payload) }
+                }
             }
         }
         receiverScope.launch(Dispatchers.Default) {
@@ -1196,7 +1214,7 @@ class AppSession(private val target: RobotTarget,
                         val channel = data.u8(6)
                         if (channel == 2 && data.size > 20) {
                             lastReceivedNanos = robotNanoTime()
-                            videoDispatch.trySend(data.copyOfRange(20, data.size))
+                            enqueueVideoChunk(data.copyOfRange(20, data.size))
                         } else {
                         val payloadSpan = if (channel == 1 || channel == 4) {
                             val dussLen = if (data.size >= 34) data.u16(32) else 0

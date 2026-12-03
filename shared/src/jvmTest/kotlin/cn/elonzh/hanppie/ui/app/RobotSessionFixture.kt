@@ -181,6 +181,7 @@ internal class RobotSessionFixture : RobotSession {
     override fun stopTracking() {}
     override val cameraYaw: Double? = null
     override var onVideo: ((ByteArray) -> Unit)? = null
+    override var onVideoDiscontinuity: (() -> Unit)? = null
     override var onAudio: ((ByteArray) -> Unit)? = null
     override val lab: RobotLabSession = object : RobotLabSession {
         override fun invalidateMode() { labUiState.value = cn.elonzh.hanppie.robot.lab.ui.LabUiState() }

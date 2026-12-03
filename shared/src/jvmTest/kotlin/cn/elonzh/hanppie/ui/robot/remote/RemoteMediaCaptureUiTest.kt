@@ -28,7 +28,7 @@ class RemoteMediaCaptureUiTest {
         model.remoteEnabled.value = true
         val controller = object : ConsoleController by model {
             override fun startMedia(audio: Boolean) = Unit
-            override fun stopMedia() { model.videoSink = null; model.audioSink = null }
+            override fun stopMedia() { model.videoSink = null; model.videoDiscontinuitySink = null; model.audioSink = null }
         }
         val media = RemoteMediaController()
         val packets = encoded.readBytes()

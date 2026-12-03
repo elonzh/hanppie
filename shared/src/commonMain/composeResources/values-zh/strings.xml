@@ -1551,7 +1551,7 @@
     <string name="display_settings_summary">画面适配、叠加信息与准星校准</string>
     <string name="display_framing">画面适配</string>
     <string name="display_fit">显示完整画面</string>
-    <string name="display_fill">填满窗口（裁剪边缘）</string>
+    <string name="display_fill">全屏铺满（裁剪边缘）</string>
     <string name="display_reticle">准星类型</string>
     <string name="display_cross">十字准星</string>
     <string name="display_round">圆形准星</string>

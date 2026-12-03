@@ -1551,7 +1551,7 @@
     <string name="display_settings_summary">Framing, control overlays and sight calibration</string>
     <string name="display_framing">Picture framing</string>
     <string name="display_fit">Show full picture</string>
-    <string name="display_fill">Fill window (crop edges)</string>
+    <string name="display_fill">Fill screen (crop edges)</string>
     <string name="display_reticle">Reticle style</string>
     <string name="display_cross">Cross</string>
     <string name="display_round">Round</string>

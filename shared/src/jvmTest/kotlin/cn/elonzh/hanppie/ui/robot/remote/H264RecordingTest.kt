@@ -17,5 +17,6 @@ class H264RecordingTest {
         assertContentEquals(idr, stripped)
         assertTrue(stripped.hasNalType(5))
         assertFalse(stripped.hasNalType(7))
+        assertTrue(byteArrayOf(0, 0, 1, 0x65).hasNalType(5))
     }
 }

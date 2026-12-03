@@ -2,10 +2,11 @@ package cn.elonzh.hanppie.ui.robot.remote
 
 internal fun ByteArray.hasNalType(expected: Int): Boolean {
     var index = 0
-    while (index + 4 < size) {
+    while (index + 3 < size) {
         val start = when {
             this[index] == 0.toByte() && this[index + 1] == 0.toByte() && this[index + 2] == 1.toByte() -> index + 3
-            this[index] == 0.toByte() && this[index + 1] == 0.toByte() && this[index + 2] == 0.toByte() && this[index + 3] == 1.toByte() -> index + 4
+            index + 4 < size && this[index] == 0.toByte() && this[index + 1] == 0.toByte() &&
+                this[index + 2] == 0.toByte() && this[index + 3] == 1.toByte() -> index + 4
             else -> { index++; continue }
         }
         if ((this[start].toInt() and 31) == expected) return true

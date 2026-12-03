@@ -29,12 +29,14 @@ internal class DesktopMedia(
 ) : AutoCloseable {
     private val active = AtomicBoolean(true)
     private val threads = java.util.concurrent.CopyOnWriteArrayList<Thread>()
-    private val videoQueue = ArrayBlockingQueue<ByteArray>(256)
+    private val videoQueue = ArrayBlockingQueue<ByteArray>(512)
     private val audioQueue = ArrayBlockingQueue<ByteArray>(64)
     private val processes = java.util.concurrent.CopyOnWriteArrayList<Process>()
+    private val health = DecodedFrameHealth()
     @Volatile private var line: SourceDataLine? = null
     val running: Boolean get() = active.get() && processes.all { it.isAlive }
     fun video(bytes: ByteArray) { if (active.get() && !videoQueue.offer(bytes)) fail(tr(Res.string.video_queue_overflow_restart_video)) }
+    fun noteDiscontinuity() { health.markDiscontinuity() }
     fun audio(bytes: ByteArray) { if (active.get() && !audioQueue.offer(bytes)) fail(tr(Res.string.audio_queue_overflow_restart_listening)) }
 
     init {
@@ -43,7 +45,6 @@ internal class DesktopMedia(
                 val scale = "scale=${resolution.width}:${resolution.height}"
                 val frameSize = resolution.width * resolution.height * 4
                 val frameHealth = ArrayBlockingQueue<Boolean>(256)
-                val health = DecodedFrameHealth()
                 val video = launch(executable, listOf("-probesize","32","-analyzeduration","0","-flags","low_delay","-fflags","+discardcorrupt","-err_detect","explode",
                     "-threads","1","-f","h264","-i","pipe:0","-an","-vf","$scale,showinfo","-fps_mode","passthrough",
                     "-pix_fmt","bgra","-enc_time_base","filter","-f","rawvideo","pipe:1"), diagnostics = { message ->
@@ -265,7 +266,10 @@ private fun desktopMediaPath(folder: String, extension: String): Path {
 internal class DecodedFrameHealth {
     private var referencesDamaged = true
     private var frameError = false
-    fun accept(line: String): Boolean? {
+    @Synchronized fun markDiscontinuity() {
+        referencesDamaged = true
+    }
+    @Synchronized fun accept(line: String): Boolean? {
         val message = line.lowercase()
         val decoderMessage = "[h264 @" in message || "[dec:h264 @" in message
         if (decoderMessage && ("error" in message || "corrupt" in message || "concealing" in message ||

@@ -89,6 +89,9 @@ private class PlatformRobotSession(
     override var onVideo: ((ByteArray) -> Unit)?
         get() = app.onVideo
         set(value) { app.onVideo = value }
+    override var onVideoDiscontinuity: (() -> Unit)?
+        get() = app.onVideoDiscontinuity
+        set(value) { app.onVideoDiscontinuity = value }
     override var onAudio: ((ByteArray) -> Unit)?
         get() = app.onAudio
         set(value) { app.onAudio = value }

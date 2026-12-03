@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import cn.elonzh.hanppie.resources.*
-import cn.elonzh.hanppie.robot.media.AnnexB
+import cn.elonzh.hanppie.robot.media.H264FrameAssembler
 import cn.elonzh.hanppie.robot.media.VideoResolution
 import cn.elonzh.hanppie.ui.app.ConsoleController
 import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
@@ -61,12 +61,13 @@ internal class RobotDecoder(
     private val resolution: VideoResolution = VideoResolution.R720P,
 ) : AutoCloseable {
     val videoFrameAt = MutableStateFlow<TimeMark?>(null)
-    private val videoQueue = ArrayBlockingQueue<ByteArray>(256)
+    private val videoQueue = ArrayBlockingQueue<ByteArray>(512)
     private val audioQueue = ArrayBlockingQueue<ByteArray>(64)
     private val active = AtomicBoolean(true)
     private val discontinuity = AtomicBoolean(false)
     private val recorder = AtomicReference<AndroidVideoRecorder?>(null)
-    fun video(bytes: ByteArray) { if (!videoQueue.offer(bytes)) { videoQueue.clear(); discontinuity.set(true) } }
+    fun video(bytes: ByteArray) { if (!videoQueue.offer(bytes)) resetStream() }
+    fun resetStream() { videoQueue.clear(); discontinuity.set(true) }
     fun audio(bytes: ByteArray) { if (audio && !audioQueue.offer(bytes)) { audioQueue.poll(); audioQueue.offer(bytes) } }
     @Synchronized fun startRecording(context: Context) {
         check(recorder.get() == null) { tr(Res.string.recording_already_running) }
@@ -74,37 +75,60 @@ internal class RobotDecoder(
         recorder.set(next)
     }
     @Synchronized fun stopRecording(): String? = recorder.getAndSet(null)?.finish()
+    private fun drainVideoOutput(decoder: MediaCodec, info: MediaCodec.BufferInfo) {
+        var output = decoder.dequeueOutputBuffer(info, 0)
+        while (output >= 0) {
+            val frameAt = if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && surface.isValid) {
+                TimeSource.Monotonic.markNow()
+            } else null
+            decoder.releaseOutputBuffer(output, frameAt != null)
+            // Surface render callbacks can arrive late or be omitted by MediaCodec.
+            if (frameAt != null) videoFrameAt.value = frameAt
+            output = decoder.dequeueOutputBuffer(info, 0)
+        }
+    }
     private val videoThread = Thread({
         var codec: MediaCodec? = null
         try {
-            val parser = AnnexB(); val units = cn.elonzh.hanppie.robot.media.H264AccessUnits()
-            var sps: ByteArray? = null; var pps: ByteArray? = null
+            val assembler = H264FrameAssembler()
             var stamp = 0L
             val info = MediaCodec.BufferInfo()
             while (active.get()) {
-                if (discontinuity.getAndSet(false)) { parser.reset(); units.reset(); codec?.stop(); codec?.release(); codec = null; sps = null; pps = null }
+                if (discontinuity.getAndSet(false)) {
+                    assembler.reset()
+                    codec?.let { activeCodec ->
+                        runCatching { activeCodec.flush() }.onFailure {
+                            runCatching { activeCodec.stop() }
+                            activeCodec.release()
+                            codec = null
+                        }
+                    }
+                }
                 val chunk = videoQueue.poll(30, TimeUnit.MILLISECONDS)
-                if (chunk != null) for (nal in parser.accept(chunk)) {
-                    val start = if (nal[2] == 1.toByte()) 3 else 4
-                    if (nal.size <= start) continue
-                    val type = nal[start].toInt() and 31
-                    if (type == 7) sps = nal
-                    if (type == 8) pps = nal
-                    if (codec == null && sps != null && pps != null) {
+                if (chunk == null) {
+                    codec?.let { drainVideoOutput(it, info) }
+                    continue
+                }
+                for (frame in assembler.accept(chunk)) {
+                    val decoder = if (codec == null || frame.configChanged) {
+                        codec?.let { previous ->
+                            runCatching { previous.stop() }
+                            previous.release()
+                            codec = null
+                        }
                         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, resolution.width, resolution.height)
-                        format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
-                        format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+                        format.setByteBuffer("csd-0", ByteBuffer.wrap(frame.sps))
+                        format.setByteBuffer("csd-1", ByteBuffer.wrap(frame.pps))
                         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2_000_000)
                         // Assign codec before configure/start so finally always releases on partial failure (R2-ARCH-13).
                         val created = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
                         codec = created
                         created.configure(format, surface, null, 0)
                         created.start()
-                    }
-                    val frame = units.accept(nal) ?: continue
-                    val decoder = codec ?: continue
+                        created
+                    } else codec
                     recorder.get()?.let { activeRecorder ->
-                        runCatching { activeRecorder.frame(frame, sps, pps, System.nanoTime() / 1_000) }.onFailure { error ->
+                        runCatching { activeRecorder.frame(frame.bytes, frame.sps, frame.pps, System.nanoTime() / 1_000) }.onFailure { error ->
                             if (recorder.compareAndSet(activeRecorder, null)) {
                                 runCatching { activeRecorder.discard() }
                                 onRecordingStopped()
@@ -114,23 +138,23 @@ internal class RobotDecoder(
                             }
                         }
                     }
-                    val index = decoder.dequeueInputBuffer(10000)
+                    var index = -1
+                    for (attempt in 0 until 5) {
+                        drainVideoOutput(decoder, info)
+                        index = decoder.dequeueInputBuffer(10_000)
+                        if (index >= 0 || !active.get() || discontinuity.get()) break
+                    }
+                    if (!active.get() || discontinuity.get()) break
                     if (index >= 0) {
                         val buffer = requireNotNull(decoder.getInputBuffer(index)); buffer.clear()
-                        check(frame.size <= buffer.remaining()) { tr(Res.string.video_frame_exceeds_decoder_buffer) }
-                        buffer.put(frame)
-                        decoder.queueInputBuffer(index, 0, frame.size, stamp, 0)
+                        check(frame.bytes.size <= buffer.remaining()) { tr(Res.string.video_frame_exceeds_decoder_buffer) }
+                        buffer.put(frame.bytes)
+                        decoder.queueInputBuffer(index, 0, frame.bytes.size, stamp, 0)
                         stamp += 33333
-                    } else { discontinuity.set(true); break }
-                    var output = decoder.dequeueOutputBuffer(info, 0)
-                    while (output >= 0) {
-                        val frameAt = if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && surface.isValid) {
-                            TimeSource.Monotonic.markNow()
-                        } else null
-                        decoder.releaseOutputBuffer(output, frameAt != null)
-                        // Surface render callbacks can arrive late or be omitted by MediaCodec.
-                        if (frameAt != null) videoFrameAt.value = frameAt
-                        output = decoder.dequeueOutputBuffer(info, 0)
+                        drainVideoOutput(decoder, info)
+                    } else {
+                        discontinuity.set(true)
+                        break
                     }
                 }
             }
@@ -604,7 +628,12 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
             }
         }
         decoder = activeDecoder
-        if (activeDecoder != null) { model.videoSink = activeDecoder::video; model.audioSink = activeDecoder::audio; model.startMedia(sound) }
+        if (activeDecoder != null) {
+            model.videoSink = activeDecoder::video
+            model.videoDiscontinuitySink = activeDecoder::resetStream
+            model.audioSink = activeDecoder::audio
+            model.startMedia(sound)
+        }
         onDispose {
             decoderActive.set(false)
             frameObserver?.cancel()

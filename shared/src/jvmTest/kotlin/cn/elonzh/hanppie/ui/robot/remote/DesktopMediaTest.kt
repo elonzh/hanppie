@@ -31,6 +31,9 @@ class DesktopMediaTest {
         assertEquals(true, health.accept("[Parsed_showinfo_1] n: 45 pts: 1800000 iskey:0 type:I"),
             "An intra picture can restore display even when the encoder does not flag it as an IDR")
         assertEquals(true, frame(false))
+        health.markDiscontinuity()
+        assertEquals(false, frame(false), "Discontinuity must suppress dependent P-frames")
+        assertEquals(true, frame(true), "Clean keyframe restores display after discontinuity")
     }
 
     @Test fun opusPagesHaveValidHeadersLacingAndChecksum() {

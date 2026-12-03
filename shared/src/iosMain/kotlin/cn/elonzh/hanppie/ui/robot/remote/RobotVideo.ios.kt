@@ -95,9 +95,14 @@ import top.yukonga.miuix.kmp.basic.Text
                     controls.videoReady(true)
                 }
             } }, { error -> scope.launch { if (active) { playing = false; controls.videoFailed(cn.elonzh.hanppie.ui.i18n.uiText(Res.string.media_video_failed)) } } })
-            val parser = cn.elonzh.hanppie.robot.media.AnnexB()
-            val units = cn.elonzh.hanppie.robot.media.H264AccessUnits()
-            model.videoSink = { bytes -> parser.accept(bytes).forEach { nal -> units.accept(nal)?.let { platform.videoPacket(it.toPlatformData()) } } }
+            val assembler = cn.elonzh.hanppie.robot.media.H264FrameAssembler()
+            model.videoDiscontinuitySink = { assembler.reset() }
+            model.videoSink = { bytes ->
+                assembler.accept(bytes).forEach { frame ->
+                    val packet = if (frame.keyFrame) frame.withParameterSets() else frame.bytes
+                    platform.videoPacket(packet.toPlatformData())
+                }
+            }
             model.audioSink = if (sound) { bytes -> platform.audioPacket(bytes.toPlatformData()) } else null
             model.startMedia(sound)
         }

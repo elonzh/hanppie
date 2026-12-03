@@ -174,6 +174,7 @@ import kotlinx.coroutines.withContext
                 if (decoderActive.get()) {
                     media = started
                     model.videoSink = started::video
+                    model.videoDiscontinuitySink = started::noteDiscontinuity
                     model.startMedia(sound)
                     true
                 } else false

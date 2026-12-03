@@ -481,11 +481,15 @@ internal class ConsoleModel(
     private val selectedGel: Boolean get() = challenge.value.firing?.let { it == cn.elonzh.hanppie.robot.challenge.ChallengeFiring.GEL } ?: gelSelected.value
     override fun fireSelected() { if (selectedGel) fireGel() else fire() }
     private val videoConsumer = AtomicReference<((ByteArray) -> Unit)?>(null)
+    private val videoDiscontinuityConsumer = AtomicReference<(() -> Unit)?>(null)
     private val audioConsumer = AtomicReference<((ByteArray) -> Unit)?>(null)
     override val videoFrames = cn.elonzh.hanppie.ui.robot.remote.VideoFrameCache()
     override var videoSink: ((ByteArray) -> Unit)?
         get() = videoConsumer.load()
         set(value) = videoConsumer.store(value)
+    override var videoDiscontinuitySink: (() -> Unit)?
+        get() = videoDiscontinuityConsumer.load()
+        set(value) = videoDiscontinuityConsumer.store(value)
     override var audioSink: ((ByteArray) -> Unit)?
         get() = audioConsumer.load()
         set(value) = audioConsumer.store(value)
@@ -668,7 +672,7 @@ internal class ConsoleModel(
         }
     }
     override fun stopMedia() {
-        videoSink = null; audioSink = null
+        videoSink = null; videoDiscontinuitySink = null; audioSink = null
         session.load()?.let { if (mediaRequests.trySend(MediaRequest(it, false, false)).isFailure) log(tr(Res.string.media_stop_queue_is_full)) }
     }
     override fun setRemoteLed(color: RobotLedColor?) {
@@ -1281,6 +1285,11 @@ internal class ConsoleModel(
         candidate.onVideo = { bytes ->
             if (!lostFlag.load() && isCurrentSlot(candidate, revision, allowConnecting = false)) {
                 videoConsumer.load()?.invoke(bytes)
+            }
+        }
+        candidate.onVideoDiscontinuity = {
+            if (!lostFlag.load() && isCurrentSlot(candidate, revision, allowConnecting = false)) {
+                videoDiscontinuityConsumer.load()?.invoke()
             }
         }
         candidate.onAudio = { bytes ->

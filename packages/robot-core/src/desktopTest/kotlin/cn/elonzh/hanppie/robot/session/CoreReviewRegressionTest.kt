@@ -265,4 +265,105 @@ class CoreReviewRegressionTest {
             worker.join(1_000)
         }
     }
+
+    @Test
+    fun videoChannelPreservesIdrUdpBurstAndSignalsDiscontinuityOnConsumerStall(): Unit = runBlocking {
+        val socket = DatagramSocket(0, InetAddress.getLoopbackAddress()).apply { soTimeout = 30 }
+        val running = AtomicBoolean(true)
+        val clientAddress = CompletableDeferred<java.net.SocketAddress>()
+        val activeSession = CompletableDeferred<Int>()
+        val controlCount = AtomicInteger(0)
+        val worker = thread(isDaemon = true) {
+            while (running.get()) try {
+                val packet = DatagramPacket(ByteArray(65535), 65535)
+                socket.receive(packet)
+                val bytes = packet.data.copyOf(packet.length)
+                if (bytes.size >= 12) {
+                    clientAddress.complete(packet.socketAddress)
+                    activeSession.complete(bytes.u16(2))
+                    if (bytes.u8(6) == 4) controlCount.incrementAndGet()
+                }
+                socket.send(DatagramPacket(bytes, bytes.size, packet.socketAddress))
+            } catch (_: SocketTimeoutException) {
+            } catch (_: SocketException) {
+                break
+            }
+        }
+        fun videoPacket(sessionId: Int, index: Int): ByteArray {
+            val payload = ByteArray(1024) { ((index + it) and 0xff).toByte() }
+            payload[0] = (index ushr 8).toByte()
+            payload[1] = (index and 0xff).toByte()
+            val total = 20 + payload.size
+            return ByteArray(total).apply {
+                this[0] = total.toByte()
+                this[1] = (0x80 or ((total ushr 8) and 0x0f)).toByte()
+                put16(2, sessionId)
+                this[6] = 2
+                this[7] = (0 until 7).fold(0) { acc, i -> acc xor u8(i) }.toByte()
+                payload.copyInto(this, 20)
+            }
+        }
+        val unblockOverflow = CompletableDeferred<Unit>()
+        try {
+            AppSession(RobotTarget("127.0.0.1", "12345678", localPort = 0, remotePort = socket.localPort)).use { session ->
+                val received = java.util.concurrent.CopyOnWriteArrayList<Int>()
+                val discontinuities = AtomicInteger(0)
+                val stallEntered = CompletableDeferred<Unit>()
+                val stallEnabled = AtomicBoolean(false)
+                session.onVideo = { chunk ->
+                    val index = ((chunk[0].toInt() and 0xff) shl 8) or (chunk[1].toInt() and 0xff)
+                    received += index
+                    if (stallEnabled.compareAndSet(true, false)) {
+                        stallEntered.complete(Unit)
+                        runBlocking { withTimeoutOrNull(3_000) { unblockOverflow.await() } }
+                    }
+                }
+                session.onVideoDiscontinuity = { discontinuities.incrementAndGet() }
+
+                session.connect()
+                val peer = withTimeout(2_000) { clientAddress.await() }
+                val sessionId = withTimeout(2_000) { activeSession.await() }
+
+                // 1. A 64-packet IDR burst (~64 KB) must arrive completely intact with zero drops.
+                val burstCount = 64
+                repeat(burstCount) { idx ->
+                    val packet = videoPacket(sessionId, idx)
+                    socket.send(DatagramPacket(packet, packet.size, peer))
+                }
+                withTimeout(3_000) {
+                    while (received.size < burstCount) delay(10)
+                }
+                assertEquals((0 until burstCount).toList(), received.toList())
+                assertEquals(0, discontinuities.get(), "Normal IDR burst must not trigger discontinuity")
+
+                // 2. If a slow consumer overflows the 512-packet dispatch queue, the control ticker
+                // must keep running and a discontinuity must be signaled before post-overflow data.
+                received.clear()
+                stallEnabled.set(true)
+                val trigger = videoPacket(sessionId, 1000)
+                socket.send(DatagramPacket(trigger, trigger.size, peer))
+                withTimeout(2_000) { stallEntered.await() }
+
+                val controlsBefore = controlCount.get()
+                val overflowCount = AppSession.VIDEO_DISPATCH_CAPACITY + 40
+                repeat(overflowCount) { offset ->
+                    val packet = videoPacket(sessionId, 2000 + offset)
+                    socket.send(DatagramPacket(packet, packet.size, peer))
+                    if (offset % 64 == 0) delay(2)
+                }
+                delay(150)
+                assertTrue(controlCount.get() - controlsBefore >= 4, "Control ticker must remain live during video overflow")
+                unblockOverflow.complete(Unit)
+                withTimeout(3_000) {
+                    while (discontinuities.get() == 0) delay(10)
+                }
+                assertTrue(discontinuities.get() >= 1, "Overflowing videoDispatch must notify downstream of discontinuity")
+            }
+        } finally {
+            unblockOverflow.complete(Unit)
+            running.set(false)
+            socket.close()
+            worker.join(1_000)
+        }
+    }
 }

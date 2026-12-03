@@ -98,6 +98,7 @@ internal interface ConsoleController : AutoCloseable {
     val pushToTalk: cn.elonzh.hanppie.ui.robot.remote.PushToTalkController
     val videoFrames: cn.elonzh.hanppie.ui.robot.remote.VideoFrameCache
     var videoSink: ((ByteArray) -> Unit)?
+    var videoDiscontinuitySink: (() -> Unit)?
     var audioSink: ((ByteArray) -> Unit)?
 
     fun saveSettings()

@@ -97,6 +97,7 @@ interface RobotSession : AutoCloseable {
     fun stopTracking()
     val cameraYaw: Double?
     var onVideo: ((ByteArray) -> Unit)?
+    var onVideoDiscontinuity: (() -> Unit)?
     var onAudio: ((ByteArray) -> Unit)?
     val lab: RobotLabSession
     val labUi: cn.elonzh.hanppie.robot.lab.ui.RobotLabUiService
