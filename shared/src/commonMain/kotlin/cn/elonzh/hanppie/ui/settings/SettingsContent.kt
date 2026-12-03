@@ -90,6 +90,8 @@ import cn.elonzh.hanppie.resources.gimbal_sensitivity
 import cn.elonzh.hanppie.resources.insert_line_break
 import cn.elonzh.hanppie.resources.joystick_dead_zone
 import cn.elonzh.hanppie.resources.language
+import cn.elonzh.hanppie.resources.output_budget_label
+import cn.elonzh.hanppie.resources.invalid_output_budget
 import cn.elonzh.hanppie.resources.loading_model_catalog
 import cn.elonzh.hanppie.resources.meters_per_second
 import cn.elonzh.hanppie.resources.model_capability_image
@@ -281,9 +283,26 @@ internal fun ModelSettingsContent(model: ConsoleController) {
         model.settingsMessage.value = null
         model.modelSettings.value = config.copy(thinkingDepth = ThinkingDepth.valueOf(id))
     }
+    var invalidBudget by remember(config.provider, config.model) { mutableStateOf(false) }
+    TextField(
+        config.maxOutputTokens?.toString().orEmpty(),
+        { value ->
+            val budget = value.toIntOrNull()
+            invalidBudget = value.isNotEmpty() && (budget == null || budget <= 0)
+            if (!invalidBudget) {
+                model.settingsMessage.value = null
+                model.modelSettings.value = config.copy(maxOutputTokens = budget)
+            }
+        },
+        label = tr(Res.string.output_budget_label),
+        modifier = Modifier.fillMaxWidth().testTag("model-output-budget"),
+        enabled = !chat.running && !settingsBusy,
+        singleLine = true,
+    )
+    if (invalidBudget) Text(tr(Res.string.invalid_output_budget), color = MiuixTheme.colorScheme.error)
     // Model facts read as a short summary. Provider capability identifiers and per-stage test detail
     // are diagnostics: they belong in the log, not in front of the user.
-    ModelSummary(config.llModel)
+    ModelSummary(config.model, ModelCatalog.knownModel(config.provider, config.model))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(model::testModelSettings, Modifier.heightIn(min = 48.dp).testTag("model-test"),
             enabled = !modelTest.running && !chat.running && !settingsBusy && config.apiKey.isNotBlank()) {
@@ -545,18 +564,18 @@ private fun ModelOption(id: String, selected: Boolean, onSelect: () -> Unit) {
 
 /** The model as a user reads it: name, plain-language limits, and only meaningful capabilities. */
 @Composable
-private fun ModelSummary(model: LLModel) {
+private fun ModelSummary(id: String, model: LLModel?) {
     val facts = listOfNotNull(
-        model.contextLength?.let { length -> tr(Res.string.model_context_value, formatTokenCount(length)) },
-        model.maxOutputTokens?.let { tokens -> tr(Res.string.model_output_value, formatTokenCount(tokens)) },
+        model?.contextLength?.let { length -> tr(Res.string.model_context_value, formatTokenCount(length)) },
+        model?.maxOutputTokens?.let { tokens -> tr(Res.string.model_output_value, formatTokenCount(tokens)) },
     )
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(model.id, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(id, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         if (facts.isNotEmpty()) {
             Text(facts.joinToString(" · "), fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
-        val labels = model.capabilities.orEmpty().mapNotNull { capability -> capabilityLabel(capability.id) }.distinct()
+        val labels = model?.capabilities.orEmpty().mapNotNull { capability -> capabilityLabel(capability.id) }.distinct()
         if (labels.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 labels.forEach { label ->

@@ -64,7 +64,7 @@
     <string name="unknown">Unknown</string>
     <string name="test_model_configuration">Test connection</string>
     <string name="testing_model_configuration">Testing connection…</string>
-    <string name="model_test_complete">Connection OK</string>
+    <string name="model_test_complete">Model catalog and selected model verified</string>
     <string name="model_test_model_missing_value">The selected model is not visible in the catalog: %1$s</string>
     <string name="model_test_catalog_failed_value">Catalog check failed: %1$s</string>
     <string name="api_endpoint">API endpoint</string>
@@ -352,7 +352,7 @@
     <string name="first_token_value_run_value_ms">First token %1$s · Run %2$sms</string>
     <string name="enter_an_https_api_endpoint">Enter an HTTPS API endpoint</string>
     <string name="enter_a_model_and_api_key">Enter a model and API key</string>
-    <string name="message_too_long">Message too long</string>
+    <string name="message_too_long">Messages can contain up to 12,000 characters.</string>
     <string name="context_full_start_a_new_chat">Context full. Start a new chat.</string>
     <string name="model_or_tool_operation_timed_out_review_tool_history">A model request or tool operation timed out after 120 seconds. Review tool history; robot scripts do not stop automatically.</string>
     <string name="agent_model_request_limit_reached">This run reached the model request limit and was stopped to prevent a tool loop. Review the tool history before continuing.</string>
@@ -1692,4 +1692,19 @@
     <string name="chat_active_run_elsewhere">Another conversation is currently running.</string>
     <string name="chat_active_approval_elsewhere">Another conversation is awaiting your approval.</string>
     <string name="chat_return_to_active_run">View</string>
+    <string name="invalid_output_budget">Enter a positive output token limit.</string>
+    <string name="reply_length_limit">The model reached its output limit. The reply is incomplete.</string>
+    <string name="reply_reasoning_limit">The model exhausted its output or reasoning budget before returning an answer.</string>
+    <string name="reply_filtered">The provider filtered this reply.</string>
+    <string name="reply_stream_interrupted">The response stream ended without a confirmed completion.</string>
+    <string name="reply_unknown_finish">The provider returned an unrecognized completion status.</string>
+    <string name="continue_previous_reply">Continue from where the previous answer stopped.</string>
+    <string name="output_budget_label">Output token limit (blank for model default)</string>
+    <string name="reply_unconfirmed">The provider ended the stream without reporting how the reply finished.</string>
+    <string name="chat_load_earlier">Load earlier messages</string>
+    <string name="chat_continue_reply">Continue</string>
+    <string name="chat_error_in_conversation">%1$s: %2$s</string>
+    <string name="chat_open_error_conversation">Open source conversation</string>
+    <string name="chat_preview_audio">Audio %1$s · %2$s · %3$s ms</string>
+    <string name="chat_configure_to_continue">Configure model to continue</string>
 </resources>

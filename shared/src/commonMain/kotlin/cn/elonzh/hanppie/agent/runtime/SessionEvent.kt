@@ -119,6 +119,8 @@ internal data class AgentExecutionFailedEvent(
     override val timestamp: Long,
     override val executionInfo: AgentExecutionInfo,
     val failure: String,
+    val incompleteReason: IncompleteReason? = null,
+    val partial: Message.Assistant? = null,
 ) : AgentRunEvent
 
 @Serializable

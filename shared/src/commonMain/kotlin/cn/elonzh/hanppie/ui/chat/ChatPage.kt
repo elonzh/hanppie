@@ -91,6 +91,7 @@ internal fun ChatPage(
     LaunchedEffect(Unit) { surfaceFocus.requestFocus() }
     val internalHistoryOpen = rememberSaveable { mutableStateOf(false) }
     val historyState = historyOpenState ?: internalHistoryOpen
+    var sidebarVisible by rememberSaveable { mutableStateOf(true) }
     var historyOpen by historyState
     var renameTarget by remember { mutableStateOf<AgentSession?>(null) }
     var renameTitle by rememberSaveable { mutableStateOf("") }
@@ -98,7 +99,7 @@ internal fun ChatPage(
     fun sendDraft(): Boolean {
         val current = model.chat.state.value
         val message = current.draft
-        if (current.canSend && message.isNotBlank()) {
+        if (current.canSend && message.isNotBlank() && message.length <= MAX_CHAT_INPUT_LENGTH) {
             if (config.apiKey.isBlank()) {
                 focus.clearFocus()
                 keyboard?.hide()
@@ -160,15 +161,32 @@ internal fun ChatPage(
         }
         previousUserMessageRevision = state.userMessageRevision
     }
+    // A prepended page can displace the loading button, which itself is not a reading anchor.
+    var olderAnchor by remember(list) { mutableStateOf<Pair<String, Int>?>(null) }
+    LaunchedEffect(list, state.windowSize) {
+        val anchor = olderAnchor ?: return@LaunchedEffect
+        val row = state.lines.indexOfFirst { it.id == anchor.first }
+        if (row >= 0) list.scrollToItem(row + if (state.hasOlderMessages) 1 else 0, -anchor.second)
+        olderAnchor = null
+    }
+    val streamKey = state.sessionId to state.streamSequence
+    val messageId = state.streamMessageId ?: streamKey.toString()
+    val reasoningId = "$messageId/reasoning"
+    val answerId = "$messageId/text"
+    val liveReasoning = state.viewingActiveRun && state.streamingReasoning.isNotBlank() && state.lines.none { it.id == reasoningId }
+    val liveAnswer = state.viewingActiveRun && state.streaming.isNotBlank() && state.lines.none { it.id == answerId }
+    val transcript = if (liveReasoning || liveAnswer) buildList {
+        addAll(state.lines)
+        if (liveReasoning) add(ChatLine(ChatRole.REASONING, state.streamingReasoning, id = reasoningId, runId = state.activeRunId))
+        if (liveAnswer) add(ChatLine(ChatRole.ASSISTANT, state.streaming, id = answerId, runId = state.activeRunId))
+    } else state.lines
     var observedContent by remember(list) { mutableStateOf(false) }
     // Only new conversation content can request following. Layout changes (including tool
     // expansion and lazy item measurement) must never move the reader to the bottom.
-    LaunchedEffect(list, state.lines, state.streaming, state.viewingActiveRun, state.approval, forceLatest) {
+    LaunchedEffect(list, state.lines, state.streaming, liveReasoning, state.viewingActiveRun, state.approval, state.continuationRunId, forceLatest) {
         val returningToSavedPosition = !observedContent && !forceLatest
         observedContent = true
         if (!returningToSavedPosition && (followLatest || forceLatest) && !draggingScrollbar) {
-            val bottomIndex = state.lines.size.coerceAtLeast(1) +
-                (if (state.viewingActiveRun) 1 else 0) + (if (state.viewingActiveRun && state.approval != null) 1 else 0)
             var stableFrames = 0
             var previousLayout = list.layoutInfo
             // Markdown can gain height on the next layout after its lazy item is composed.
@@ -180,7 +198,7 @@ internal fun ChatPage(
                 val layout = list.layoutInfo
                 if (layout === previousLayout && !list.canScrollForward) stableFrames++ else stableFrames = 0
                 previousLayout = layout
-                if (list.canScrollForward) list.scrollToItem(bottomIndex)
+                if (list.canScrollForward) list.scrollToItem((layout.totalItemsCount - 1).coerceAtLeast(0))
             }
             forceLatest = false
         }
@@ -218,6 +236,7 @@ internal fun ChatPage(
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val expanded = maxWidth >= 840.dp
+        LaunchedEffect(expanded) { if (expanded) historyOpen = false }
         val shortWindow = maxHeight < 220.dp
         val localHistoryControl = historyOpenState == null
         val inlineHistoryButton = localHistoryControl && !expanded && maxHeight < cn.elonzh.hanppie.ui.design.HanppieDesignTokens.CompactHeightBreakpoint
@@ -251,13 +270,16 @@ internal fun ChatPage(
             if (!event.isCtrlPressed && !event.isMetaPressed) return@onPreviewKeyEvent false
             when (event.key) {
                 Key.N -> { if (state.canBrowseSessions) startNewConversation(); true }
-                Key.B -> { historyOpen = !historyOpen; true }
+                Key.B -> {
+                    if (expanded) sidebarVisible = !sidebarVisible else historyOpen = !historyOpen
+                    true
+                }
                 Key.L -> { composerFocus.requestFocus(); true }
                 Key.Comma -> { onSettings(); true }
                 else -> false
             }
         }.focusable(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (expanded) ConversationList(state.sessions, state.sessionId,
+        if (expanded && sidebarVisible) ConversationList(state.sessions, state.sessionId,
             activeRunSessionId = state.activeRunSessionId,
             onOpen = switchConversation,
             onNew = startNewConversation,
@@ -267,9 +289,9 @@ internal fun ChatPage(
             fillAvailableHeight = true,
             modifier = Modifier.width(280.dp).fillMaxHeight())
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(if (inlineHistoryButton) 6.dp else 10.dp)) {
-        if (localHistoryControl && !expanded && !inlineHistoryButton) Row(Modifier.fillMaxWidth()) {
+        if ((localHistoryControl && !expanded && !inlineHistoryButton) || (expanded && !sidebarVisible)) Row(Modifier.fillMaxWidth()) {
             ComposerIcon(tr(Res.string.conversations), WorkbenchGlyph.CHAT,
-                enabled = state.canBrowseSessions) { historyOpen = true }
+                enabled = state.canBrowseSessions) { if (expanded) sidebarVisible = true else historyOpen = true }
         }
         val backgroundRunId = state.activeRunSessionId?.takeIf { state.running && !state.viewingActiveRun }
         if (backgroundRunId != null) {
@@ -302,6 +324,16 @@ internal fun ChatPage(
             val compactEmptyState = emptyStateHeight < 280.dp
             LazyColumn(Modifier.fillMaxSize().nestedScroll(userScroll).padding(end = 12.dp).testTag("chat-messages"), state = list,
                 verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
+                if (state.hasOlderMessages) item(key = "chat-load-older") {
+                    Button(onClick = {
+                        followLatest = false
+                        forceLatest = false
+                        val visible = list.layoutInfo.visibleItemsInfo.firstOrNull { item -> state.lines.any { it.id == item.key } }
+                        olderAnchor = visible?.let { it.key.toString() to it.offset }
+                        if (!model.chat.loadOlderMessages()) olderAnchor = null
+                    }, modifier = Modifier.heightIn(min = 48.dp).testTag("chat-load-older"),
+                        enabled = state.canBrowseSessions) { Text(tr(Res.string.chat_load_earlier)) }
+                }
                 if (state.lines.isEmpty() && !state.viewingActiveRun && emptyStateHeight >= 96.dp) item {
                     Column(Modifier.fillMaxWidth().padding(
                         top = if (compactEmptyState) 8.dp else 48.dp,
@@ -316,19 +348,13 @@ internal fun ChatPage(
                             fontSize = if (compactEmptyState) 20.sp else 24.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                items(state.lines) { line ->
-                    ChatMessage(line, onOpenScript)
+                items(transcript, key = { it.id }) { line ->
+                    val isLive = (line.id == reasoningId && liveReasoning) || (line.id == answerId && liveAnswer)
+                    ChatMessage(line, onOpenScript, streamKey.takeIf { isLive })
                 }
-                if (state.viewingActiveRun) item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.streamingReasoning.isNotBlank()) ChatReasoning(state.streamingReasoning, streaming = true)
-                        if (state.streaming.isNotBlank()) key(state.lines) {
-                            StreamingReply(state.streaming, Modifier.fillMaxWidth().padding(horizontal = 4.dp))
-                        } else if (state.streamingReasoning.isBlank() || state.approval != null) {
-                            Text(if (state.approval != null) tr(Res.string.awaiting_approval) else tr(Res.string.agent_is_thinking),
-                                Modifier.padding(12.dp), color = MiuixTheme.colorScheme.onTertiaryContainer)
-                        }
-                    }
+                if (state.viewingActiveRun && state.streaming.isBlank() && (state.streamingReasoning.isBlank() || state.approval != null)) item {
+                    Text(tr(if (state.approval != null) Res.string.awaiting_approval else Res.string.agent_is_thinking),
+                        Modifier.padding(12.dp), color = MiuixTheme.colorScheme.onTertiaryContainer)
                 }
                 if (state.viewingActiveRun) state.approval?.let { approval -> item {
                     Column(Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(18.dp)).padding(16.dp)) {
@@ -344,9 +370,9 @@ internal fun ChatPage(
                         }
                         Text(tr(approvalTitle), fontWeight = FontWeight.SemiBold)
                         when (approval.toolCall.tool) {
-                            ExecuteLabPythonTool.NAME -> ChatMarkdown(
-                                "```python\n${approval.preview.trimEnd()}\n```",
-                                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            ExecuteLabPythonTool.NAME -> ReadOnlyPythonSource(
+                                approval.preview,
+                                Modifier.fillMaxWidth().padding(vertical = 12.dp), info = approval.scriptInfo,
                             )
                             else -> SelectionContainer {
                                 Text(
@@ -368,6 +394,13 @@ internal fun ChatPage(
                         }
                     }
                 } }
+                state.continuationRunId?.takeIf { state.ready }?.let { runId -> item(key = "chat-continue") {
+                    Button(onClick = {
+                        if (config.apiKey.isBlank()) onSettings() else model.chat.continueReply(config, runId)
+                    }, modifier = Modifier.heightIn(min = 48.dp).testTag("chat-continue")) {
+                        Text(tr(if (config.apiKey.isBlank()) Res.string.chat_configure_to_continue else Res.string.chat_continue_reply))
+                    }
+                } }
                 item(key = "chat-bottom-anchor") {
                     Spacer(Modifier.height(1.dp).testTag("chat-bottom-anchor"))
                 }
@@ -375,37 +408,46 @@ internal fun ChatPage(
             DesktopListScrollbar(list, Modifier.align(Alignment.CenterEnd).fillMaxHeight().testTag("chat-scrollbar"), scrollbarInteraction)
         }
         state.error?.let { error ->
+            val source = state.errorSessionId?.takeIf { it != state.sessionId }
+            val sourceTitle = state.sessions.firstOrNull { it.id == source }?.title
+            val message = if (source == null) error.resolve() else
+                tr(Res.string.chat_error_in_conversation, sourceTitle ?: tr(Res.string.conversations), error.resolve())
             Row(Modifier.fillMaxWidth().testTag("chat-feedback"), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SelectionContainer(Modifier.weight(1f)) {
-                    Text(error.resolve(), Modifier.heightIn(max = 80.dp).verticalScroll(rememberScrollState())
+                    Text(message, Modifier.heightIn(max = 80.dp).verticalScroll(rememberScrollState())
                         .testTag("chat-error"), color = MiuixTheme.colorScheme.error, fontSize = 12.sp)
+                }
+                if (source != null) ComposerIcon(tr(Res.string.chat_open_error_conversation), WorkbenchGlyph.CHAT,
+                    enabled = state.canBrowseSessions, modifier = Modifier.testTag("chat-error-jump")) {
+                    model.chat.openSession(source)
                 }
                 Button(model.chat::dismissError, Modifier.heightIn(min = 48.dp).testTag("chat-error-close")) {
                     Text(tr(Res.string.close))
                 }
             }
         }
+        val overLimit = composerValue.text.length > MAX_CHAT_INPUT_LENGTH
+        if (overLimit) Text(tr(Res.string.message_too_long), Modifier.testTag("chat-input-limit"),
+            color = MiuixTheme.colorScheme.error, fontSize = 12.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             if (inlineHistoryButton) ComposerIcon(tr(Res.string.conversations), WorkbenchGlyph.CHAT,
                 enabled = state.canBrowseSessions) { focus.clearFocus(); keyboard?.hide(); historyOpen = true }
             TextField(composerValue, { value ->
-                if (value.text.length <= 12000) {
-                    composerValue = value
-                    model.chat.updateDraft(value.text)
-                }
+                composerValue = value
+                model.chat.updateDraft(value.text)
             }, Modifier.weight(1f).focusRequester(composerFocus).testTag("chat-input")
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown && event.key == Key.Enter &&
                         !event.isShiftPressed && composerValue.composition == null) {
-                        if (model.chat.state.value.viewingActiveRun) true else sendDraft()
+                        if (model.chat.state.value.viewingActiveRun || overLimit) true else sendDraft()
                     } else false
                 },
                 label = tr(Res.string.message), maxLines = if (shortWindow) 1 else 4)
 
             ComposerIcon(if (state.viewingActiveRun) tr(Res.string.cancel) else tr(Res.string.send),
                 if (state.viewingActiveRun) WorkbenchGlyph.STOP else WorkbenchGlyph.SEND,
-                enabled = state.viewingActiveRun || (state.canSend && composerValue.text.isNotBlank()),
+                enabled = state.viewingActiveRun || (state.canSend && composerValue.text.isNotBlank() && !overLimit),
                 primary = true, onClick = { primaryAction() })
         }
         Spacer(Modifier.height(4.dp))
@@ -509,7 +551,7 @@ private fun ConversationActions(onRename: () -> Unit, onDelete: () -> Unit, enab
 }
 
 @Composable
-private fun ChatMessage(line: ChatLine, onOpenScript: (String) -> Unit) {
+private fun ChatMessage(line: ChatLine, onOpenScript: (String) -> Unit, liveStreamKey: Any?) {
     when (line.role) {
         ChatRole.USER -> Row(Modifier.fillMaxWidth().padding(start = 48.dp),
             horizontalArrangement = Arrangement.End) {
@@ -519,15 +561,15 @@ private fun ChatMessage(line: ChatLine, onOpenScript: (String) -> Unit) {
                 ChatMarkdown(line.text)
             }
         }
-        ChatRole.REASONING -> ChatReasoning(line.text)
-        ChatRole.ASSISTANT -> ChatMarkdown(line.text, Modifier.fillMaxWidth().padding(horizontal = 4.dp))
-        ChatRole.SCRIPT -> ChatMarkdown(
-            "```python\n${line.text.trimEnd()}\n```",
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        ChatRole.REASONING -> ChatReasoning(line.text, line.id, streaming = liveStreamKey != null)
+        ChatRole.ASSISTANT -> ChatMarkdown(line.text, Modifier.fillMaxWidth().padding(horizontal = 4.dp), liveStreamKey)
+        ChatRole.SCRIPT -> ReadOnlyPythonSource(
+            line.text,
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp), info = line.scriptInfo,
         )
         ChatRole.TOOL -> ToolMessage(line, onOpenScript)
         ChatRole.SYSTEM -> SelectionContainer {
-            Text(line.text, Modifier.fillMaxWidth().padding(horizontal = 4.dp), fontSize = 12.sp,
+            Text(line.uiText?.resolve() ?: line.text, Modifier.fillMaxWidth().padding(horizontal = 4.dp), fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
     }

@@ -70,9 +70,19 @@ internal class SessionRepository(
 
     override suspend fun list(): List<AgentSession> = dao.sessions().map(SessionProjectionEntity::toAgentSession)
     override suspend fun find(id: String): AgentSession? = dao.find(id)?.toAgentSession()
-    override suspend fun messages(sessionId: String): List<Message> = dao.messages(sessionId).map {
-        json.decodeFromString<Message>(it.messageJson)
-    }
+    override suspend fun records(sessionId: String): List<SessionMessage> =
+        dao.messages(sessionId).map { it.toRecord() }
+
+    override suspend fun recentRecords(sessionId: String, limit: Int): List<SessionMessage> =
+        dao.recentMessages(sessionId, limit).asReversed().map { it.toRecord() }
+
+    private fun SessionMessageProjection.toRecord() =
+        SessionMessage(eventId, runId, json.decodeFromString<Message>(messageJson), incompleteReason?.let(IncompleteReason::valueOf))
+
+    override suspend fun completedToolIds(sessionId: String, runId: String): Set<String> =
+        dao.runMessages(sessionId, runId).flatMap { row ->
+            json.decodeFromString<Message>(row.messageJson).parts.filterIsInstance<MessagePart.Tool.Result>().mapNotNull { it.id }
+        }.toSet()
 
     override suspend fun rename(sessionId: String, title: String) {
         check(allowWrites) { "Agent runtime directory is owned by another active instance" }
@@ -92,11 +102,8 @@ internal class SessionRepository(
 
     override suspend fun append(sessionId: String, event: SessionEvent): SessionEvent = writer.withLock {
         check(allowWrites) { "Agent runtime directory is owned by another active instance" }
-        val before = events.read(sessionId)
-        val alreadyPresent = before.events.any { it.eventId == event.eventId }
-        events.append(sessionId, before.lastEventId, event)
-        val updatedEvents = if (alreadyPresent) before.events else before.events + event
-        database.withWriteTransaction { catchUpProjectionUnlocked(sessionId, updatedEvents) }
+        val stream = events.appendAtTail(sessionId, event)
+        database.withWriteTransaction { catchUpProjectionUnlocked(sessionId, stream.events) }
         event
     }
 
@@ -152,12 +159,13 @@ internal class SessionRepository(
         val source = events.read(sessionId)
         if (source.events.isEmpty()) return
         val checkpoint = dao.checkpoint(sessionId)
-        val expectedMessages = source.events.count { it is MessageEvent || it is AgentStartingEvent }
-        val projectedMessages = dao.messages(sessionId).size
+        val expectedMessages = source.events.count { it is MessageEvent || it is AgentStartingEvent || it is AgentExecutionFailedEvent && it.partial != null }
+        val projected = dao.messages(sessionId)
+        val projectedMessages = projected.size
         val missingSessionRow = dao.find(sessionId) == null
         if (checkpoint?.lastEventId != source.lastEventId ||
             checkpoint?.eventCount != source.events.size.toLong() ||
-            projectedMessages != expectedMessages ||
+            projectedMessages != expectedMessages || projected.any { it.runId == null } ||
             missingSessionRow
         ) {
             writer.withLock { rebuildUnlocked(sessionId) }
@@ -248,11 +256,14 @@ internal class SessionRepository(
                     event.runId, sessionId, event.model.provider.id, event.model.id,
                     event.timestamp, null, null, null,
                 ))
-                putMessage(sessionId, event.eventId, position, event.timestamp, event.message, current)
+                putMessage(sessionId, event.eventId, position, event.timestamp, event.message, current, event.runId)
             }
-            is MessageEvent -> putMessage(sessionId, event.eventId, position, event.timestamp, event.message, current)
+            is MessageEvent -> putMessage(sessionId, event.eventId, position, event.timestamp, event.message, current, event.runId)
             is AgentCompletedEvent -> dao.finishRun(event.runId, event.timestamp, "COMPLETED", null)
-            is AgentExecutionFailedEvent -> dao.finishRun(event.runId, event.timestamp, "FAILED", event.failure)
+            is AgentExecutionFailedEvent -> {
+                event.partial?.let { putMessage(sessionId, event.eventId, position, event.timestamp, it, current, event.runId, event.incompleteReason) }
+                dao.finishRun(event.runId, event.timestamp, event.incompleteReason?.name ?: "FAILED", event.failure)
+            }
             is AgentExecutionCancelledEvent -> dao.finishRun(event.runId, event.timestamp, "CANCELLED", null)
             is ToolApprovalRequestedEvent,
             is ToolApprovalResolvedEvent,
@@ -270,18 +281,21 @@ internal class SessionRepository(
         timestamp: Long,
         message: Message,
         current: SessionProjectionEntity?,
+        runId: String,
+        incompleteReason: IncompleteReason? = null,
     ) {
-        val text = projectedText(message)
+        val text = message.textContent()
         dao.putMessage(SessionMessageProjection(
             eventId, sessionId, position, projectedRole(message), text,
-            json.encodeToString<Message>(message), timestamp,
+            json.encodeToString<Message>(message), runId, incompleteReason?.name, timestamp,
         ))
         current?.let {
             dao.putSession(it.copy(
                 updatedAtEpochMillis = timestamp,
                 latestEventId = eventId,
-                lastMessagePreview = text.takeIf(String::isNotBlank)
-                    ?.takeUnless(::isRecoveryNotice)?.take(160) ?: it.lastMessagePreview,
+                lastMessagePreview = text.trim().takeIf(String::isNotEmpty)
+                    ?.takeUnless { preview -> message is Message.System && isRecoveryNotice(preview) }
+                    ?.take(160) ?: it.lastMessagePreview,
             ))
         }
     }
@@ -292,8 +306,6 @@ internal class SessionRepository(
         else -> message.role.name.uppercase()
     }
 
-    private fun projectedText(message: Message): String = message.textContent().trim()
-
     private fun String.normalizedTitle() = trim().replace(Regex("\\s+"), " ").take(80).ifBlank { "新对话" }
     private fun isRecoveryNotice(text: String) =
         text == RUN_INTERRUPTED_NOTICE || text == PROCESS_RESTART_NOTICE || toolNameFromUnknownNotice(text) != null
@@ -301,12 +313,17 @@ internal class SessionRepository(
     private fun now() = clock.now().toEpochMilliseconds()
 }
 
+internal data class SessionMessage(val id: String, val runId: String?, val message: Message, val incompleteReason: IncompleteReason? = null)
+
 internal interface SessionHistory {
     suspend fun initialize()
     suspend fun create(title: String = "新对话"): AgentSession
     suspend fun list(): List<AgentSession>
     suspend fun find(id: String): AgentSession?
-    suspend fun messages(sessionId: String): List<Message>
+    suspend fun records(sessionId: String): List<SessionMessage>
+    suspend fun recentRecords(sessionId: String, limit: Int): List<SessionMessage>
+    suspend fun messages(sessionId: String): List<Message> = records(sessionId).map { it.message }
+    suspend fun completedToolIds(sessionId: String, runId: String): Set<String>
     suspend fun rename(sessionId: String, title: String)
     suspend fun delete(sessionId: String)
     suspend fun append(sessionId: String, event: SessionEvent): SessionEvent

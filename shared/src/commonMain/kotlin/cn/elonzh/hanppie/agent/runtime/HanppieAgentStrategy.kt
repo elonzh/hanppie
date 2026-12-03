@@ -9,19 +9,16 @@ import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.streaming.StreamFrame
 import io.github.oshai.kotlinlogging.KotlinLogging
-import ai.koog.prompt.streaming.toMessageResponse
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
-import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
 /** Explicit LLM -> tools -> LLM graph used for every Hanppie agent run. */
 @OptIn(ExperimentalUuidApi::class)
 internal fun hanppieAgentStrategy(
-    onStreamFrame: suspend (StreamFrame) -> Unit,
+    onModelRequest: () -> Unit,
+    onStreamUpdate: (String, String) -> Unit,
     onMessage: suspend (Message) -> Unit,
     terminalToolNames: Set<String> = emptySet(),
     toolsWithoutRequiredArguments: Set<String> = emptySet(),
@@ -37,14 +34,10 @@ internal fun hanppieAgentStrategy(
 
         suspend fun AIAgentLLMWriteSession.requestResponse(): Message.Assistant {
             if (++modelRequests > maxModelRequests) throw ModelRequestLimitExceededException(maxModelRequests)
-            val frames = withTimeout(modelRequestTimeoutMillis) {
-                requestLLMStreaming().onEach(onStreamFrame).toList()
-            }
-            check(frames.any { frame -> frame is StreamFrame.End }) { "Model output was interrupted" }
-            check(frames.filterIsInstance<StreamFrame.End>().none { frame -> frame.finishReason.isTokenLimit() }) {
-                "Model output was truncated"
-            }
-            val response = frames.withUsableToolCalls(toolsWithoutRequiredArguments).toMessageResponse().withStableToolCallIds()
+            onModelRequest()
+            val reply = ModelReply()
+            reply.read(requestLLMStreaming(), modelRequestTimeoutMillis, onStreamUpdate)
+            val response = reply.finish(toolsWithoutRequiredArguments).withStableToolCallIds()
             val toolCalls = response.parts.filterIsInstance<MessagePart.Tool.Call>()
             check(toolCalls.isNotEmpty() || response.visibleText().isNotBlank()) {
                 "Model returned neither visible text nor a tool call"
@@ -129,10 +122,6 @@ private fun Message.Assistant.withStableToolCallIds(): Message.Assistant = copy(
         }
     },
 )
-
-private fun String?.isTokenLimit(): Boolean =
-    this?.trim()?.lowercase()?.replace('-', '_')?.replace(' ', '_') in
-        setOf("length", "max_tokens", "max_output_tokens")
 
 /** Reassemble each logical call once: empty text deltas can prematurely flush Koog's pending call. */
 internal fun List<StreamFrame>.withUsableToolCalls(

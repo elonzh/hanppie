@@ -6,6 +6,7 @@ internal data class SessionEventStream(val events: List<SessionEvent>) {
 
 internal interface SessionEventStore {
     suspend fun append(sessionId: String, expectedLastEventId: String?, event: SessionEvent)
+    suspend fun appendAtTail(sessionId: String, event: SessionEvent): SessionEventStream
     suspend fun read(sessionId: String, afterEventId: String? = null): SessionEventStream
     suspend fun sessionIds(): List<String>
     suspend fun delete(sessionId: String)

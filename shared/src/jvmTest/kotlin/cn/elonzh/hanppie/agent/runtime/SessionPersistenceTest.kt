@@ -338,6 +338,122 @@ class SessionPersistenceTest {
         }
     }
 
+    @Test fun incompleteReplyRebuildsFromOneJournalFactAndEnumerationFailurePreservesProjection() = runBlocking {
+        val dir = Files.createTempDirectory("hanppie-partial")
+        val db = openRuntime(dir.resolve("runtime.db"))
+        try {
+            val journals = JvmJournalDirectory(dir.resolve("events"))
+            val store = JsonlSessionEventStore(journals)
+            val dao = db.sessionProjectionDao()
+            val repository = SessionRepository(store, dao, db)
+            val id = repository.create("conversation").id
+            val user = prompt("user") { user("test") }.messages.single() as Message.User
+            repository.append(id, AgentStartingEvent("start", "run", 1, executionInfo, user, model))
+            val partial = prompt("partial") { assistant("  incomplete  ") }.messages.single() as Message.Assistant
+            val limit = AgentExecutionFailedEvent("limit", "run", 2, executionInfo, "length", IncompleteReason.LENGTH, partial)
+            repository.append(id, limit)
+            repository.append(id, limit)
+            repository.rebuild(id)
+            assertEquals(SessionMessage("limit", "run", partial, IncompleteReason.LENGTH), repository.records(id).last())
+            assertTrue(dao.unfinishedRuns().isEmpty())
+            val failing = object : JournalDirectory by journals {
+                override fun names(): List<String> = error("unavailable")
+            }
+            assertFailsWith<IllegalStateException> {
+                SessionRepository(JsonlSessionEventStore(failing), dao, db).initialize()
+            }
+            assertEquals(2, repository.records(id).size)
+        } finally { db.close(); dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun canonicalDirectoryLeaseHasOnlyOneOwnerAndReleasesExactlyOnce() {
+        val first = requireNotNull(RuntimeDirectoryOwners.acquire("same"))
+        assertEquals(null, RuntimeDirectoryOwners.acquire("same"))
+        first.close()
+        val next = requireNotNull(RuntimeDirectoryOwners.acquire("same"))
+        first.close()
+        assertEquals(null, RuntimeDirectoryOwners.acquire("same"))
+        next.close()
+    }
+
+    @Test fun repositoryAppendReadsTheJournalOnceIncludingIdempotentRetry() = runBlocking {
+        val dir = Files.createTempDirectory("hanppie-journal-reads")
+        val db = openRuntime(dir.resolve("runtime.db"))
+        try {
+            val directory = JvmJournalDirectory(dir.resolve("events"))
+            var reads = 0
+            val counting = object : JournalDirectory by directory {
+                override fun read(name: String): ByteArray? {
+                    reads++
+                    return directory.read(name)
+                }
+            }
+            val history = SessionRepository(JsonlSessionEventStore(counting), db.sessionProjectionDao(), db)
+            val id = history.create("one").id
+            val event = SessionRenamedEvent("two", 2, "two")
+            repeat(2) {
+                reads = 0
+                history.append(id, event)
+                assertEquals(1, reads)
+            }
+        } finally { db.close(); dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun cachedJournalReusesOnlyAnIdenticalCommittedPrefix() = runBlocking {
+        val dir = Files.createTempDirectory("hanppie-journal-prefix")
+        val id = java.util.UUID.randomUUID().toString()
+        try {
+            val store = JsonlSessionEventStore(JvmJournalDirectory(dir))
+            val first = SessionCreatedEvent("first", 1, "old")
+            store.append(id, null, first)
+            val original = store.read(id).events.single()
+            val other = JsonlSessionEventStore(JvmJournalDirectory(dir))
+            other.append(id, first.eventId, SessionRenamedEvent("second", 2, "second"))
+            val extended = store.read(id).events
+            kotlin.test.assertSame(original, extended.first())
+            assertEquals("second", extended.last().eventId)
+            val file = dir.resolve("$id.jsonl")
+            Files.writeString(file, Files.readString(file).replace("old", "new"))
+            assertEquals(first.copy(title = "new"), store.read(id).events.first())
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun versionOneProjectionMigratesAndRebuildsRunOwnershipFromTheJournal() = runBlocking {
+        val dir = Files.createTempDirectory("hanppie-runtime-migration")
+        val path = dir.resolve("runtime.db")
+        val journal = JsonlSessionEventStore(JvmJournalDirectory(dir.resolve("events")))
+        try {
+            val originalDb = openRuntime(path)
+            val sessionId = try {
+                val db = originalDb
+                val history = SessionRepository(journal, db.sessionProjectionDao(), db)
+                val id = history.create("history").id
+                val message = prompt("fixture") { user("  old text  ") }.messages.single() as Message.User
+                history.append(id, AgentStartingEvent("start", "old-run", 1, executionInfo, message, model))
+                history.append(id, AgentCompletedEvent("end", "old-run", 2, executionInfo))
+                id
+            } finally { originalDb.close() }
+            // Recreate the released v1 projection schema and Room identity with its rows intact.
+            androidx.sqlite.driver.bundled.BundledSQLiteDriver().open(path.toString()).use { connection ->
+                for (sql in listOf(
+                    "ALTER TABLE session_messages DROP COLUMN runId",
+                    "ALTER TABLE session_messages DROP COLUMN incompleteReason",
+                    "UPDATE room_master_table SET identity_hash = '390ca04b537c15a19e0398a1c91db2ad' WHERE id = 42",
+                    "PRAGMA user_version = 1",
+                )) connection.prepare(sql).use { it.step() }
+            }
+            val db = openRuntime(path)
+            try {
+                val history = SessionRepository(journal, db.sessionProjectionDao(), db)
+                history.initialize()
+                val restored = history.records(sessionId).single()
+                assertEquals("start", restored.id)
+                assertEquals("old-run", restored.runId)
+                assertEquals("  old text  ", restored.message.textContent())
+            } finally { db.close() }
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
     private fun openRuntime(path: java.nio.file.Path): AgentRuntimeDatabase = buildAgentRuntimeDatabase(
         Room.databaseBuilder<AgentRuntimeDatabase>(name = path.toString()),
     )

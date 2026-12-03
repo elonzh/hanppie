@@ -7,6 +7,7 @@ import ai.koog.agents.core.tools.annotations.LLMDescription
 import ai.koog.agents.core.tools.validate
 import ai.koog.serialization.typeToken
 import cn.elonzh.hanppie.agent.runtime.ApprovalRequiredTool
+import cn.elonzh.hanppie.agent.runtime.ScriptPreviewInfo
 import cn.elonzh.hanppie.agent.runtime.ToolApprovalPreparation
 import cn.elonzh.hanppie.ui.scripts.StoredScript
 import cn.elonzh.hanppie.robot.lab.LabAudioClip
@@ -93,14 +94,10 @@ internal class ExecuteLabPythonTool(
         val snapshot = loaded.copy(audioClips = loaded.audioClips.map {
             LabAudioClip(it.id, it.name, it.durationMillis, it.packets.copyOf())
         })
-        val preview = buildString {
-            appendLine("# ${snapshot.name}")
-            snapshot.audioClips.forEach { clip ->
-                appendLine("# audio[${clip.id}]: ${clip.name.replace('\n', ' ')} (${clip.durationMillis} ms)")
-            }
-            append(snapshot.source)
-        }
-        return ToolApprovalPreparation(preview, ToolCallMetadata.of(APPROVED_SCRIPT to snapshot))
+        val info = ScriptPreviewInfo(snapshot.name, snapshot.audioClips.map {
+            ScriptPreviewInfo.Audio(it.id, it.name, it.durationMillis)
+        })
+        return ToolApprovalPreparation(snapshot.source, ToolCallMetadata.of(APPROVED_SCRIPT to snapshot), info)
     }
 
     override fun rejectedResult(args: Args, preparation: ToolApprovalPreparation) = Result(Status.USER_REJECTED)

@@ -35,7 +35,12 @@ internal interface ApprovalRequiredTool<TArgs, TResult> {
 internal data class ToolApprovalPreparation(
     val preview: String,
     val metadata: ToolCallMetadata = ToolCallMetadata.EMPTY,
+    val scriptInfo: ScriptPreviewInfo? = null,
 )
+
+internal data class ScriptPreviewInfo(val name: String, val audio: List<Audio>) {
+    data class Audio(val slot: Int, val name: String, val durationMillis: Long)
+}
 
 /** A tool whose result completes the current agent run without another model request. */
 internal interface TerminalTool
@@ -51,8 +56,8 @@ internal class ToolExecutionFeature private constructor() {
         internal val serializer: JSONSerializer = agentConfig.serializer
         var operationTimeoutMillis: Long = 120_000
         var onStarting: suspend (MessagePart.Tool.Call) -> Unit = {}
-        var requestApproval: suspend (MessagePart.Tool.Call, String) -> Boolean = { _, _ -> true }
-        var onApprovedPreview: suspend (MessagePart.Tool.Call, String) -> Unit = { _, _ -> }
+        var requestApproval: suspend (MessagePart.Tool.Call, String, ScriptPreviewInfo?) -> Boolean = { _, _, _ -> true }
+        var onApprovedPreview: suspend (MessagePart.Tool.Call, String, ScriptPreviewInfo?) -> Unit = { _, _, _ -> }
     }
 
     internal companion object Feature : AIAgentGraphFeature<Config, ToolExecutionFeature> {
@@ -96,11 +101,11 @@ private class PolicyAgentEnvironment(
             } catch (error: ToolApprovalPreparationException) {
                 return validationFailure(toolCall, tool, error.cause ?: error, error.args)
             }
-            val accepted = config.requestApproval(toolCall, prepared.preparation.preview)
+            val accepted = config.requestApproval(toolCall, prepared.preparation.preview, prepared.preparation.scriptInfo)
             if (!accepted) return rejected(toolCall, tool, prepared.args, prepared.rejectedResult)
             executionMetadata += prepared.preparation.metadata
             if (prepared.displayPreviewAfterApproval) {
-                config.onApprovedPreview(toolCall, prepared.preparation.preview)
+                config.onApprovedPreview(toolCall, prepared.preparation.preview, prepared.preparation.scriptInfo)
             }
         }
 

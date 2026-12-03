@@ -69,6 +69,17 @@ class ModelFeedbackUiTest {
                 } }
                 onNodeWithContentDescription("设置").performClick()
                 onNodeWithTag("settings-category-model").performScrollTo().performClick()
+                if (width == 1280) {
+                    val budget = onNodeWithTag("model-output-budget")
+                    budget.performScrollTo().performTextReplacement("-1")
+                    onNodeWithText(tr(Res.string.invalid_output_budget)).assertExists()
+                    assertNull(model.modelSettings.value.maxOutputTokens)
+                    budget.performTextReplacement("9000")
+                    onNodeWithText(tr(Res.string.invalid_output_budget)).assertDoesNotExist()
+                    assertEquals(9000, model.modelSettings.value.maxOutputTokens)
+                    budget.performTextClearance()
+                    assertNull(model.modelSettings.value.maxOutputTokens)
+                }
                 onNodeWithTag("model-test").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 waitUntil(timeoutMillis = 5_000) { !model.modelTestState.value.running && model.modelTestState.value.success == false }
                 pickModel()

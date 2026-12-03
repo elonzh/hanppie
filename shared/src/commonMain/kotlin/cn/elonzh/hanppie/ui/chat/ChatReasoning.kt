@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.*
+import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.i18n.tr
@@ -25,12 +26,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Only readable reasoning supplied by the provider is passed to this view. */
 @Composable
-internal fun ChatReasoning(content: String, streaming: Boolean = false) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+internal fun ChatReasoning(content: String, stateKey: String, streaming: Boolean = false) {
+    var expanded by rememberSaveable(stateKey) { mutableStateOf(false) }
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxWidth().testTag("chat-reasoning")) {
-        Row(Modifier.heightIn(min = 28.dp)
-            .toggleable(expanded, role = Role.Button, onValueChange = { expanded = it })
+        Row(Modifier.toggleable(expanded, role = Role.Button, onValueChange = { expanded = it })
+            .heightIn(min = HanppieDesignTokens.TouchTarget)
             .semantics { stateDescription = tr(if (expanded) Res.string.chat_reasoning_expanded else Res.string.chat_reasoning_collapsed) }
             .testTag("chat-reasoning-toggle").padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {

@@ -164,7 +164,8 @@ private fun StructuredJson(value: JsonElement, field: String? = null) {
             if ((field == "source" || field == "content") && value.isString) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ToolFieldName(field)
-                    ChatMarkdown(if (field == "source") "```python\n${value.content.trimEnd()}\n```" else value.content, Modifier.fillMaxWidth())
+                    if (field == "source") ReadOnlyPythonSource(value.content)
+                    else ChatMarkdown(value.content, Modifier.fillMaxWidth())
                 }
             } else {
                 ToolField(field, value.content)

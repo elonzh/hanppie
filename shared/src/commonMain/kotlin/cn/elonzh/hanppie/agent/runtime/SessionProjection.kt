@@ -39,6 +39,8 @@ internal data class SessionMessageProjection(
     val role: String,
     val text: String,
     val messageJson: String,
+    val runId: String? = null,
+    val incompleteReason: String? = null,
     val createdAtEpochMillis: Long,
 )
 
@@ -74,6 +76,12 @@ internal interface SessionProjectionDao {
 
     @Query("SELECT * FROM session_messages WHERE sessionId = :sessionId ORDER BY position")
     suspend fun messages(sessionId: String): List<SessionMessageProjection>
+
+    @Query("SELECT * FROM session_messages WHERE sessionId = :sessionId ORDER BY position DESC LIMIT :limit")
+    suspend fun recentMessages(sessionId: String, limit: Int): List<SessionMessageProjection>
+
+    @Query("SELECT * FROM session_messages WHERE sessionId = :sessionId AND runId = :runId ORDER BY position")
+    suspend fun runMessages(sessionId: String, runId: String): List<SessionMessageProjection>
 
     @Query("SELECT * FROM session_projection_checkpoints WHERE sessionId = :sessionId")
     suspend fun checkpoint(sessionId: String): SessionProjectionCheckpoint?
