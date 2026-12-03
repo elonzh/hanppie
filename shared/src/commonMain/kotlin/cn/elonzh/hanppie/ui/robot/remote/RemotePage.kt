@@ -1,6 +1,5 @@
 package cn.elonzh.hanppie.ui.robot.remote
 
-import cn.elonzh.hanppie.ui.design.WorkbenchToast
 import cn.elonzh.hanppie.robot.challenge.*
 
 
@@ -20,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.sizeIn
@@ -55,13 +56,19 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -117,6 +124,11 @@ import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.i18n.UiText
+import cn.elonzh.hanppie.ui.i18n.uiText
+import cn.elonzh.hanppie.ui.robot.camera.CameraRequest
+import cn.elonzh.hanppie.ui.robot.camera.CaptureAction
+import cn.elonzh.hanppie.ui.robot.camera.cameraStorageStatusText
+import cn.elonzh.hanppie.ui.settings.CaptureStorage
 import cn.elonzh.hanppie.ui.settings.ControlAction
 import cn.elonzh.hanppie.ui.settings.ControlShortcuts
 import cn.elonzh.hanppie.ui.settings.edgeAction
@@ -125,12 +137,23 @@ import cn.elonzh.hanppie.ui.settings.supports
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import cn.elonzh.hanppie.resources.arm_control_label
+import cn.elonzh.hanppie.resources.camera_capture_recording_badge
+import cn.elonzh.hanppie.resources.camera_capture_uncertain
 import cn.elonzh.hanppie.resources.camera_zoom_changing
 import cn.elonzh.hanppie.resources.camera_zoom_reset
+import cn.elonzh.hanppie.resources.close
 import cn.elonzh.hanppie.resources.cockpit_tools
 import cn.elonzh.hanppie.resources.cockpit_tools_needs_one_x
 import cn.elonzh.hanppie.resources.cockpit_waiting_video
 import cn.elonzh.hanppie.resources.challenge_not_ready
+import cn.elonzh.hanppie.resources.media_sd_photo_saved
+import cn.elonzh.hanppie.resources.media_sd_recording_started
+import cn.elonzh.hanppie.resources.media_sd_recording_stopped
+import cn.elonzh.hanppie.resources.robot_album
+import cn.elonzh.hanppie.resources.stop_recording
+import cn.elonzh.hanppie.resources.tracking_retry
+import cn.elonzh.hanppie.resources.tracking_start_follow
+import cn.elonzh.hanppie.resources.tracking_stop
 import cn.elonzh.hanppie.ui.app.PlatformBackHandler
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -140,7 +163,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable internal expect fun RobotVideo(model: ConsoleController, controls: RemoteMediaController, modifier: Modifier)
 
-private enum class CockpitOverlay { ZOOM, CAPTURE, TOOLS }
+private enum class CockpitOverlay { ZOOM, TOOLS }
 
 @Composable
 internal fun RemotePage(
@@ -180,9 +203,95 @@ internal fun RemotePage(
     val hasArmControls = arm.task.armOnline || arm.task.clawOnline
     val mediaSettings by model.mediaSettings.collectAsState()
     val videoResolution = mediaSettings.videoResolution
+    val captureStorage = mediaSettings.captureStorage
+    val cameraState by model.robotCamera.state.collectAsState()
+    val onboardRecording = cameraState.storage?.recording == true
+    var sdNotice by remember(connected.connectedAddress, cameraState.connection) { mutableStateOf<UiText?>(null) }
+    var sdNoticeDanger by remember(connected.connectedAddress, cameraState.connection) { mutableStateOf(false) }
+    var sdAllowForceStop by remember(connected.connectedAddress, cameraState.connection) { mutableStateOf(false) }
+    var seenCapture by remember(cameraState.connection) { mutableStateOf(cameraState.capture) }
+    LaunchedEffect(cameraState.connection, cameraState.capture) {
+        val next = cameraState.capture
+        if (next == seenCapture) return@LaunchedEffect
+        seenCapture = next
+        when (next) {
+            is CameraRequest.Value -> {
+                sdNoticeDanger = false
+                sdAllowForceStop = false
+                sdNotice = uiText(when (next.value) {
+                    CaptureAction.PHOTO -> Res.string.media_sd_photo_saved
+                    CaptureAction.START_RECORDING -> Res.string.media_sd_recording_started
+                    CaptureAction.STOP_RECORDING -> Res.string.media_sd_recording_stopped
+                })
+            }
+            is CameraRequest.Failed -> {
+                sdNotice = next.message
+                sdNoticeDanger = true
+                sdAllowForceStop = cameraState.storage == null || cameraState.storage?.recording == true ||
+                    next.message.resource == Res.string.camera_capture_uncertain
+            }
+            CameraRequest.Idle, CameraRequest.Loading -> Unit
+        }
+    }
+    LaunchedEffect(sdNotice, sdAllowForceStop) {
+        if (sdNotice != null && !sdAllowForceStop) {
+            delay(3_000)
+            sdNotice = null
+        }
+    }
+    fun triggerPhoto() {
+        val currentConnected = model.state.value.connected
+        val currentStorage = model.mediaSettings.value.captureStorage
+        val currentCamera = model.robotCamera.state.value
+        val currentZoomBusy = model.cameraZoom.state.value.busy
+        if (currentStorage == CaptureStorage.ROBOT_SD) {
+            if (currentZoomBusy) {
+                sdNotice = uiText(Res.string.camera_zoom_changing); sdNoticeDanger = false; sdAllowForceStop = false
+                return
+            }
+            val storage = currentCamera.storage.takeIf { currentConnected }
+            if (storage?.canCapture == true) {
+                sdNotice = null; sdAllowForceStop = false
+                model.robotCamera.capture(CaptureAction.PHOTO)
+            } else {
+                sdNotice = uiText(cameraStorageStatusText(currentConnected, storage))
+                sdNoticeDanger = storage != null
+                sdAllowForceStop = false
+            }
+        } else {
+            mediaControls.takePhoto()
+        }
+    }
+    fun triggerRecord() {
+        val currentConnected = model.state.value.connected
+        val currentStorage = model.mediaSettings.value.captureStorage
+        val currentCamera = model.robotCamera.state.value
+        val currentZoomBusy = model.cameraZoom.state.value.busy
+        val currentOnboardRecording = currentCamera.storage?.recording == true
+        if (currentOnboardRecording) {
+            sdNotice = null; sdAllowForceStop = false
+            model.robotCamera.capture(CaptureAction.STOP_RECORDING)
+        } else if (currentStorage == CaptureStorage.ROBOT_SD) {
+            if (currentZoomBusy) {
+                sdNotice = uiText(Res.string.camera_zoom_changing); sdNoticeDanger = false; sdAllowForceStop = false
+                return
+            }
+            val storage = currentCamera.storage.takeIf { currentConnected }
+            if (storage?.canCapture == true) {
+                sdNotice = null; sdAllowForceStop = false
+                model.robotCamera.capture(CaptureAction.START_RECORDING)
+            } else {
+                sdNotice = uiText(cameraStorageStatusText(currentConnected, storage))
+                sdNoticeDanger = storage != null
+                sdAllowForceStop = false
+            }
+        } else {
+            mediaControls.toggleRecording()
+        }
+    }
     var overlay by remember(connected.connectedAddress, model.currentConnectionRevision) { mutableStateOf<CockpitOverlay?>(null) }
     var toolError by remember(connected.connectedAddress) { mutableStateOf<UiText?>(null) }
-    val controlsPaused = challengeChoosing || overlay == CockpitOverlay.CAPTURE
+    val controlsPaused = challengeChoosing
     val manualActionsEnabled = !tracking.blocksManualControl && !vision.blocksManualControl && !challenge.blocksControl && !controlsPaused && !armMode
     fun closeOverlay() { overlay = null; toolError = null }
     LaunchedEffect(connected.connected) { if (!connected.connected) closeOverlay() }
@@ -236,7 +345,7 @@ internal fun RemotePage(
     val currentGear by rememberUpdatedState(gear)
     val currentControl by rememberUpdatedState(control)
     val currentMotionBlocked by rememberUpdatedState(challenge.blocksControl || controlsPaused)
-    val ledState = remoteLedState(enabled, mediaState.recording, talk.active)
+    val ledState = remoteLedState(enabled, mediaState.recording || onboardRecording, talk.active)
     LaunchedEffect(connected.connected, ledState, control.remoteLeds) {
         if (connected.connected) model.setRemoteLed(control.remoteLeds.color(ledState))
     }
@@ -488,8 +597,8 @@ internal fun RemotePage(
                         it.isShiftPressed || Key.ShiftLeft in keys || Key.ShiftRight in keys)) {
                     ControlAction.Fire -> Unit
                     ControlAction.SwitchAmmo -> model.switchAmmo()
-                    ControlAction.Photo -> if (enabled) mediaControls.takePhoto()
-                    ControlAction.Recording -> if (enabled) mediaControls.toggleRecording()
+                    ControlAction.Photo -> if (enabled) triggerPhoto()
+                    ControlAction.Recording -> if (enabled) triggerRecord()
                     ControlAction.PushToTalk -> if (enabled && freshDown) talkPress("keyboard", true)
                     ControlAction.RobotMicrophone -> if (enabled) mediaControls.toggleRobotMicrophone()
                     ControlAction.Gear1 -> model.selectGear(1)
@@ -551,7 +660,7 @@ internal fun RemotePage(
         val compactHeight = hudHeight < HanppieDesignTokens.CompactHeightBreakpoint
         val edgeTop = if (compactHeight) 6.dp else HanppieDesignTokens.RemoteEdgePadding
         val edgeHorizontal = if (compactHeight) 10.dp else HanppieDesignTokens.RemoteEdgePadding
-        val edgeBottom = if (compactHeight) HanppieDesignTokens.RemoteEdgePaddingCompact else 28.dp
+        val edgeBottom = if (compactHeight) 20.dp else 32.dp
         val topControlSpacing = if (compactHeight) 2.dp else 6.dp
         val taskTop = edgeTop + HanppieDesignTokens.TouchTarget + 6.dp
         val toolbarEnabled = connected.connected && activeWindow && navigationEnabled
@@ -563,65 +672,137 @@ internal fun RemotePage(
         val canOpenTools = toolbarEnabled && !armMode && !challenge.ownsRound && !challengeChoosing
         fun openOverlay(next: CockpitOverlay) {
             if (overlay == next) { closeOverlay(); return }
-            if (next == CockpitOverlay.CAPTURE) {
-                suppressedKeys = suppressedKeys + physicalKeys
-                keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire()
-                aimInput.stop()
-                model.robotArm.stopControl(); model.stopFiring(); model.drive(0.0, 0.0, 0.0, 0.0, 0.0)
-                model.pushToTalk.cancel()
-                releaseTalk()
-            }
             toolError = null
             overlay = next
         }
-        Row(Modifier.align(Alignment.TopCenter).padding(horizontal = edgeHorizontal).padding(top = edgeTop)
-            .fillMaxWidth().testTag("remote-toolbar").then(reserveVisionSpace("toolbar"))
-            .horizontalScroll(rememberScrollState()).widthIn(min = (hudWidth - edgeHorizontal * 2).coerceAtLeast(0.dp)),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Row(horizontalArrangement = Arrangement.spacedBy(topControlSpacing), verticalAlignment = Alignment.CenterVertically) {
-                onBack?.let { back -> HudIconButton(tr(Res.string.back_to_console), WorkbenchGlyph.BACK,
-                    enabled = navigationEnabled && activeWindow, action = back) }
-                if (connected.canStop) HudIconButton(tr(Res.string.stop_script), WorkbenchGlyph.STOP, enabled = inputEnabled && activeWindow, action = model::stop)
-                if (toolbarEnabled && onHealth != null) cn.elonzh.hanppie.ui.robot.device.RobotHealthAlertButton(model, onHealth)
-                if (hasArmControls) HudIconButton(tr(Res.string.arm_control_label), WorkbenchGlyph.SETTINGS, selected = armMode,
-                    modifier = Modifier.testTag("remote-arm-toggle").semantics { selected = armMode },
-                    enabled = enabled && !tracking.blocksManualControl && !vision.ownsPipeline && !challenge.ownsRound && !controlsPaused && !connected.busy) {
-                    aimInput.stop()
-                    keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire(); keyboardHints = false
-                    suppressedKeys = suppressedKeys + physicalKeys
-                    model.clearRemoteInputs(); closeOverlay(); armMode = !armMode; focus.requestFocus()
-                }
-            }
-            Row(Modifier.padding(horizontal = 4.dp)
-                .background(HanppieDesignTokens.RemoteHudSurface.copy(alpha = .82f), RoundedCornerShape(24.dp))
-                .padding(horizontal = 6.dp).heightIn(min = 48.dp).testTag("remote-telemetry"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BatteryIcon(connected.battery, HanppieDesignTokens.RemoteHudContent)
-                    Text(if (connected.connected) "${connected.battery ?: "—"}%" else "—",
-                        modifier = Modifier.width(36.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)), maxLines = 1,
-                        color = HanppieDesignTokens.RemoteHudContent, style = MiuixTheme.textStyles.footnote1)
-                }
-                SignalIndicator(connected.signalQuality)
-                val canRecenter = enabled && manualActionsEnabled && !vision.ownsGimbal && connected.gimbal != null
-                if (display.showGimbalAngle) HeadingIndicator(connected.gimbal?.yawDegrees, Modifier.sizeIn(minHeight = 48.dp)
-                    .testTag("recenter-gimbal").clickable(enabled = canRecenter, role = Role.Button, onClickLabel = tr(Res.string.recenter_gimbal)) {
-                        model.recenterGimbal(); focus.requestFocus()
-                    })
-                else HudIconButton(tr(Res.string.recenter_gimbal), WorkbenchGlyph.CROSSHAIR, enabled = canRecenter) {
-                    model.recenterGimbal(); focus.requestFocus()
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(topControlSpacing), verticalAlignment = Alignment.CenterVertically) {
-                RemoteMediaHud(mediaControls, toolbarEnabled, spacing = topControlSpacing)
-                CameraZoomButton(zoom, toolbarEnabled && !armMode && !challenge.ownsRound && !challengeChoosing) { openOverlay(CockpitOverlay.ZOOM) }
-                OnboardCaptureButton(model.robotCamera, toolbarEnabled && !challenge.ownsRound && !challengeChoosing) {
-                    openOverlay(CockpitOverlay.CAPTURE)
-                }
-                HudIconButton(tr(Res.string.cockpit_tools), WorkbenchGlyph.MORE, enabled = canOpenTools,
-                    selected = overlay == CockpitOverlay.TOOLS, modifier = Modifier.testTag("cockpit-tools")) { openOverlay(CockpitOverlay.TOOLS) }
-            }
+        LaunchedEffect(mediaState.notice) {
+            if (mediaState.notice != null) { delay(3_000); mediaControls.notice(null) }
         }
+        LaunchedEffect(toolError) {
+            if (toolError != null && overlay != CockpitOverlay.TOOLS) { delay(3_500); toolError = null }
+        }
+        RemoteTopBar(
+            modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = edgeHorizontal).padding(top = edgeTop)
+                .fillMaxWidth().testTag("remote-toolbar").then(reserveVisionSpace("toolbar")),
+            availableWidth = (hudWidth - edgeHorizontal * 2).coerceAtLeast(0.dp),
+            gap = topControlSpacing,
+            left = {
+                Row(horizontalArrangement = Arrangement.spacedBy(topControlSpacing), verticalAlignment = Alignment.CenterVertically) {
+                    onBack?.let { back -> HudIconButton(tr(Res.string.back_to_console), WorkbenchGlyph.BACK,
+                        enabled = navigationEnabled && activeWindow, action = back) }
+                    if (connected.canStop) HudIconButton(tr(Res.string.stop_script), WorkbenchGlyph.STOP, enabled = inputEnabled && activeWindow, action = model::stop)
+                    if (!armMode && overlay != CockpitOverlay.TOOLS) {
+                        if (tracking.phase == cn.elonzh.hanppie.robot.tracking.TrackingPhase.TARGET_READY) {
+                            HudIconButton(tr(Res.string.tracking_start_follow), WorkbenchGlyph.PLAY,
+                                enabled = canStartTool || tracking.active, selected = true,
+                                modifier = Modifier.testTag("tracking-confirm")) {
+                                model.confirmObjectTracking(); focus.requestFocus()
+                            }
+                        }
+                        if (tracking.blocksManualControl) {
+                            HudIconButton(tr(Res.string.tracking_stop), WorkbenchGlyph.RECORD_STOP,
+                                enabled = tracking.phase != cn.elonzh.hanppie.robot.tracking.TrackingPhase.STOPPING,
+                                modifier = Modifier.testTag("tracking-stop")) {
+                                model.stopObjectTracking(); focus.requestFocus()
+                            }
+                        } else if (tracking.phase == cn.elonzh.hanppie.robot.tracking.TrackingPhase.ERROR) {
+                            HudIconButton(tr(Res.string.tracking_retry), WorkbenchGlyph.REFRESH,
+                                enabled = canStartTool,
+                                modifier = Modifier.testTag("tracking-start")) {
+                                aimInput.stop()
+                                keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire()
+                                toolError = model.startObjectTracking()
+                                focus.requestFocus()
+                            }
+                            HudIconButton(tr(Res.string.close), WorkbenchGlyph.CLOSE,
+                                enabled = true,
+                                modifier = Modifier.testTag("tracking-dismiss")) {
+                                model.stopObjectTracking(); focus.requestFocus()
+                            }
+                        }
+                    }
+                    if (toolbarEnabled && onHealth != null) cn.elonzh.hanppie.ui.robot.device.RobotHealthAlertButton(
+                        model, onHealth, pillHeight = HanppieDesignTokens.RemoteHudVisualHeight)
+                    if (hasArmControls) HudIconButton(tr(Res.string.arm_control_label), WorkbenchGlyph.ROBOT_ARM, selected = armMode,
+                        modifier = Modifier.testTag("remote-arm-toggle").semantics { selected = armMode },
+                        enabled = enabled && !tracking.blocksManualControl && !vision.ownsPipeline && !challenge.ownsRound && !controlsPaused && !connected.busy) {
+                        aimInput.stop()
+                        keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire(); keyboardHints = false
+                        suppressedKeys = suppressedKeys + physicalKeys
+                        model.clearRemoteInputs(); closeOverlay(); armMode = !armMode; focus.requestFocus()
+                    }
+                }
+            },
+            center = {
+                val visualHeight = HanppieDesignTokens.RemoteHudVisualHeight
+                val lowBattery = connected.connected && connected.battery?.let { it <= 20 } == true
+                val batteryInk = if (lowBattery) HanppieDesignTokens.RemoteHudDanger else HanppieDesignTokens.RemoteHudContent
+                Row(
+                    Modifier.heightIn(min = HanppieDesignTokens.TouchTarget)
+                        .drawBehind {
+                            val h = visualHeight.toPx()
+                            val vInset = ((size.height - h) / 2f).coerceAtLeast(0f)
+                            val corner = CornerRadius(h / 2f)
+                            val pillSize = Size(size.width, h)
+                            drawRoundRect(
+                                HanppieDesignTokens.RemoteHudSurface.copy(alpha = HanppieDesignTokens.RemoteHudAlpha),
+                                topLeft = Offset(0f, vInset),
+                                size = pillSize,
+                                cornerRadius = corner,
+                            )
+                            drawRoundRect(
+                                HanppieDesignTokens.RemoteHudBorder,
+                                topLeft = Offset(0f, vInset),
+                                size = pillSize,
+                                cornerRadius = corner,
+                                style = Stroke(1.dp.toPx()),
+                            )
+                        }
+                        .padding(horizontal = 14.dp)
+                        .testTag("remote-telemetry"),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BatteryIcon(connected.battery, batteryInk, Modifier.size(19.dp))
+                        Text(
+                            if (connected.connected) "${connected.battery ?: "—"}%" else "—",
+                            maxLines = 1,
+                            color = batteryInk,
+                            style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+                        )
+                    }
+                    Box(Modifier.width(1.dp).height(12.dp).background(Color.White.copy(alpha = 0.16f)))
+                    SignalIndicator(connected.signalQuality)
+                    Box(Modifier.width(1.dp).height(12.dp).background(Color.White.copy(alpha = 0.16f)))
+                    val canRecenter = enabled && manualActionsEnabled && !vision.ownsGimbal && connected.gimbal != null
+                    if (display.showGimbalAngle) HeadingIndicator(connected.gimbal?.yawDegrees, Modifier.sizeIn(minHeight = 48.dp)
+                        .testTag("recenter-gimbal").clickable(enabled = canRecenter, role = Role.Button, onClickLabel = tr(Res.string.recenter_gimbal)) {
+                            model.recenterGimbal(); focus.requestFocus()
+                        })
+                    else HudIconButton(tr(Res.string.recenter_gimbal), WorkbenchGlyph.RECENTER_GIMBAL, enabled = canRecenter) {
+                        model.recenterGimbal(); focus.requestFocus()
+                    }
+                }
+            },
+            right = {
+                Row(horizontalArrangement = Arrangement.spacedBy(topControlSpacing), verticalAlignment = Alignment.CenterVertically) {
+                    RemoteMediaHud(
+                        controls = mediaControls,
+                        enabled = toolbarEnabled && !challenge.ownsRound && !challengeChoosing,
+                        storage = captureStorage,
+                        camera = cameraState,
+                        onPhoto = { triggerPhoto() },
+                        onRecord = { triggerRecord() },
+                        spacing = topControlSpacing,
+                    )
+                    CameraZoomButton(zoom, toolbarEnabled && !armMode && !challenge.ownsRound && !challengeChoosing,
+                        selected = overlay == CockpitOverlay.ZOOM) { openOverlay(CockpitOverlay.ZOOM) }
+                    HudIconButton(tr(Res.string.cockpit_tools), WorkbenchGlyph.MORE, enabled = canOpenTools,
+                        selected = overlay == CockpitOverlay.TOOLS || aimState.active || toolsActive, modifier = Modifier.testTag("cockpit-tools")) { openOverlay(CockpitOverlay.TOOLS) }
+                }
+            },
+        )
         if (!landscapeReady) {
             Text(tr(Res.string.rotate_for_remote), Modifier.align(Alignment.Center).padding(24.dp),
                 color = colors.onSurface, style = MiuixTheme.textStyles.subtitle)
@@ -629,13 +810,11 @@ internal fun RemotePage(
         }
         val panelModifier = Modifier.align(Alignment.TopEnd).padding(top = taskTop, end = edgeHorizontal)
         val panelHeight = (hudHeight - taskTop - 76.dp).coerceAtLeast(80.dp)
-        if (challenge.ownsRound && challenge.phase != ChallengePhase.RESULT) ChallengeHud(challenge,
-            Modifier.align(Alignment.TopCenter).padding(top = taskTop).then(reserveVisionSpace("challenge")), model::stopChallenge)
 
         val stickSize = if (compactHeight) {
             (hudHeight * 0.27f).coerceIn(HanppieDesignTokens.RemoteStickCompactMin, HanppieDesignTokens.RemoteStickCompactMax)
         } else HanppieDesignTokens.RemoteStick
-        val touchInset = if (compactHeight) (hudWidth * 0.03f).coerceIn(16.dp, 40.dp) else (hudWidth * 0.06f).coerceIn(32.dp, 80.dp)
+        val touchInset = if (compactHeight) (hudWidth * 0.08f).coerceIn(44.dp, 80.dp) else (hudWidth * 0.08f).coerceIn(48.dp, 96.dp)
         val touchGap = if (compactHeight) 4.dp else 8.dp
         if (armMode) cn.elonzh.hanppie.ui.robot.arm.RobotArmControls(model.robotArm,
             enabled && !connected.busy && !controlsPaused, videoFresh,
@@ -690,77 +869,179 @@ internal fun RemotePage(
                     androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp)
                 .testTag("keyboard-hints"), color = HanppieDesignTokens.RemoteHudMuted, fontSize = 10.sp, maxLines = 2)
         }
-        if (!armMode) Column(Modifier.align(if (keyboardHints) Alignment.BottomCenter else Alignment.BottomEnd)
-            .padding(end = if (keyboardHints) 0.dp else touchInset + stickSize + 12.dp,
-                bottom = if (keyboardHints) (if (compactHeight) 56.dp else 76.dp) else edgeBottom)
-            .then(reserveVisionSpace("aim-input")), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            GunCoolingControls(gunCooling, enabled && manualActionsEnabled && !connected.busy) {
-                model.coolGun(); focus.requestFocus()
-            }
-            Row(Modifier.widthIn(max = 420.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PushToTalkControls(model.pushToTalk, talk,
+        // Secondary bottom control stays strictly fixed in geometry; gyroscope moved into Tools menu, notices at top-center.
+        if (!armMode) Row(
+            Modifier.align(if (keyboardHints) Alignment.BottomCenter else Alignment.BottomEnd)
+                .padding(
+                    end = if (keyboardHints) 0.dp else touchInset + stickSize + 12.dp,
+                    bottom = if (keyboardHints) (if (compactHeight) 56.dp else 76.dp) else edgeBottom,
+                )
+                .then(reserveVisionSpace("aim-input")),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PushToTalkButton(
+                model.pushToTalk,
+                talk,
                 enabled && !challenge.blocksControl && !controlsPaused,
                 onPress = { pressed ->
                     if (pressed) { keyboardHints = false; focus.requestFocus() }
                     talkPress("pointer", pressed)
-                }, onToggle = {
+                },
+                onToggle = {
                     focus.requestFocus()
                     if (talk.recording) releaseTalk()
                     else { talkPresses = emptySet(); talkPress("accessibility", true) }
-                })
-            AimInputControls(aimInput, aimState,
-                enabled && manualActionsEnabled && !gunCooling.ownsCooling && !vision.ownsGimbal && !connected.busy && inputLifecycleState.isAtLeast(Lifecycle.State.RESUMED),
-                Modifier.weight(1f, fill = false)) inputStart@ {
-                if (!inputLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@inputStart
-                model.clearRemoteInputs(); keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire()
-                suppressedKeys = suppressedKeys + physicalKeys
-                // Transfer focus before acquisition: the button-to-cockpit transition retires old input.
-                focus.requestFocus()
-                if (aimState.active) aimInput.stop() else aimInput.startGyroscope()
-            }
-            }
+                },
+            )
         }
+        val gyroEnabled = enabled && manualActionsEnabled && !gunCooling.ownsCooling && !vision.ownsGimbal && !connected.busy && inputLifecycleState.isAtLeast(Lifecycle.State.RESUMED)
         val toolControls = @Composable { inMenu: Boolean ->
             VisionModeControls(vision, tracking, canStartTool, Modifier.then(reserveVisionSpace("vision")),
                 onStart = { mode, color ->
                     aimInput.stop()
                     keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire()
                     val issue = model.startVision(mode, color)
-                    if (issue == null) closeOverlay() else { overlay = CockpitOverlay.TOOLS; toolError = issue }
+                    overlay = null
+                    toolError = issue
                     focus.requestFocus()
                 }, onStop = { model.stopVision(); focus.requestFocus() },
                 onStartTracking = {
                     aimInput.stop()
                     keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire()
                     val issue = model.startObjectTracking()
-                    if (issue == null) closeOverlay() else { overlay = CockpitOverlay.TOOLS; toolError = issue }
+                    overlay = null
+                    toolError = issue
                     focus.requestFocus()
                 }, onConfirmTracking = { model.confirmObjectTracking(); focus.requestFocus() },
                 onStopTracking = { model.stopObjectTracking(); focus.requestFocus() }, inMenu = inMenu,
                 onChallenge = {
                     closeOverlay(); aimInput.stop(); model.clearRemoteInputs()
                     challengeChoosing = true
+                },
+                additionalMenuItems = {
+                    AimInputMenuRow(aimInput, aimState, gyroEnabled) inputStart@{
+                        if (!inputLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@inputStart
+                        model.clearRemoteInputs(); keys = emptySet(); left = Offset.Zero; right = Offset.Zero; firePointerHeld = false; pressureInput.retire()
+                        suppressedKeys = suppressedKeys + physicalKeys
+                        val turningOn = !aimState.active
+                        closeOverlay()
+                        // Transfer focus before acquisition: the button-to-cockpit transition retires old input.
+                        focus.requestFocus()
+                        if (turningOn) aimInput.startGyroscope() else aimInput.stop()
+                    }
+                    if (onAlbum != null) {
+                        CockpitMenuRow(
+                            label = tr(Res.string.robot_album),
+                            enabled = toolbarEnabled,
+                            tag = "tools-album-open",
+                            glyph = WorkbenchGlyph.MEDIA_LIBRARY,
+                            trailing = WorkbenchGlyph.CHEVRON_RIGHT,
+                        ) {
+                            closeOverlay()
+                            onAlbum()
+                        }
+                    }
                 })
         }
-        if (toolsActive && !challenge.ownsRound && !armMode && overlay != CockpitOverlay.TOOLS) {
-            Box(Modifier.align(Alignment.TopCenter).padding(top = taskTop)) { toolControls(false) }
+        // Fixed top-center HUD notification slot: keeps every status, alert, and active task banner off the thumb zones.
+        Column(
+            Modifier.align(Alignment.TopCenter)
+                .padding(top = taskTop, start = edgeHorizontal, end = edgeHorizontal)
+                .widthIn(max = (hudWidth - edgeHorizontal * 2).coerceAtMost(460.dp))
+                .testTag("remote-hud-notices")
+                .then(reserveVisionSpace("hud-notices")),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (challenge.ownsRound && challenge.phase != ChallengePhase.RESULT) {
+                ChallengeHud(challenge, Modifier.then(reserveVisionSpace("challenge")), model::stopChallenge)
+            } else if (!armMode && overlay != CockpitOverlay.TOOLS) {
+                if (vision.phase !in listOf(cn.elonzh.hanppie.robot.vision.VisionPhase.OFF, cn.elonzh.hanppie.robot.vision.VisionPhase.CLOSED)) {
+                    toolControls(false)
+                } else if (tracking.phase != cn.elonzh.hanppie.robot.tracking.TrackingPhase.OFF) {
+                    ObjectTrackingStatusPill(tracking, Modifier.then(reserveVisionSpace("tracking")))
+                }
+            }
+            if (!armMode) {
+                GunCoolingControls(gunCooling, enabled && manualActionsEnabled && !connected.busy) {
+                    model.coolGun(); focus.requestFocus()
+                }
+                PushToTalkNotice(model.pushToTalk, talk)
+                AimInputNotice(aimInput, aimState)
+            }
+            if (overlay != CockpitOverlay.TOOLS) {
+                toolError?.let { error ->
+                    HudNoticePill(danger = true) {
+                        Text(error.resolve(), Modifier.padding(vertical = 4.dp).testTag("cockpit-tool-error")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                            color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp)
+                    }
+                }
+            }
+            if (onboardRecording) {
+                HudNoticePill(Modifier.testTag("sd-recording-badge"), danger = true) {
+                    Text(
+                        tr(Res.string.camera_capture_recording_badge, cameraState.storage?.recordingSeconds ?: 0),
+                        Modifier.padding(vertical = 4.dp),
+                        color = HanppieDesignTokens.RemoteHudDanger,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+            sdNotice?.resolve()?.let { notice ->
+                HudNoticePill(Modifier.testTag("sd-capture-notice"), danger = sdNoticeDanger) {
+                    Text(notice, Modifier.padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp)
+                    if (sdAllowForceStop) {
+                        CockpitPillButton(tr(Res.string.stop_recording), toolbarEnabled && !cameraState.storageBusy,
+                            "sd-record-force-stop", danger = true) {
+                            sdAllowForceStop = false
+                            model.robotCamera.capture(CaptureAction.STOP_RECORDING)
+                        }
+                        CockpitPillButton(tr(Res.string.close), true, "sd-notice-dismiss") {
+                            sdNotice = null
+                            sdAllowForceStop = false
+                        }
+                    }
+                }
+            }
+            mediaState.notice?.resolve()?.let { notice ->
+                HudNoticePill(Modifier.testTag("workbench-toast")) {
+                    Text(notice, Modifier.padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp)
+                }
+            }
+        }
+        val toolsWidth = if (LocalDensity.current.fontScale > 1.15f) 244.dp else 208.dp
+        if (overlay != null) {
+            // Tapping any blank area below the top bar dismisses the open cockpit popover.
+            Box(
+                Modifier.fillMaxSize().padding(top = taskTop).testTag("cockpit-overlay-scrim")
+                    .pointerInput(overlay) { detectTapGestures { closeOverlay() } },
+            )
         }
         when (overlay) {
-            CockpitOverlay.ZOOM -> CameraZoomPanel(zoom, canZoom, panelHeight, panelModifier, ::closeOverlay) { model.cameraZoom.setZoom(it) }
-            CockpitOverlay.CAPTURE -> OnboardCapturePanel(model.robotCamera, connected.connected, toolbarEnabled && !zoom.busy,
-                panelHeight, panelModifier, onAlbum, ::closeOverlay)
-            CockpitOverlay.TOOLS -> CockpitPanel(tr(Res.string.cockpit_tools), panelModifier.testTag("cockpit-tools-panel"), ::closeOverlay) {
-                Column(Modifier.heightIn(max = panelHeight).verticalScroll(rememberScrollState())) {
-                    toolError?.let { Text(it.resolve(), Modifier.testTag("cockpit-tool-error"), fontSize = 13.sp) }
+            CockpitOverlay.ZOOM -> CameraZoomPanel(zoom, canZoom, panelHeight, panelModifier) { model.cameraZoom.setZoom(it) }
+            CockpitOverlay.TOOLS -> CockpitPanel(
+                title = null,
+                modifier = panelModifier.testTag("cockpit-tools-panel"),
+                minWidth = 188.dp,
+                maxWidth = toolsWidth,
+                onClose = null,
+            ) {
+                Column(Modifier.heightIn(max = panelHeight).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    toolError?.let { Text(it.resolve(), Modifier.testTag("cockpit-tool-error"), fontSize = 12.sp,
+                        color = HanppieDesignTokens.RemoteHudDanger) }
                     if (!canStartTool && !toolsActive) Text(tr(when {
                         !videoFresh -> Res.string.cockpit_waiting_video
                         zoom.busy -> Res.string.camera_zoom_changing
                         toolsNeedReset -> Res.string.cockpit_tools_needs_one_x
                         else -> Res.string.challenge_not_ready
-                    }), fontSize = 13.sp)
-                    if (toolsNeedReset) HudTextButton(tr(Res.string.camera_zoom_reset), canZoom && !zoom.busy, "tools-zoom-reset") {
+                    }), fontSize = 12.sp, color = HanppieDesignTokens.RemoteHudMuted)
+                    if (toolsNeedReset) CockpitPillButton(tr(Res.string.camera_zoom_reset), canZoom && !zoom.busy,
+                        "tools-zoom-reset", modifier = Modifier.fillMaxWidth()) {
                         model.cameraZoom.setZoom(100)
                     }
                     toolControls(true)
@@ -771,9 +1052,51 @@ internal fun RemotePage(
         ChallengePanels(challengeChoosing, challenge, canStartTool, challengeSoundEnabled, { challengeSoundEnabled = it },
             panelHeight, panelModifier, { challengeChoosing = false }, model::startChallenge, model::stopChallenge,
             { model.dismissChallenge(); focus.requestFocus() })
-        WorkbenchToast(mediaState.notice?.resolve()) { mediaControls.notice(null) }
         }
 
+    }
+}
+
+/** Keeps telemetry centered whenever space permits, yielding smoothly on narrow widths without overlap. */
+@Composable
+private fun RemoteTopBar(
+    modifier: Modifier,
+    availableWidth: Dp,
+    gap: Dp,
+    left: @Composable () -> Unit,
+    center: @Composable () -> Unit,
+    right: @Composable () -> Unit,
+) {
+    Box(modifier.horizontalScroll(rememberScrollState())) {
+        Layout(
+            content = {
+                Box { left() }
+                Box { center() }
+                Box { right() }
+            },
+        ) { measurables, constraints ->
+            val minWidthPx = availableWidth.roundToPx().coerceAtLeast(constraints.minWidth)
+            val gapPx = gap.roundToPx()
+            val childConstraints = constraints.copy(minWidth = 0, minHeight = 0, maxWidth = androidx.compose.ui.unit.Constraints.Infinity)
+            val leftPlaceable = measurables[0].measure(childConstraints)
+            val centerPlaceable = measurables[1].measure(childConstraints)
+            val rightPlaceable = measurables[2].measure(childConstraints)
+            val leftGap = if (leftPlaceable.width > 0) gapPx else 0
+            val rightGap = if (rightPlaceable.width > 0) gapPx else 0
+            val requiredWidth = leftPlaceable.width + leftGap + centerPlaceable.width + rightGap + rightPlaceable.width
+            val totalWidth = maxOf(minWidthPx, requiredWidth)
+            val totalHeight = maxOf(leftPlaceable.height, centerPlaceable.height, rightPlaceable.height)
+            val minCenterX = leftPlaceable.width + leftGap
+            val maxCenterX = totalWidth - rightPlaceable.width - rightGap - centerPlaceable.width
+            val idealCenterX = (totalWidth - centerPlaceable.width) / 2
+            val centerX = if (minCenterX <= maxCenterX) idealCenterX.coerceIn(minCenterX, maxCenterX) else minCenterX
+            val rightX = maxOf(centerX + centerPlaceable.width + rightGap, totalWidth - rightPlaceable.width)
+            layout(totalWidth, totalHeight) {
+                leftPlaceable.placeRelative(0, (totalHeight - leftPlaceable.height) / 2)
+                centerPlaceable.placeRelative(centerX, (totalHeight - centerPlaceable.height) / 2)
+                rightPlaceable.placeRelative(rightX, (totalHeight - rightPlaceable.height) / 2)
+            }
+        }
     }
 }
 
@@ -802,15 +1125,37 @@ private fun keyboardHint(shortcuts: ControlShortcuts): String = listOf(tr(
 private fun SignalIndicator(quality: Int?) {
     val label = signalQualityLabel(quality)
     val description = tr(Res.string.signal_strength_value, label)
-    val glyph = when {
-        quality == null || quality !in 0..255 -> WorkbenchGlyph.SIGNAL_UNKNOWN
-        quality < 20 -> WorkbenchGlyph.SIGNAL_LOW
-        quality < 40 -> WorkbenchGlyph.SIGNAL_MEDIUM
-        else -> WorkbenchGlyph.SIGNAL
+    val level = when {
+        quality == null || quality !in 0..255 -> 0
+        quality < 20 -> 1
+        quality < 40 -> 2
+        quality < 70 -> 3
+        else -> 4
     }
-    Box(Modifier.size(20.dp).testTag("remote-signal").semantics { contentDescription = description },
-        contentAlignment = Alignment.Center) {
-        WorkbenchIcon(glyph, HanppieDesignTokens.RemoteHudContent, Modifier.size(20.dp))
+    val activeColor = if (level == 1) HanppieDesignTokens.RemoteHudDanger else HanppieDesignTokens.RemoteHudContent
+    val inactiveColor = HanppieDesignTokens.RemoteHudContent.copy(alpha = 0.24f)
+    Box(
+        Modifier.size(18.dp).testTag("remote-signal").semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(15.dp, 12.dp)) {
+            val bars = 4
+            val gap = 2.dp.toPx()
+            val barWidth = (size.width - gap * (bars - 1)) / bars
+            val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+            val fractions = floatArrayOf(0.36f, 0.56f, 0.78f, 1.0f)
+            for (i in 0 until bars) {
+                val barHeight = size.height * fractions[i]
+                val x = i * (barWidth + gap)
+                val y = size.height - barHeight
+                drawRoundRect(
+                    color = if (i < level) activeColor else inactiveColor,
+                    topLeft = Offset(x, y),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = corner,
+                )
+            }
+        }
     }
 }
 
@@ -859,9 +1204,15 @@ private fun SignalIndicator(quality: Int?) {
     selected: Boolean = false, stateLabel: String? = null, artwork: DrawableResource? = null, modifier: Modifier = Modifier,
     onPressChange: ((Boolean) -> Unit)? = null, onAccessibilityClick: (() -> Unit)? = null, action: () -> Unit = {}) {
     val colors = MiuixTheme.colorScheme
-    val surface = if (selected) colors.primary else HanppieDesignTokens.RemoteHudSurface.copy(alpha = .60f)
+    val danger = cn.elonzh.hanppie.ui.design.HanppieTheme.colors.hudDanger
+    val surface = when {
+        symbol == WorkbenchGlyph.RECORD_STOP -> danger
+        selected -> colors.primary
+        else -> HanppieDesignTokens.RemoteHudSurface
+    }
     val ink = when {
-        symbol == WorkbenchGlyph.RECORD || symbol == WorkbenchGlyph.STOP -> cn.elonzh.hanppie.ui.design.HanppieTheme.colors.hudDanger
+        symbol == WorkbenchGlyph.RECORD_STOP -> HanppieDesignTokens.RemoteHudContent
+        symbol == WorkbenchGlyph.RECORD || symbol == WorkbenchGlyph.STOP -> danger
         selected -> colors.onPrimary
         else -> HanppieDesignTokens.RemoteHudContent
     }
@@ -891,11 +1242,10 @@ private fun SignalIndicator(quality: Int?) {
         modifier = modifier.size(HanppieDesignTokens.TouchTarget)
             .then(holdModifier)
             .drawBehind {
-                val radius = size.minDimension / 2 - 4.dp.toPx()
+                val radius = HanppieDesignTokens.RemoteHudVisualHeight.toPx() / 2f
                 if (artwork == null) {
-                    drawCircle(surface.copy(alpha = if (selected) .75f else .60f), radius)
-                    drawCircle(Color.White.copy(alpha = .22f), radius,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                    drawCircle(surface.copy(alpha = if (selected) 0.85f else HanppieDesignTokens.RemoteHudAlpha), radius)
+                    drawCircle(HanppieDesignTokens.RemoteHudBorder, radius, style = Stroke(1.dp.toPx()))
                 }
             }
             .semantics {

@@ -84,7 +84,7 @@ internal fun DevicePage(
         val shortWindow = availableHeight < 460.dp
         val wideHero = (availableWidth / fontScale) >= 560.dp || (availableWidth >= 500.dp && shortWindow)
         val stageSize = when {
-            shortWindow -> 164.dp
+            shortWindow -> if (availableHeight >= 340.dp) 180.dp else 156.dp
             wideHero && availableWidth >= 820.dp -> 260.dp
             wideHero -> 216.dp
             else -> 220.dp
@@ -100,11 +100,10 @@ internal fun DevicePage(
             if (wideHero) {
                 Row(
                     modifier = Modifier
-                        .widthIn(max = 860.dp)
-                        .fillMaxWidth()
-                        .padding(horizontal = if (shortWindow) 12.dp else 24.dp),
+                        .widthIn(max = 820.dp)
+                        .padding(horizontal = if (shortWindow) 16.dp else 28.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (shortWindow) 28.dp else 52.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(if (shortWindow) 32.dp else 52.dp, Alignment.CenterHorizontally),
                 ) {
                     CompanionStage(
                         connected = state.connected,
@@ -124,7 +123,7 @@ internal fun DevicePage(
                         centered = false,
                         compact = shortWindow,
                         onRemote = onRemote,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f, fill = false).widthIn(min = 220.dp, max = 360.dp),
                     )
                 }
             } else {

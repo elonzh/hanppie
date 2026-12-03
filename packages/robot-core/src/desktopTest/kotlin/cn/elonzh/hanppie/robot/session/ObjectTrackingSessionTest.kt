@@ -101,4 +101,53 @@ class ObjectTrackingSessionTest {
             } finally { session.close(); alive.set(false); peer.join(1_000) }
         }
     }
+
+    @Test fun trackingStartAndStopNeverSendUdpOnTheCallerThread() = runBlocking {
+        DatagramSocket(0, InetAddress.getLoopbackAddress()).use { robot ->
+            robot.soTimeout = 50
+            val alive = AtomicBoolean(true)
+            val peer = thread(isDaemon = true) {
+                while (alive.get()) try {
+                    val packet = DatagramPacket(ByteArray(65535), 65535)
+                    robot.receive(packet)
+                    val bytes = packet.data.copyOf(packet.length)
+                    robot.send(DatagramPacket(bytes, bytes.size, packet.socketAddress))
+                    for (f in Protocol.frames(bytes).filter { it.set == 0xa && it.receiver == 0xf1 }) {
+                        val envelope = AppEnvelope(bytes.u16(2), 80)
+                        val ack = envelope.direct(Protocol.duss(sender = 0xf1, receiver = 2,
+                            attr = 0xc0, set = 0xa, id = f.id, payload = byteArrayOf(0), sequence = f.sequence))
+                        robot.send(DatagramPacket(ack, ack.size, packet.socketAddress))
+                    }
+                } catch (_: SocketTimeoutException) { } catch (_: SocketException) { break }
+            }
+            val callerThread = Thread.currentThread()
+            val network = object : RobotNetwork {
+                override fun datagram() = object : DatagramSocket(null as java.net.SocketAddress?) {
+                    override fun send(p: DatagramPacket) {
+                        if (Thread.currentThread() === callerThread) {
+                            throw IllegalStateException("NetworkOnMainThreadException simulation")
+                        }
+                        super.send(p)
+                    }
+                }
+            }
+            val session = AppSession(
+                RobotTarget("127.0.0.1", "12345678", localPort = 0, remotePort = robot.localPort),
+                network = network,
+            )
+            try {
+                session.connect()
+                session.enterRemote()
+                val operator = launch(Dispatchers.IO) { while (isActive) { session.drive(0.0, 0.0, 0.0, 0.0, 0.0); delay(40) } }
+                try {
+                    // Invoke directly on the test/main caller thread; socket.send must execute on IO, never callerThread.
+                    session.startTracking()
+                    withTimeout(2_000) { while (session.tracking.value.phase != TrackingPhase.SEARCHING) delay(5) }
+                    session.stopTracking()
+                    withTimeout(2_000) { while (session.tracking.value.phase != TrackingPhase.OFF) delay(5) }
+                    session.halt()
+                } finally { operator.cancelAndJoin() }
+            } finally { session.close(); alive.set(false); peer.join(1_000) }
+        }
+    }
 }

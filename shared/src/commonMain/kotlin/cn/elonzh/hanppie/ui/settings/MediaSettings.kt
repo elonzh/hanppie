@@ -23,10 +23,17 @@ internal object VideoResolutionSerializer : KSerializer<VideoResolution> {
 }
 
 @Serializable
+internal enum class CaptureStorage {
+    LOCAL,
+    ROBOT_SD,
+}
+
+@Serializable
 internal data class MediaSettings(
     @Serializable(with = VideoResolutionSerializer::class)
     val videoResolution: VideoResolution = VideoResolution.R720P,
     val speakerVolume: Int = 50,
+    val captureStorage: CaptureStorage = CaptureStorage.LOCAL,
 ) {
     init {
         require(speakerVolume in 0..100) { "扬声器音量必须在 0 到 100 之间" }

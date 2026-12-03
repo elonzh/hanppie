@@ -36,6 +36,30 @@ import kotlin.test.*
 class RobotAlbumUiTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun defaultTabFollowsCaptureStorageSettingAndRemoteEntriesAreNewestFirst() {
+        Localization.initialize("zh", null)
+        val root = Files.createTempDirectory("hanppie-album-default-tab").toFile()
+        val model = testConsoleModel(albumDirectory = { PlatformFile(root) })
+        model.mediaSettings.value = model.mediaSettings.value.copy(captureStorage = CaptureStorage.ROBOT_SD)
+        val service = AlbumFixture().apply {
+            entries = listOf(
+                cn.elonzh.hanppie.robot.media.album.RobotMediaEntry(1, photo.size.toLong(), 0,
+                    cn.elonzh.hanppie.robot.media.CameraDate(2025, 1, 1, 10, 0, 0)),
+                cn.elonzh.hanppie.robot.media.album.RobotMediaEntry(2, photo.size.toLong(), 0,
+                    cn.elonzh.hanppie.robot.media.CameraDate(2025, 1, 2, 10, 0, 0)),
+            )
+        }
+        model.robotAlbum.attach(service)
+        try {
+            rule.setContent { TestWorkbenchTheme { RobotAlbumPage(model, onBack = {}) } }
+            rule.waitUntil(3_000) { model.robotAlbum.state.value.entries.size == 2 }
+            assertEquals(listOf(2L, 1L), model.robotAlbum.state.value.entries.map { it.index })
+            val newest = rule.onNodeWithTag("album-entry-2").assertIsDisplayed().getBoundsInRoot()
+            val older = rule.onNodeWithTag("album-entry-1").assertIsDisplayed().getBoundsInRoot()
+            assertTrue(newest.top < older.top, "Newest media entry must appear above older entries")
+        } finally { model.close(); root.deleteRecursively() }
+    }
+
     @Test fun visibleRowsLoadWithoutSelectionAndKeepFeedbackInsideTheThumbnail() {
         Localization.initialize("zh", null)
         val root = Files.createTempDirectory("hanppie-album-preview-loading").toFile()

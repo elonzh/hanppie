@@ -172,18 +172,8 @@ internal fun RobotExperience(
                 model.enableRemote()
             }
         }
-        if (reveal.value < 1f) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - reveal.value).coerceIn(0f, 1f) }) {
-                DevicePage(
-                    model = model,
-                    state = state,
-                    compact = compact,
-                    modifier = Modifier.fillMaxSize(),
-                    onRemote = { if (!active && state.connected && !state.scriptRunPhase.mayBeExecuting) requested = true },
-                    preparing = requested && !interactive,
-                )
-            }
-        }
+        // Keep prewarmed video below DevicePage in z-order so platform views (Android SurfaceView)
+        // never intercept taps on DevicePage in landscape while reveal == 0.
         if (mediaStarted) key(media) {
             Box(
                 Modifier
@@ -199,6 +189,23 @@ internal fun RobotExperience(
                 CompositionLocalProvider(LocalVideoPreview provides !active, LocalVideoStreamEnabled provides streamEnabled) {
                     video(media)
                 }
+            }
+        }
+        if (reveal.value < 1f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = (1f - reveal.value).coerceIn(0f, 1f) }
+                    .background(top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.background),
+            ) {
+                DevicePage(
+                    model = model,
+                    state = state,
+                    compact = compact,
+                    modifier = Modifier.fillMaxSize(),
+                    onRemote = { if (!active && state.connected && !state.scriptRunPhase.mayBeExecuting) requested = true },
+                    preparing = requested && !interactive,
+                )
             }
         }
         if (active) {

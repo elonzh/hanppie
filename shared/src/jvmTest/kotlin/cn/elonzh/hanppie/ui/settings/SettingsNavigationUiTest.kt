@@ -168,16 +168,21 @@ class SettingsNavigationUiTest {
             onNodeWithTag("settings-category-media").performScrollTo().performClick()
             onNodeWithTag("settings-detail-media").assertIsDisplayed()
             onNodeWithTag("video-resolution-selector").assertIsDisplayed()
+            onNodeWithTag("capture-storage-selector").assertIsDisplayed()
             onNodeWithTag("speaker-volume-card").assertIsDisplayed()
             onNodeWithTag("speaker-volume-slider").assertIsDisplayed()
             snapshot("settings-desktop-media", onRoot())
             onNodeWithTag("video-resolution-selector").performClick()
             onNodeWithTag("video-resolution-R1080P").performClick()
+            onNodeWithTag("capture-storage-selector").performClick()
+            onNodeWithTag("capture-storage-ROBOT_SD").performClick()
             onNodeWithTag("settings-save").performClick()
             waitUntil(timeoutMillis = 3_000) { !model.settingsBusy.value }
             runOnIdle {
                 assertEquals(cn.elonzh.hanppie.robot.media.VideoResolution.R1080P, model.mediaSettings.value.videoResolution)
                 assertEquals(cn.elonzh.hanppie.robot.media.VideoResolution.R1080P, runBlocking { store.load() }.media.videoResolution)
+                assertEquals(CaptureStorage.ROBOT_SD, model.mediaSettings.value.captureStorage)
+                assertEquals(CaptureStorage.ROBOT_SD, runBlocking { store.load() }.media.captureStorage)
             }
         } finally { model.close() }
     }

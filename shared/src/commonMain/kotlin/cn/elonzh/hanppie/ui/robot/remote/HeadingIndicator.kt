@@ -35,35 +35,40 @@ internal fun HeadingIndicator(relativeYaw: Double?, modifier: Modifier = Modifie
     val description = if (degrees == null) tr(Res.string.chassis_gimbal_angle_unknown)
         else tr(Res.string.chassis_heading_camera_value, angle)
     Row(modifier.semantics { contentDescription = description }, verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Canvas(Modifier.size(28.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(Modifier.size(20.dp)) {
             scale(size.width / 64f, size.height / 64f, pivot = Offset.Zero) {
                 val ink = Color(0xffb8c7ce)
                 val blue = Color(0xff88adbd)
                 // A fixed field-of-view wedge, not a barrel or a second moving direction arrow.
-                drawPath(Path().apply { moveTo(32f, 30f); lineTo(19f, 3f); lineTo(45f, 3f); close() }, blue.copy(alpha = .2f))
+                drawPath(Path().apply { moveTo(32f, 30f); lineTo(19f, 3f); lineTo(45f, 3f); close() }, blue.copy(alpha = .24f))
                 if (heading != null) rotate(heading.toFloat(), pivot = Offset(32f, 34f)) {
                     val chassis = Path().apply {
                         moveTo(32f, 14f); lineTo(43f, 24f); lineTo(43f, 49f)
                         lineTo(21f, 49f); lineTo(21f, 24f); close()
                     }
                     drawPath(chassis, Color(0xff3c4b55))
-                    drawPath(chassis, ink, style = Stroke(2f))
+                    drawPath(chassis, ink, style = Stroke(2.2f))
                     for (x in listOf(12f, 45f)) for (y in listOf(16f, 38f)) {
                         drawRoundRect(Color(0xff172028), Offset(x, y), Size(7f, 15f), CornerRadius(2f))
-                        drawRoundRect(ink, Offset(x, y), Size(7f, 15f), CornerRadius(2f), style = Stroke(1f))
+                        drawRoundRect(ink, Offset(x, y), Size(7f, 15f), CornerRadius(2f), style = Stroke(1.2f))
 
                     }
 
-                } else drawCircle(ink.copy(alpha = .35f), 18f, Offset(32f, 34f), style = Stroke(1f))
+                } else drawCircle(ink.copy(alpha = .38f), 18f, Offset(32f, 34f), style = Stroke(1.5f))
                 // Fixed camera point and field of view remain independent of the chassis.
                 drawCircle(Color(0xff172028), 6f, Offset(32f, 34f))
                 drawCircle(blue, 3f, Offset(32f, 34f))
             }
         }
-        Text(angle, modifier = Modifier.width(40.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-            color = HanppieDesignTokens.RemoteHudContent, fontSize = 11.sp, maxLines = 1)
+        Text(
+            angle,
+            style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1.copy(
+                fontSize = 12.sp,
+                fontFeatureSettings = "tnum",
+            ),
+            color = HanppieDesignTokens.RemoteHudContent,
+            maxLines = 1,
+        )
     }
 }

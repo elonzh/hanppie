@@ -30,6 +30,7 @@ import cn.elonzh.hanppie.ui.i18n.DateTimeStyle
 import cn.elonzh.hanppie.ui.i18n.formatLocalDateTime
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.robot.files.formatRobotFileSize
+import cn.elonzh.hanppie.ui.settings.CaptureStorage
 import io.github.vinceglb.filekit.readBytes
 import io.github.vinceglb.filekit.path
 import io.github.vinceglb.filekit.name
@@ -52,7 +53,7 @@ internal fun RobotAlbumPage(model: ConsoleController, modifier: Modifier = Modif
     val localListState = rememberLazyListState()
     val remoteListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var localTab by remember { mutableStateOf(true) }
+    var localTab by remember { mutableStateOf(model.mediaSettings.value.captureStorage != CaptureStorage.ROBOT_SD) }
     var selectedLocal by remember { mutableStateOf<LocalRobotMedia?>(null) }
     var remove by remember { mutableStateOf<LocalRobotMedia?>(null) }
     LaunchedEffect(state.connection) { if (state.connected) controller.refresh(); controller.loadLocal() }
@@ -128,12 +129,24 @@ internal fun RobotAlbumPage(model: ConsoleController, modifier: Modifier = Modif
                             if (localTab) {
                                 if (state.local.isEmpty()) item {
                                     when {
-                                        state.localLoading -> Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp)) }
-                                        state.localLoadFailed -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text(tr(Res.string.album_local_failed), Modifier.testTag("album-local-error"), fontSize = 14.sp, color = MiuixTheme.colorScheme.error)
-                                            Button(controller::loadLocal, Modifier.heightIn(min = 48.dp).testTag("album-local-retry")) { Text(tr(Res.string.album_retry)) }
+                                        state.localLoading -> Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator(Modifier.size(28.dp))
                                         }
-                                        state.localLoaded -> Text(tr(Res.string.album_local_empty), fontSize = 14.sp)
+                                        state.localLoadFailed -> AlbumEmptyState(
+                                            glyph = WorkbenchGlyph.INFO,
+                                            message = tr(Res.string.album_local_failed),
+                                            modifier = Modifier.fillParentMaxSize(),
+                                            isError = true,
+                                            messageTag = "album-local-error",
+                                            actionLabel = tr(Res.string.album_retry),
+                                            actionTag = "album-local-retry",
+                                            onAction = controller::loadLocal,
+                                        )
+                                        state.localLoaded -> AlbumEmptyState(
+                                            glyph = WorkbenchGlyph.MEDIA_LIBRARY,
+                                            message = tr(Res.string.album_local_empty),
+                                            modifier = Modifier.fillParentMaxSize(),
+                                        )
                                     }
                                 }
                                 items(state.local, key = { it.file.path }) { file ->
@@ -141,16 +154,31 @@ internal fun RobotAlbumPage(model: ConsoleController, modifier: Modifier = Modif
                                         state.localThumbnails[file.file.path], file.content == MediaContent.VIDEO, local == file, true, "album-local-${file.file.hashCode()}") { selectedLocal = file }
                                 }
                             } else {
-                                if (!state.connected) item { Text(tr(Res.string.album_connect_first), fontSize = 14.sp) }
+                                if (!state.connected) item {
+                                    AlbumEmptyState(
+                                        glyph = WorkbenchGlyph.CONNECT,
+                                        message = tr(Res.string.album_connect_first),
+                                        modifier = Modifier.fillParentMaxSize(),
+                                    )
+                                }
                                 else if (state.entries.isEmpty() && state.operation == AlbumOperation.REFRESH) item {
-                                    Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp)) }
+                                    Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(Modifier.size(28.dp))
+                                    }
                                 }
                                 else if (state.entries.isEmpty() && !state.busy) item {
-                                    if (state.listed) Text(tr(Res.string.album_onboard_empty), fontSize = 14.sp)
-                                    else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(tr(Res.string.album_request_failed), fontSize = 14.sp)
-                                        Button(controller::refresh, Modifier.heightIn(min = 48.dp)) { Text(tr(Res.string.album_retry)) }
-                                    }
+                                    if (state.listed) AlbumEmptyState(
+                                        glyph = WorkbenchGlyph.MEDIA_LIBRARY,
+                                        message = tr(Res.string.album_onboard_empty),
+                                        modifier = Modifier.fillParentMaxSize(),
+                                    ) else AlbumEmptyState(
+                                        glyph = WorkbenchGlyph.INFO,
+                                        message = tr(Res.string.album_request_failed),
+                                        modifier = Modifier.fillParentMaxSize(),
+                                        isError = true,
+                                        actionLabel = tr(Res.string.album_retry),
+                                        onAction = controller::refresh,
+                                    )
                                 }
                                 items(state.entries, key = { it.index }) { entry ->
                                     AlbumRow(remoteTitle(entry), creationTime(entry),
@@ -198,7 +226,11 @@ internal fun RobotAlbumPage(model: ConsoleController, modifier: Modifier = Modif
                                     }
                                     Text(if (state.downloads[entry.index] != null) tr(Res.string.album_saved_locally) else formatRobotFileSize(entry.size),
                                         Modifier.testTag(if (state.downloads[entry.index] != null) "album-downloaded" else "album-file-size"), fontSize = 13.sp, minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                } else Text(tr(Res.string.album_select_media), fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                } else AlbumEmptyState(
+                                    glyph = WorkbenchGlyph.MEDIA_LIBRARY,
+                                    message = tr(Res.string.album_select_media),
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
                         }
                         if (localTab && local != null) MediaFileActions(local, onOpen, onExport) { remove = local }
@@ -230,6 +262,60 @@ internal fun RobotAlbumPage(model: ConsoleController, modifier: Modifier = Modif
             }
         }
         WorkbenchToast((if (localTab) state.localError else state.error)?.resolve(), controller::dismissError)
+    }
+}
+
+@Composable
+private fun AlbumEmptyState(
+    glyph: WorkbenchGlyph,
+    message: String,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false,
+    messageTag: String? = null,
+    actionLabel: String? = null,
+    actionTag: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val colors = MiuixTheme.colorScheme
+    Box(modifier.padding(horizontal = 24.dp, vertical = 32.dp), contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier.widthIn(max = 280.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .background(
+                        if (isError) colors.errorContainer else colors.surfaceContainerHigh,
+                        CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                WorkbenchIcon(
+                    glyph,
+                    if (isError) colors.onErrorContainer else colors.onSurfaceVariantSummary,
+                    Modifier.size(26.dp),
+                )
+            }
+            Text(
+                message,
+                modifier = if (messageTag != null) Modifier.testTag(messageTag) else Modifier,
+                style = HanppieTheme.typography.body,
+                color = if (isError) colors.error else colors.onSurfaceVariantSummary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            if (actionLabel != null && onAction != null) {
+                Button(
+                    onAction,
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .then(if (actionTag != null) Modifier.testTag(actionTag) else Modifier),
+                ) {
+                    Text(actionLabel)
+                }
+            }
+        }
     }
 }
 

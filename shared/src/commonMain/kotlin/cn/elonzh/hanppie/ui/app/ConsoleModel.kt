@@ -400,7 +400,7 @@ internal class ConsoleModel(
         if (!remoteEnabled.value || !isForeground || !windowActive.value || state.value.busy || chat.state.value.running ||
             !videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) return
         stopFiring()
-        runCatching { current.coolGun() }.onFailure { log(it.message.orEmpty()) }
+        runCatching { current.coolGun() }.onFailure { log(it.message?.takeIf(String::isNotBlank) ?: it::class.simpleName.orEmpty()) }
     }
     private var challengeObserver: Job? = null
     override fun startChallenge(configuration: cn.elonzh.hanppie.robot.challenge.ChallengeConfiguration): UiText? {
@@ -412,7 +412,7 @@ internal class ConsoleModel(
             tracking.value.blocksManualControl || !videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) return uiText(cn.elonzh.hanppie.resources.Res.string.challenge_not_ready)
         clearRemoteInputs()
         return runCatching { current.startChallenge(configuration) }.fold(onSuccess = { null },
-            onFailure = { error -> log(error.message.orEmpty()); uiText(Res.string.challenge_not_ready) })
+            onFailure = { error -> log(error.message?.takeIf(String::isNotBlank) ?: error::class.simpleName.orEmpty()); uiText(Res.string.challenge_not_ready) })
     }
     override fun stopChallenge() { stopFiring(); runCatching { session.load()?.stopChallenge() } }
     override fun dismissChallenge() { runCatching { session.load()?.dismissChallenge() } }
@@ -437,7 +437,7 @@ internal class ConsoleModel(
             tracking.value.blocksManualControl || !videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) return unavailable
         gimbalCentering.cancel(); stopFiring()
         return runCatching { current.startVision(mode, color) }.exceptionOrNull()?.let { error ->
-            log(error.message.orEmpty())
+            log(error.message?.takeIf(String::isNotBlank) ?: error::class.simpleName.orEmpty())
             uiText(cn.elonzh.hanppie.resources.Res.string.vision_rejected)
         }
     }
@@ -449,7 +449,7 @@ internal class ConsoleModel(
         gimbalCentering.cancel(); stopFiring()
         return runCatching { action(current) }.exceptionOrNull()?.let { error ->
             runCatching { current.stopTracking() }
-            log(error.message.orEmpty())
+            log(error.message?.takeIf(String::isNotBlank) ?: error::class.simpleName.orEmpty())
             uiText(cn.elonzh.hanppie.resources.Res.string.tracking_rejected)
         }
     }

@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.ui.app.ConsoleController
@@ -23,7 +24,11 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-internal fun RobotHealthAlertButton(model: ConsoleController, onOpen: () -> Unit) {
+internal fun RobotHealthAlertButton(
+    model: ConsoleController,
+    onOpen: () -> Unit,
+    pillHeight: Dp = HanppieTheme.sizes.statusPillHeight,
+) {
     val health by model.robotHealth.state.collectAsState()
     val count = health.issues.count { it.severity >= 2 }
     if (count == 0) return
@@ -37,10 +42,10 @@ internal fun RobotHealthAlertButton(model: ConsoleController, onOpen: () -> Unit
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.height(HanppieTheme.sizes.statusPillHeight)
+            Modifier.height(pillHeight)
                 .clip(HanppieTheme.shapes.pill)
                 .background(colors.errorContainer)
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         ) {

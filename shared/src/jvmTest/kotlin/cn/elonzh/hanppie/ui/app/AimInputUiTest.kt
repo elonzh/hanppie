@@ -88,8 +88,14 @@ class AimInputUiTest {
                 runOnIdle { inputLifecycle.registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME) }
                 model.enableRemote()
                 waitUntil(timeoutMillis = 5000) { model.remoteEnabled.value }
+                fun openToolsAndToggleGyro() {
+                    if (onAllNodesWithTag("aim-gyro-toggle").fetchSemanticsNodes().isEmpty()) {
+                        onNodeWithTag("cockpit-tools").performClick()
+                    }
+                    onNodeWithTag("aim-gyro-toggle").assertIsEnabled().assertIsDisplayed().performClick()
+                }
                 onNodeWithTag("aim-mouse-toggle").assertDoesNotExist()
-                onNodeWithTag("aim-gyro-toggle").assertIsEnabled().assertIsDisplayed()
+                onNodeWithTag("aim-gyro-toggle").assertDoesNotExist()
                 onNodeWithTag("remote-touch-left").assertIsDisplayed()
                 onNodeWithTag("remote-touch-right").assertIsDisplayed()
                 capture("idle")
@@ -97,26 +103,28 @@ class AimInputUiTest {
                 waitUntil(timeoutMillis = 5000) { model.remoteInput.value[3] > 0 }
                 onNodeWithTag("remote-surface").performKeyInput { keyUp(Key.DirectionUp) }
                 waitUntil(timeoutMillis = 5000) { model.remoteInput.value.all { it == 0.0 } }
-                onNodeWithTag("aim-gyro-toggle").performClick()
+                openToolsAndToggleGyro()
                 waitUntil(timeoutMillis = 5000) { gyro.running && model.remoteInput.value[3] > 0 && model.remoteInput.value[4] < 0 }
+                onNodeWithTag("aim-input-status").assertDoesNotExist()
                 capture("gyro")
                 onNodeWithTag("remote-surface").performKeyInput { keyDown(Key.Escape); keyUp(Key.Escape) }
                 waitUntil(timeoutMillis = 5000) { !gyro.running && model.remoteInput.value.all { it == 0.0 } }
                 assertTrue(model.remoteEnabled.value)
-                onNodeWithTag("aim-gyro-toggle").performClick()
+                openToolsAndToggleGyro()
                 waitUntil(timeoutMillis = 5000) { gyro.running }
                 runOnIdle { gyro.age = 251 }
                 waitUntil(timeoutMillis = 5000) { !gyro.running && model.remoteInput.value.all { it == 0.0 } }
                 capture("stale")
                 runOnIdle { gyro.age = 0 }
                 waitForIdle(); assertFalse(gyro.running)
-                onNodeWithTag("aim-gyro-toggle").performClick()
+                openToolsAndToggleGyro()
                 waitUntil(timeoutMillis = 5000) { gyro.running }
                 runOnIdle { session.vision.value = cn.elonzh.hanppie.robot.vision.VisionState(
                     phase = cn.elonzh.hanppie.robot.vision.VisionPhase.ACTIVE,
                     mode = cn.elonzh.hanppie.robot.vision.VisionMode.ROBOT_AIM, enableMayBeActive = true) }
                 waitUntil(timeoutMillis = 5000) { !gyro.running }
                 runOnIdle { session.vision.value = cn.elonzh.hanppie.robot.vision.VisionState() }
+                onNodeWithTag("cockpit-tools").performClick()
                 waitUntil(timeoutMillis = 5000) {
                     onAllNodes(hasTestTag("aim-gyro-toggle") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                 }
@@ -129,7 +137,7 @@ class AimInputUiTest {
                     inputLifecycle.registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
                 }
                 waitForIdle(); assertFalse(gyro.running)
-                onNodeWithTag("aim-gyro-toggle").performClick()
+                openToolsAndToggleGyro()
                 waitUntil(timeoutMillis = 5000) { gyro.running }
                 runOnIdle { model.setForeground(false) }
                 waitUntil(timeoutMillis = 5000) { !gyro.running && !model.remoteEnabled.value }
@@ -156,7 +164,9 @@ class AimInputUiTest {
                 model.enableRemote()
                 waitUntil(timeoutMillis = 5000) { model.remoteEnabled.value }
                 onNodeWithTag("aim-mouse-toggle").assertDoesNotExist()
+                onNodeWithTag("cockpit-tools").performClick()
                 onNodeWithTag("aim-gyro-toggle").assertDoesNotExist()
+                onNodeWithTag("cockpit-tools").performClick()
                 onNodeWithTag("remote-touch-left").assertIsDisplayed()
                 onNodeWithTag("remote-touch-right").assertIsDisplayed()
                 capture("no-sensor")

@@ -119,6 +119,9 @@ import cn.elonzh.hanppie.resources.system_default
 import cn.elonzh.hanppie.resources.test_model_configuration
 import cn.elonzh.hanppie.resources.testing_model_configuration
 import cn.elonzh.hanppie.resources.thinking_depth
+import cn.elonzh.hanppie.resources.capture_storage
+import cn.elonzh.hanppie.resources.capture_storage_local
+import cn.elonzh.hanppie.resources.capture_storage_robot_sd
 import cn.elonzh.hanppie.resources.video_resolution
 import cn.elonzh.hanppie.robot.media.VideoResolution
 import androidx.compose.foundation.clickable
@@ -342,6 +345,19 @@ internal fun MediaSettingsContent(model: ConsoleController, onCamera: () -> Unit
     ) { id ->
         model.settingsMessage.value = null
         model.mediaSettings.value = media.copy(videoResolution = VideoResolution.valueOf(id))
+    }
+
+    SettingsDropdown(
+        label = tr(Res.string.capture_storage),
+        tag = "capture-storage",
+        selected = media.captureStorage.name,
+        values = listOf(
+            CaptureStorage.LOCAL.name to tr(Res.string.capture_storage_local),
+            CaptureStorage.ROBOT_SD.name to tr(Res.string.capture_storage_robot_sd),
+        ),
+    ) { id ->
+        model.settingsMessage.value = null
+        model.mediaSettings.value = media.copy(captureStorage = CaptureStorage.valueOf(id))
     }
 
     Text(tr(Res.string.speaker_volume), fontSize = 15.sp)

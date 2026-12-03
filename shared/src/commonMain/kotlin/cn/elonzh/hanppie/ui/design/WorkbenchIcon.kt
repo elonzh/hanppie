@@ -79,15 +79,22 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal enum class WorkbenchGlyph {
     BACK, ADD, IMPORT, EXPORT, UPLOAD, DOWNLOAD, SAVE, EDIT, DELETE, STOP, ACTIVITY, CHEVRON_RIGHT, CHEVRON_DOWN, CHEVRON_UP,
-    FILE, FILE_TEXT, FOLDER, REFRESH, MORE, OPEN, VIDEO, VIDEO_OFF, SPEAKER, MUTED, CAMERA, RECORD,
+    FILE, FILE_TEXT, FOLDER, REFRESH, MORE, OPEN, VIDEO, VIDEO_OFF, SPEAKER, MUTED, CAMERA, RECORD, RECORD_STOP,
     CROSSHAIR, SEARCH, CONNECT, WIFI, ROUTER, BATTERY, SIGNAL, SIGNAL_LOW, SIGNAL_MEDIUM, SIGNAL_UNKNOWN, PACKETS, MICROPHONE, SEND, ROBOT, CODE, CHAT, SETTINGS,
-    PLAY, PAUSE, GRIP_VERTICAL, INFO, COPY, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, GUIDE, WRAP_TEXT, GYROSCOPE, CLOSE,
+    PLAY, PAUSE, GRIP_VERTICAL, INFO, COPY, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, GUIDE, WRAP_TEXT,
+    GYROSCOPE, TRACKING, VISION, CHALLENGE, MEDIA_LIBRARY, ROBOT_ARM, RECENTER_GIMBAL, CLOSE,
 }
 
 internal val WorkbenchGlyph.icon: ImageVector get() = when (this) {
     WorkbenchGlyph.BACK -> Lucide.ArrowLeft
     WorkbenchGlyph.CLOSE -> Lucide.X
-    WorkbenchGlyph.GYROSCOPE -> Lucide.Smartphone
+    WorkbenchGlyph.GYROSCOPE -> HanppieIcons.GyroscopeMotion
+    WorkbenchGlyph.TRACKING -> HanppieIcons.ObjectTracking
+    WorkbenchGlyph.VISION -> HanppieIcons.VisionScan
+    WorkbenchGlyph.CHALLENGE -> HanppieIcons.ChallengeTrophy
+    WorkbenchGlyph.MEDIA_LIBRARY -> HanppieIcons.MediaLibrary
+    WorkbenchGlyph.ROBOT_ARM -> HanppieIcons.RobotArm
+    WorkbenchGlyph.RECENTER_GIMBAL -> HanppieIcons.RecenterGimbal
     WorkbenchGlyph.GUIDE -> Lucide.BookOpen
     WorkbenchGlyph.ADD -> Lucide.Plus
     WorkbenchGlyph.IMPORT -> Lucide.FileInput
@@ -113,7 +120,8 @@ internal val WorkbenchGlyph.icon: ImageVector get() = when (this) {
     WorkbenchGlyph.SPEAKER -> Lucide.Volume2
     WorkbenchGlyph.MUTED -> Lucide.VolumeX
     WorkbenchGlyph.CAMERA -> Lucide.Camera
-    WorkbenchGlyph.RECORD -> Lucide.Circle
+    WorkbenchGlyph.RECORD -> HanppieIcons.Record
+    WorkbenchGlyph.RECORD_STOP -> HanppieIcons.RecordStop
     WorkbenchGlyph.CROSSHAIR -> Lucide.Crosshair
     WorkbenchGlyph.SEARCH -> Lucide.Search
     WorkbenchGlyph.CONNECT -> Lucide.Plug

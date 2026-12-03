@@ -1656,6 +1656,12 @@
     <string name="power_wake_hint">Resume a robot that is in standby</string>
     <string name="power_reboot_hint">Restart the robot; the connection will close</string>
     <string name="power_shutdown_hint">Power off the robot; the connection will close</string>
+    <string name="capture_storage">Capture storage</string>
+    <string name="capture_storage_local">This device</string>
+    <string name="capture_storage_robot_sd">Robot SD card</string>
+    <string name="media_sd_photo_saved">Photo saved to SD card</string>
+    <string name="media_sd_recording_started">Recording to SD card</string>
+    <string name="media_sd_recording_stopped">Recording saved to SD card</string>
     <string name="media_photo_saved">Photo saved</string>
     <string name="media_video_saved">Recording saved</string>
     <string name="media_photo_failed">Could not save the photo. Try again.</string>

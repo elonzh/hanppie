@@ -163,7 +163,7 @@ class CameraZoomLayoutTest {
             }
             fun assertHudFit() {
                 val toolbar = onNodeWithTag("remote-toolbar").fetchSemanticsNode().boundsInRoot
-                val actions = listOf("remote-telemetry", "remote-audio-toggle", "camera-zoom", "onboard-capture-open", "cockpit-tools")
+                val actions = listOf("remote-telemetry", "remote-audio-toggle", "remote-photo", "remote-record", "camera-zoom", "cockpit-tools")
                 for (tag in actions) {
                     val action = onNodeWithTag(tag).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                     val bounds = action.fetchSemanticsNode().boundsInRoot
@@ -177,7 +177,7 @@ class CameraZoomLayoutTest {
                 setContent { TestWorkbenchTheme(appearance) {
                     CompositionLocalProvider(LocalDensity provides Density(1f, fontScale), LocalAimGyroscope provides { gyro }) {
                         LaunchedEffect(Unit) { while (true) { model.videoFrames.publish(null, video); delay(50) } }
-                        RemotePage(controller, onBack = {}, mediaControls = media,
+                        RemotePage(controller, onBack = {}, mediaControls = media, onAlbum = {},
                             videoContent = { Image(video, "Synthetic HUD validation scene", Modifier.fillMaxSize()) }, manageSession = false)
                     }
                 } }
@@ -193,7 +193,7 @@ class CameraZoomLayoutTest {
                 onNodeWithTag("camera-zoom").performClick()
                 capture("1x"); assertHudFit()
                 onNodeWithTag("push-to-talk-button").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-                onNodeWithTag("aim-gyro-toggle").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                onNodeWithTag("aim-gyro-toggle").assertDoesNotExist()
                 if (width == 844 && language == "zh" && fontScale == 1f) {
                     onNodeWithTag("remote-gear").performClick()
                     capture("gear")
@@ -201,6 +201,7 @@ class CameraZoomLayoutTest {
                 }
                 onNodeWithTag("cockpit-tools").performClick()
                 onNodeWithTag("tracking-start").assertIsEnabled()
+                onNodeWithTag("aim-gyro-toggle").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                 if (language == "en" && fontScale > 1f) {
                     onNodeWithTag("vision-tools").performClick()
                     onNodeWithTag("vision-start-aim").assertIsDisplayed()

@@ -37,11 +37,7 @@ class RemoteMediaCaptureUiTest {
             setContent { TestWorkbenchTheme { RemotePage(controller, Modifier.fillMaxSize(), mediaControls = media, manageSession = false) } }
             feed()
             waitUntil(timeoutMillis = 5_000) { media.state.value.videoReady }
-            onNodeWithTag("remote-video-toggle").performTouchInput { click(center) }
-            waitUntil(timeoutMillis = 3_000) { !media.state.value.playing && !media.state.value.videoReady }
-            onNodeWithTag("remote-video-toggle").assertIsEnabled().performTouchInput { click(center) }
-            feed()
-            waitUntil(timeoutMillis = 5_000) { media.state.value.videoReady }
+            onNodeWithTag("remote-video-toggle").assertDoesNotExist()
             onNodeWithTag("remote-photo").performTouchInput { click(center) }
             waitUntil(timeoutMillis = 5_000) { !media.state.value.saving && root.listFiles().orEmpty().any { it.extension == "jpg" } }
             onNodeWithTag("remote-record").performTouchInput { click(center) }
