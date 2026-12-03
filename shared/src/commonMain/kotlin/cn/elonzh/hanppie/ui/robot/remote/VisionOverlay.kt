@@ -2,6 +2,7 @@ package cn.elonzh.hanppie.ui.robot.remote
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -22,6 +23,7 @@ import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.robot.tracking.TrackingState
 import cn.elonzh.hanppie.robot.vision.*
 import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
+import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.i18n.tr
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Text
@@ -31,43 +33,100 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun VisionModeControls(vision: VisionState, tracking: TrackingState, enabled: Boolean, modifier: Modifier,
     onStart: (VisionMode, VisionColor?) -> Unit, onStop: () -> Unit, onStartTracking: () -> Unit,
     onConfirmTracking: () -> Unit, onStopTracking: () -> Unit,
-    unavailableReason: org.jetbrains.compose.resources.StringResource? = null, inMenu: Boolean = false, onChallenge: (() -> Unit)? = null) {
+    unavailableReason: org.jetbrains.compose.resources.StringResource? = null, inMenu: Boolean = false,
+    onChallenge: (() -> Unit)? = null,
+    additionalMenuItems: @Composable ColumnScope.() -> Unit = {}) {
     var choosing by remember { mutableStateOf(false) }
     var colorMode by remember { mutableStateOf<VisionMode?>(null) }
     LaunchedEffect(enabled, tracking.active, vision.phase) { if (!enabled || tracking.active || vision.phase != VisionPhase.OFF) choosing = false }
     if (vision.phase in listOf(VisionPhase.OFF, VisionPhase.CLOSED)) {
-        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (inMenu) 2.dp else 4.dp)) {
             if (inMenu) {
-                if (choosing) HudTextButton(tr(Res.string.back), true, "vision-tools") { choosing = false; colorMode = null }
-                else {
-                    ObjectTrackingControls(tracking, enabled, Modifier, onStartTracking, onConfirmTracking, onStopTracking, unavailableReason)
-                    if (!tracking.blocksManualControl) {
-                        HudTextButton(tr(Res.string.vision_tools), enabled, "vision-tools", modifier = Modifier.fillMaxWidth()) { choosing = true; colorMode = null }
-                        if (onChallenge != null) HudTextButton(tr(Res.string.challenge_entry), enabled, "challenge-open",
-                            modifier = Modifier.fillMaxWidth(), action = onChallenge)
+                if (choosing) {
+                    val selected = colorMode
+                    CockpitMenuRow(
+                        label = if (selected == null) tr(Res.string.back) else tr(Res.string.vision_choose_color, visionModeTitle(selected)),
+                        enabled = true,
+                        tag = if (selected == null) "vision-tools" else "vision-colors-back",
+                        glyph = WorkbenchGlyph.BACK,
+                    ) {
+                        if (selected == null) { choosing = false; colorMode = null } else colorMode = null
                     }
-                }
-            } else ObjectTrackingControls(tracking, enabled, Modifier, onStartTracking, onConfirmTracking, onStopTracking, unavailableReason) {
-                HudTextButton(tr(Res.string.vision_tools), enabled, "vision-tools", modifier = Modifier.weight(1f)) { choosing = !choosing; colorMode = null }
-                if (onChallenge != null) HudTextButton(tr(Res.string.challenge_entry), enabled, "challenge-open", modifier = Modifier.weight(1f), action = onChallenge)
-            }
-            if (choosing) Column(Modifier.background(HanppieDesignTokens.RemoteHudSurface.copy(alpha = HanppieDesignTokens.RemoteHudAlpha),
-                RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 4.dp).testTag("vision-picker"),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                val selected = colorMode
-                if (selected == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
-                    for (mode in VisionMode.entries) HudTextButton(visionModeTitle(mode), enabled, "vision-start-${mode.tag}") {
-                        if (mode.supportsColor) colorMode = mode else { choosing = false; onStart(mode, null) }
+                    Column(Modifier.fillMaxWidth().testTag("vision-picker"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (selected == null) {
+                            VisionMode.entries.chunked(2).forEach { pair ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    for (mode in pair) {
+                                        CockpitPillButton(visionModeTitle(mode), enabled, "vision-start-${mode.tag}",
+                                            modifier = Modifier.weight(1f)) {
+                                            if (mode.supportsColor) colorMode = mode else { choosing = false; onStart(mode, null) }
+                                        }
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        } else {
+                            CockpitPillButton(tr(Res.string.vision_current_color), enabled, "vision-current-color",
+                                modifier = Modifier.fillMaxWidth()) { choosing = false; onStart(selected, null) }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (color in VisionColor.entries) {
+                                    CockpitPillButton(visionColorTitle(color), enabled, "vision-color-${color.name.lowercase()}",
+                                        modifier = Modifier.weight(1f)) {
+                                        choosing = false; onStart(selected, color)
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        HudTextButton(tr(Res.string.back), true, "vision-colors-back") { colorMode = null }
-                        Text(tr(Res.string.vision_choose_color, visionModeTitle(selected)), color = HanppieDesignTokens.RemoteHudContent, fontSize = 14.sp)
+                    ObjectTrackingControls(tracking, enabled, Modifier, onStartTracking, onConfirmTracking, onStopTracking,
+                        unavailableReason, inMenu = true)
+                    if (!tracking.blocksManualControl) {
+                        additionalMenuItems()
+                        CockpitMenuRow(tr(Res.string.vision_tools), enabled, "vision-tools",
+                            glyph = WorkbenchGlyph.VISION, trailing = WorkbenchGlyph.CHEVRON_RIGHT) {
+                            choosing = true; colorMode = null
+                        }
+                        if (onChallenge != null) CockpitMenuRow(tr(Res.string.challenge_entry), enabled, "challenge-open",
+                            glyph = WorkbenchGlyph.CHALLENGE, trailing = WorkbenchGlyph.CHEVRON_RIGHT, action = onChallenge)
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
-                        HudTextButton(tr(Res.string.vision_current_color), enabled, "vision-current-color") { choosing = false; onStart(selected, null) }
-                        for (color in VisionColor.entries) HudTextButton(visionColorTitle(color), enabled, "vision-color-${color.name.lowercase()}") {
-                            choosing = false; onStart(selected, color)
+                }
+            } else {
+                ObjectTrackingControls(tracking, enabled, Modifier, onStartTracking, onConfirmTracking, onStopTracking, unavailableReason) {
+                    CockpitPillButton(tr(Res.string.vision_tools), enabled, "vision-tools", modifier = Modifier.weight(1f)) {
+                        choosing = !choosing; colorMode = null
+                    }
+                    if (onChallenge != null) CockpitPillButton(tr(Res.string.challenge_entry), enabled, "challenge-open",
+                        modifier = Modifier.weight(1f), action = onChallenge)
+                }
+                if (choosing) {
+                    val shape = RoundedCornerShape(14.dp)
+                    Column(Modifier.background(HanppieDesignTokens.RemoteHudSurface.copy(alpha = 0.85f), shape)
+                        .border(1.dp, HanppieDesignTokens.RemoteHudBorder, shape)
+                        .padding(horizontal = 8.dp, vertical = 6.dp).testTag("vision-picker"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val selected = colorMode
+                        if (selected == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), maxItemsInEachRow = 2) {
+                            for (mode in VisionMode.entries) CockpitPillButton(visionModeTitle(mode), enabled, "vision-start-${mode.tag}") {
+                                if (mode.supportsColor) colorMode = mode else { choosing = false; onStart(mode, null) }
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CockpitPillButton(tr(Res.string.back), true, "vision-colors-back") { colorMode = null }
+                                Text(tr(Res.string.vision_choose_color, visionModeTitle(selected)),
+                                    color = HanppieDesignTokens.RemoteHudContent, fontSize = 13.sp)
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), maxItemsInEachRow = 2) {
+                                CockpitPillButton(tr(Res.string.vision_current_color), enabled, "vision-current-color") {
+                                    choosing = false; onStart(selected, null)
+                                }
+                                for (color in VisionColor.entries) CockpitPillButton(visionColorTitle(color), enabled,
+                                    "vision-color-${color.name.lowercase()}") {
+                                    choosing = false; onStart(selected, color)
+                                }
+                            }
                         }
                     }
                 }
@@ -94,29 +153,35 @@ internal fun VisionModeControls(vision: VisionState, tracking: TrackingState, en
         }
     }
     var details by remember(vision.problem) { mutableStateOf(false) }
-    Column(modifier.widthIn(max = 320.dp)
-        .background(HanppieDesignTokens.RemoteHudSurface.copy(alpha = HanppieDesignTokens.RemoteHudAlpha), RoundedCornerShape(12.dp))
-        .padding(horizontal = 12.dp, vertical = 4.dp).testTag("vision-controls"), horizontalAlignment = Alignment.CenterHorizontally) {
+    val danger = vision.phase == VisionPhase.ERROR
+    val shape = RoundedCornerShape(14.dp)
+    val containerModifier = if (inMenu) modifier.fillMaxWidth().testTag("vision-controls")
+        else modifier.widthIn(max = 340.dp)
+            .background(HanppieDesignTokens.RemoteHudSurface.copy(alpha = 0.82f), shape)
+            .border(1.dp, if (danger) HanppieDesignTokens.RemoteHudDanger.copy(alpha = 0.5f) else HanppieDesignTokens.RemoteHudBorder, shape)
+            .padding(horizontal = 12.dp, vertical = 6.dp).testTag("vision-controls")
+    Column(containerModifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(vision.color?.let { tr(Res.string.vision_mode_color, title, visionColorTitle(it)) } ?: title,
-            Modifier.padding(top = 4.dp), color = HanppieDesignTokens.RemoteHudContent, fontSize = 14.sp)
+            color = HanppieDesignTokens.RemoteHudContent, fontSize = 13.sp)
         Text(tr(status), Modifier.testTag("vision-status").semantics { liveRegion = LiveRegionMode.Polite },
-            color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp)
+            color = if (danger) HanppieDesignTokens.RemoteHudDanger else HanppieDesignTokens.RemoteHudMuted, fontSize = 12.sp)
         if (details) Text(tr(Res.string.vision_report_details,
             vision.mask?.toString() ?: "—", vision.report?.status?.toString() ?: "—",
             vision.report?.error?.toString() ?: "—", vision.responseCode?.toString() ?: "—"),
-            Modifier.testTag("vision-details"), color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp)
+            Modifier.testTag("vision-details"), color = HanppieDesignTokens.RemoteHudMuted, fontSize = 11.sp)
         if (details && mode == VisionMode.LINES) vision.report?.linePoints?.firstOrNull()?.let { point ->
             Text(tr(Res.string.vision_line_details, vision.report?.linePoints?.size.toString(), point.tangent.toString(), point.curvature.toString()),
-                color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp)
+                color = HanppieDesignTokens.RemoteHudMuted, fontSize = 11.sp)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!vision.ownsPipeline) HudTextButton(tr(Res.string.vision_retry), enabled, "vision-retry") { onStart(mode, vision.color) }
-            HudTextButton(tr(when {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!vision.ownsPipeline) CockpitPillButton(tr(Res.string.vision_retry), enabled, "vision-retry") { onStart(mode, vision.color) }
+            CockpitPillButton(tr(when {
                 vision.problem == VisionProblem.STOP_UNCONFIRMED -> Res.string.vision_retry_stop
                 !vision.ownsPipeline -> Res.string.close
                 else -> Res.string.vision_stop
-            }), vision.phase != VisionPhase.STOPPING, "vision-stop", action = onStop)
-            if (vision.phase == VisionPhase.ERROR || mode == VisionMode.LINES) HudTextButton(tr(Res.string.vision_details), true, "vision-show-details") { details = !details }
+            }), vision.phase != VisionPhase.STOPPING, "vision-stop", danger = vision.ownsPipeline, action = onStop)
+            if (vision.phase == VisionPhase.ERROR || mode == VisionMode.LINES) CockpitPillButton(
+                tr(Res.string.vision_details), true, "vision-show-details") { details = !details }
         }
     }
 }

@@ -157,7 +157,7 @@ class RobotAlbumControllerTest {
             assertTrue(controller.state.value.connection > version)
             assertTrue(controller.state.value.entries.isEmpty())
             controller.refresh(); controller.settled()
-            assertEquals(service.entries, controller.state.value.entries)
+            assertEquals(service.entries.reversed(), controller.state.value.entries)
             controller.clear()
             assertFalse(controller.state.value.connected); assertTrue(controller.state.value.entries.isEmpty())
         } finally { gate.complete(Unit); scope.cancel(); scope.coroutineContext[Job]?.join(); root.deleteRecursively() }
@@ -193,12 +193,14 @@ class RobotAlbumControllerTest {
             assertEquals(listOf(RobotMediaPart.THUMBNAIL), service.downloads.toList())
             assertIs<MediaThumbnail.Ready>(controller.state.value.thumbnails[video.index])
             val gate = CompletableDeferred<Unit>(); service.listGate = gate
-            controller.refresh()
-            withTimeout(3_000) { service.busy.first { it } }
-            assertEquals(video, controller.state.value.selected)
-            assertEquals(service.entries, controller.state.value.entries)
-            gate.complete(Unit); controller.settled()
-            assertEquals(video, controller.state.value.selected)
+            try {
+                controller.refresh()
+                withTimeout(3_000) { service.busy.first { it } }
+                assertEquals(video, controller.state.value.selected)
+                assertEquals(service.entries.reversed(), controller.state.value.entries)
+                gate.complete(Unit); controller.settled()
+                assertEquals(video, controller.state.value.selected)
+            } finally { gate.complete(Unit) }
         } finally { scope.cancel(); scope.coroutineContext[Job]?.join(); root.deleteRecursively() }
     }
 

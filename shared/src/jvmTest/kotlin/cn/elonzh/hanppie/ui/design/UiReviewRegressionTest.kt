@@ -377,7 +377,7 @@ class UiReviewRegressionTest {
             runOnUiThread { model.videoFrames.recordLiveFrame("192.0.2.1", timeSource.markNow()) }
             mainClock.advanceTimeBy(600)
             onNodeWithTag("cockpit-entry-error").assertDoesNotExist()
-            onNodeWithTag("remote-video-toggle").assertIsEnabled()
+            onNodeWithTag("remote-audio-toggle").assertIsEnabled()
         } finally {
             model.close()
         }

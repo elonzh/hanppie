@@ -238,6 +238,38 @@ class ObjectTrackingTest {
         rig.search(); assertNull(rig.tracker.state.value.responseCode)
     }
 
+    @Test fun sendFailureBeforeEnableDoesNotTrapInStopUnconfirmedAndCanBeDismissedOrRetried() {
+        var failSend = true
+        val rig = Rig()
+        val tracker = ObjectTracking({ id, payload ->
+            if (failSend) throw IllegalStateException("simulated transport failure")
+            val sequence = rig.sent.size + 1
+            rig.sent += Sent(id, payload, sequence)
+            sequence
+        }, { rig.now }, { rig.stops++ })
+
+        assertFailsWith<IllegalStateException> { tracker.start() }
+        assertEquals(TrackingPhase.ERROR, tracker.state.value.phase)
+        assertEquals(TrackingProblem.TIMED_OUT, tracker.state.value.problem)
+        assertFalse(tracker.state.value.blocksManualControl)
+
+        // Non-blocking error can be dismissed cleanly back to OFF.
+        tracker.stop()
+        assertEquals(TrackingPhase.OFF, tracker.state.value.phase)
+
+        // Once transport recovers, start succeeds; if ENABLE itself fails to send, STOP_UNCONFIRMED still protects actuators.
+        failSend = false
+        tracker.start()
+        failSend = true
+        val reset = rig.sent.last()
+        assertFailsWith<IllegalStateException> {
+            tracker.receive(DussFrame(0, 0xf1, 2, reset.sequence, 0xc0, 0x0a, reset.id, byteArrayOf(0), true))
+        }
+        assertEquals(TrackingPhase.ERROR, tracker.state.value.phase)
+        assertEquals(TrackingProblem.STOP_UNCONFIRMED, tracker.state.value.problem)
+        assertTrue(tracker.state.value.blocksManualControl)
+    }
+
     companion object {
         private fun push(status: Int, target: Boolean = true, type: Int = 6, info: Int = if (status == 2) 2 else if (status == 3) 3 else 0,
             error: Int = 0): DussFrame {

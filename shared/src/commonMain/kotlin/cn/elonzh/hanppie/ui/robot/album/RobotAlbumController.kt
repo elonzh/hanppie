@@ -101,7 +101,10 @@ internal class RobotAlbumController(private val scope: CoroutineScope, private v
                     LocalRobotMedia(file, MediaContent.entries.first { it.extension == file.extension }, file.size(), index, savedAt, captured,
                         file.createdAt()?.toEpochMilliseconds())
                 }
-                (stored + additionalMedia()).distinctBy { it.file.path }.sortedByDescending { it.downloadedAt }
+                (stored + additionalMedia()).distinctBy { it.file.path }.sortedWith(
+                    compareByDescending<LocalRobotMedia> { it.createdAt ?: it.downloadedAt }
+                        .thenByDescending { it.downloadedAt }
+                )
 
             }
             if (localRevision.load() == version) state.update { old -> old.copy(local = files, localLoaded = true, localLoadFailed = false,
@@ -125,7 +128,10 @@ internal class RobotAlbumController(private val scope: CoroutineScope, private v
 
     fun refresh() = work(AlbumOperation.REFRESH) { current ->
         val before = state.value.entries.associateBy { it.index }
-        val entries = current.service.list()
+        val entries = current.service.list().sortedWith(
+            compareByDescending<RobotMediaEntry> { it.createdAt?.sortKey() ?: Long.MIN_VALUE }
+                .thenByDescending { it.index }
+        )
         currentCoroutineContext().ensureActive()
         update(current) { it.copy(entries = entries, listed = true, selected = it.selected?.takeIf { selected -> selected in entries },
             thumbnails = it.thumbnails.filterKeys { key -> entries.any { entry -> entry == before[key] } },
@@ -291,6 +297,9 @@ internal class RobotAlbumController(private val scope: CoroutineScope, private v
         old?.scope?.cancel()
     }
 }
+
+private fun cn.elonzh.hanppie.robot.media.CameraDate.sortKey(): Long =
+    (((((year.toLong() * 100L + month) * 100L + day) * 100L + hour) * 100L + minute) * 100L + second)
 
 private val localName = Regex("^(sd-[0-9]+-[0-9]+|capture-[0-9]+)-[0-9a-f-]+\\.(jpg|png|mp4|bin)$")
 

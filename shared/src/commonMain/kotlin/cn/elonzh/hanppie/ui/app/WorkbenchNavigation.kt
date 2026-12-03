@@ -73,7 +73,7 @@ internal val workbenchDestinations = listOf(
     WorkbenchDestination(RobotRoute, Res.string.robot, WorkbenchGlyph.ROBOT),
     WorkbenchDestination(ScriptRoute, Res.string.script, WorkbenchGlyph.CODE),
     WorkbenchDestination(ChatRoute, Res.string.chat, WorkbenchGlyph.CHAT),
-    WorkbenchDestination(RobotAlbumRoute, Res.string.robot_album, WorkbenchGlyph.FOLDER, navLabel = Res.string.nav_media),
+    WorkbenchDestination(RobotAlbumRoute, Res.string.robot_album, WorkbenchGlyph.MEDIA_LIBRARY, navLabel = Res.string.nav_media),
     WorkbenchDestination(SettingsRoute, Res.string.settings, WorkbenchGlyph.SETTINGS),
 )
 

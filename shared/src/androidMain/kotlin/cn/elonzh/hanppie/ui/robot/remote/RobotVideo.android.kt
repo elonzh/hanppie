@@ -317,6 +317,8 @@ private class AndroidVideoRecorder(
     private var started = false
     private var closed = false
     private var firstTimestamp = -1L
+    private var lastVideoPts = -1L
+    private var lastAudioPts = -1L
     private var videoSamples = 0
     private var audioSamples = 0
     private var audioInputs = 0
@@ -325,7 +327,8 @@ private class AndroidVideoRecorder(
     @Synchronized fun frame(bytes: ByteArray, sps: ByteArray?, pps: ByteArray?, timestamp: Long) {
         if (closed) return
         val sample = bytes.withoutNalTypes(setOf(7, 8))
-        val keyFrame = sample.hasNalType(5)
+        if (sample.isEmpty()) return
+        val keyFrame = sample.isIntraFrame()
         if (videoTrack < 0) {
             if (!keyFrame || sps == null || pps == null) return
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, resolution.width, resolution.height).apply {
@@ -471,8 +474,18 @@ private class AndroidVideoRecorder(
 
     private fun write(track: Int, sample: Sample) {
         if (sample.timestamp < firstTimestamp) return
+        val rawPts = sample.timestamp - firstTimestamp
+        val pts = if (track == videoTrack) {
+            val next = if (lastVideoPts >= 0L && rawPts <= lastVideoPts) lastVideoPts + 1L else rawPts
+            lastVideoPts = next
+            next
+        } else {
+            val next = if (lastAudioPts >= 0L && rawPts <= lastAudioPts) lastAudioPts + 1L else rawPts
+            lastAudioPts = next
+            next
+        }
         val info = MediaCodec.BufferInfo().apply {
-            set(0, sample.bytes.size, sample.timestamp - firstTimestamp, sample.flags)
+            set(0, sample.bytes.size, pts, sample.flags)
         }
         muxer.writeSampleData(track, ByteBuffer.wrap(sample.bytes), info)
         if (track == videoTrack) videoSamples++ else audioSamples++
@@ -554,17 +567,24 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
             activeDecoder.startRecording(context)
             recording = true
             controls.recording(true)
+            runCatching { model.robotCamera.requestKeyFrame() }
         } catch (error: Exception) {
+            android.util.Log.w("HanppieVideo", "Local recording start failed: ${error.javaClass.simpleName}: ${error.message}")
             controls.recording(false)
             controls.notice(uiText(Res.string.media_record_failed))
         } else {
             recording = false
             controls.recording(false)
+            controls.state.value = controls.state.value.copy(saving = true)
             uiScope.launch {
                 val saved = withContext(Dispatchers.IO) { runCatching { activeDecoder.stopRecording() } }
+                controls.state.value = controls.state.value.copy(saving = false)
                 saved.fold(
-                    { controls.notice(uiText(Res.string.media_video_saved)) },
-                    { controls.notice(uiText(Res.string.media_record_failed)) },
+                    { path -> controls.notice(uiText(if (path != null) Res.string.media_video_saved else Res.string.media_record_failed)) },
+                    { error ->
+                        android.util.Log.w("HanppieVideo", "Local recording stop failed: ${error.javaClass.simpleName}: ${error.message}")
+                        controls.notice(uiText(Res.string.media_record_failed))
+                    },
                 )
             }
         }
@@ -654,6 +674,9 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
     Box(modifier.background(Color.Black)) {
         VideoPicture(resolution.width, resolution.height, display.fillVideo) {
             AndroidView(factory = { viewContext -> SurfaceView(viewContext).apply {
+                isClickable = false
+                isFocusable = false
+                isFocusableInTouchMode = false
                 surfaceView = this
                 holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) { surface = holder.surface }

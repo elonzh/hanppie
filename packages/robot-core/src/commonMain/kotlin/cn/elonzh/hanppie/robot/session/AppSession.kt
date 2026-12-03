@@ -31,6 +31,7 @@ import cn.elonzh.hanppie.robot.tracking.ObjectTracking
 import cn.elonzh.hanppie.robot.telemetry.Telemetry
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -304,6 +305,9 @@ class AppSession(private val target: RobotTarget,
     private val videoDiscontinuityMarker = ByteArray(0)
     private val audioDispatch = Channel<ByteArray>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val frameDispatch = Channel<DussFrame>(capacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val outboundDispatch = Channel<ByteArray>(capacity = 256)
+    private val outboundStarted = AtomicBoolean(false)
+    private val pendingOutbound = AtomicInt(0)
     @Volatile private var mode = Protocol.MODE_NORMAL
     @Volatile private var labRunning = false
     private var labOperations = 0
@@ -837,12 +841,12 @@ class AppSession(private val target: RobotTarget,
             check(acknowledged) { "机器人未确认 App 会话，请检查网络或关闭其他控制端" }
             udp.soTimeout = 5
             // Fence activation against concurrent close() so connect() never publishes active into a cancelled scope (R4-CORE P1-12).
+            startCallbackDispatchers()
             txLock.withLock {
                 check(!closed.load() && socket === udp) { "会话已关闭" }
                 lastReceivedNanos = robotNanoTime()
                 active.store(true)
             }
-            startCallbackDispatchers()
             receiver = receiverScope.launch { receiveLoop() }
             for (command in connectionSetup) {
                 coroutineContext.ensureActive()
@@ -1074,7 +1078,24 @@ class AppSession(private val target: RobotTarget,
 
     private fun sendPacket(data: ByteArray) {
         val udp = checkNotNull(socket) { "会话已关闭" }
-        udp.send(data, destination, target.remotePort)
+        if (!outboundStarted.load()) {
+            udp.send(data, destination, target.remotePort)
+            return
+        }
+        pendingOutbound.addAndFetch(1)
+        if (outboundDispatch.trySend(data).isFailure) {
+            pendingOutbound.addAndFetch(-1)
+            error("发送队列不可用")
+        }
+    }
+
+    private fun drainOutbound() {
+        outboundDispatch.close()
+        if (!outboundStarted.load()) return
+        val deadline = robotNanoTime() + 100_000_000L
+        while (pendingOutbound.load() > 0 && robotNanoTime() < deadline) {
+            robotSleep(2)
+        }
     }
 
     override fun isLabOwner(owner: Any): Boolean = txLock.withLock { labOwner == null || labOwner === owner }
@@ -1174,6 +1195,19 @@ class AppSession(private val target: RobotTarget,
     }
 
     private fun startCallbackDispatchers() {
+        if (outboundStarted.compareAndSet(false, true)) {
+            receiverScope.launch(Dispatchers.IO) {
+                for (packet in outboundDispatch) {
+                    try {
+                        socket?.send(packet, destination, target.remotePort)
+                    } catch (_: Exception) {
+                        // Link health and pending command timeouts handle transport errors off the caller thread.
+                    } finally {
+                        pendingOutbound.addAndFetch(-1)
+                    }
+                }
+            }
+        }
         receiverScope.launch(Dispatchers.Default) {
             for (payload in videoDispatch) {
                 if (payload === videoDiscontinuityMarker) {
@@ -1286,7 +1320,7 @@ class AppSession(private val target: RobotTarget,
             firmwareCommands.close()
             txLock.withLock { calibrationCommands.close(); addressingCommands.close() }
             if (active.exchange(false)) onLost(error.message ?: error::class.simpleName.orEmpty())
-        } finally { failRequests(); socket?.close() }
+        } finally { failRequests(); drainOutbound(); socket?.close() }
     }
 
     private fun updateProduct(frame: DussFrame) {
@@ -1327,6 +1361,7 @@ class AppSession(private val target: RobotTarget,
                 }
             }
         }
+        drainOutbound()
         val toClose = txLock.withLock {
             active.store(false)
             val s = socket

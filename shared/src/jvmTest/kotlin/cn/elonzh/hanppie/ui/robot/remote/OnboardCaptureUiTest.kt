@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -18,6 +17,7 @@ import cn.elonzh.hanppie.ui.app.testConsoleModel
 import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
 import cn.elonzh.hanppie.ui.design.TestWorkbenchTheme
 import cn.elonzh.hanppie.ui.i18n.Localization
+import cn.elonzh.hanppie.ui.settings.CaptureStorage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
@@ -55,103 +55,69 @@ private class OnboardCameraFixture : RobotCameraService {
 class OnboardCaptureUiTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun cockpitUsesAnExplicitSdDestinationAndKeepsDeviceRecordingVisibleAfterClosingThePanel() {
+    @Test fun unifiedCaptureRoutesToRobotSdCardAndToolsMenuOpensMediaLibrary() {
         Localization.initialize("zh", null)
         val model = testConsoleModel()
         val camera = OnboardCameraFixture()
         val localMedia = RemoteMediaController()
         var albumOpens = 0
         model.state.value = model.state.value.copy(connected = true)
+        model.mediaSettings.value = model.mediaSettings.value.copy(captureStorage = CaptureStorage.ROBOT_SD)
         model.robotCamera.attach(camera)
         val controller = object : ConsoleController by model {
             override fun drive(x: Double, y: Double, z: Double, pitch: Double, yaw: Double) {}
         }
         try {
             rule.setContent { TestWorkbenchTheme { RemotePage(controller, videoContent = {}, mediaControls = localMedia, manageSession = false, onAlbum = { albumOpens++ }) } }
-            rule.onNodeWithTag("onboard-capture-open").performClick()
-            rule.onNodeWithText("照片和视频保存在机器人 SD 卡。").assertIsDisplayed()
-            rule.onNodeWithTag("onboard-record-stop").assertIsNotEnabled()
-            rule.onNodeWithTag("onboard-photo").performClick()
-            result("拍照请求已确认")
-            rule.onNodeWithTag("onboard-record-start").performClick()
-            result("已确认机器人开始录像")
-            rule.onNodeWithTag("onboard-capture-panel").assertIsDisplayed()
-            rule.onNodeWithTag("onboard-photo").assertIsNotEnabled()
-            rule.onNodeWithTag("onboard-record-start").assertIsNotEnabled()
-            rule.onNodeWithTag("onboard-record-stop").assertIsEnabled()
-            rule.onNodeWithTag("onboard-capture-close").performClick()
-            rule.onNodeWithTag("onboard-capture-open").assert(SemanticsMatcher.expectValue(
+            rule.onNodeWithTag("onboard-capture-open").assertDoesNotExist()
+            rule.onNodeWithTag("remote-photo").performClick()
+            notice("照片已保存到 SD 卡")
+            rule.onNodeWithTag("remote-record").performClick()
+            notice("开始录像（SD 卡）")
+            rule.onNodeWithTag("remote-photo").assertIsNotEnabled()
+            rule.onNodeWithTag("sd-recording-badge").assertIsDisplayed()
+            rule.onNodeWithTag("remote-record").assert(SemanticsMatcher.expectValue(
                 androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "SD · 42 秒")).performClick()
-            rule.onNodeWithTag("onboard-record-stop").performScrollTo().performClick()
-            result("已确认机器人停止录像")
-            rule.onNodeWithTag("onboard-album-open").performScrollTo().performClick()
-            rule.onNodeWithTag("onboard-photo").assertDoesNotExist()
+            notice("录像已保存到 SD 卡")
+            rule.onNodeWithTag("cockpit-tools").performClick()
+            rule.onNodeWithTag("tools-album-open").performClick()
+            rule.onNodeWithTag("cockpit-tools-panel").assertDoesNotExist()
             rule.runOnIdle {
                 assertEquals(1, albumOpens)
-                assertEquals(1, camera.photos); assertEquals(listOf(true, false), camera.recording)
+                assertEquals(1, camera.photos)
+                assertEquals(listOf(true, false), camera.recording)
                 assertEquals(RemoteMediaRequests(), localMedia.requests.value)
             }
         } finally { model.close() }
     }
 
-    @Test fun unknownRecordingOutcomeAllowsExplicitStopAndDisconnectClosesTheOldPanel() {
+    @Test fun unknownRecordingOutcomeProvidesInlineForceStopRecoveryAndClearsOnDisconnect() {
         Localization.initialize("zh", null)
         val model = testConsoleModel()
         val camera = OnboardCameraFixture().apply { startFailure = true }
         model.state.value = model.state.value.copy(connected = true)
+        model.mediaSettings.value = model.mediaSettings.value.copy(captureStorage = CaptureStorage.ROBOT_SD)
         model.robotCamera.attach(camera)
         val controller = object : ConsoleController by model {
             override fun drive(x: Double, y: Double, z: Double, pitch: Double, yaw: Double) {}
         }
         try {
             rule.setContent { TestWorkbenchTheme { RemotePage(controller, videoContent = {}, manageSession = false) } }
-            rule.onNodeWithTag("onboard-capture-open").performClick()
-            rule.onNodeWithTag("onboard-record-start").performClick()
-            result("拍录结果未确认，请检查当前状态；需要时停止录像。")
-            rule.runOnIdle { camera.state.value = CameraState() }
-            rule.waitUntil(3_000) { rule.onAllNodes(hasTestTag("onboard-capture-status") and hasText("等待存储卡状态…")).fetchSemanticsNodes().isNotEmpty() }
-            rule.onNodeWithTag("onboard-capture-panel").assertIsDisplayed()
-            rule.onNodeWithTag("onboard-photo").assertIsNotEnabled()
-            rule.onNodeWithTag("onboard-record-start").assertIsNotEnabled()
-            rule.onNodeWithTag("onboard-record-stop").performScrollTo().assertIsEnabled().performClick()
-            result("已确认机器人停止录像")
+            rule.onNodeWithTag("remote-record").performClick()
+            notice("拍录结果未确认，请检查当前状态；需要时停止录像。")
+            rule.onNodeWithTag("sd-record-force-stop").assertIsDisplayed().assertIsEnabled().performClick()
+            notice("录像已保存到 SD 卡")
             rule.runOnIdle { model.robotCamera.clear(); model.state.value = model.state.value.copy(connected = false) }
-            rule.waitUntil(3_000) { rule.onAllNodes(hasTestTag("onboard-photo")).fetchSemanticsNodes().isEmpty() }
-            rule.onNodeWithTag("onboard-capture-open").assertIsNotEnabled()
-            rule.runOnIdle { model.robotCamera.attach(camera); model.state.value = model.state.value.copy(connected = true) }
-            rule.onNodeWithTag("onboard-capture-open").performClick()
-            rule.onNodeWithTag("onboard-capture-result").assertDoesNotExist()
+            rule.waitUntil(3_000) { rule.onAllNodes(hasTestTag("sd-capture-notice")).fetchSemanticsNodes().isEmpty() }
+            rule.onNodeWithTag("remote-record").assertIsNotEnabled()
             rule.runOnIdle { assertEquals(listOf(true, false), camera.recording) }
         } finally { model.close() }
     }
 
-    private fun result(text: String) {
+    private fun notice(text: String) {
         rule.waitUntil(3_000) {
-            rule.onAllNodes(hasTestTag("onboard-capture-result") and hasText(text)).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(hasTestTag("sd-capture-notice") and hasAnyDescendant(hasText(text))).fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNodeWithTag("onboard-capture-result").performScrollTo().assertTextEquals(text)
-    }
-
-    @Test fun openingCaptureClearsHeldDrivingAndClosingDoesNotResumeIt() {
-        Localization.initialize("zh", null)
-        val model = testConsoleModel()
-        model.state.value = model.state.value.copy(connected = true)
-        model.remoteEnabled.value = true
-        model.robotCamera.attach(OnboardCameraFixture())
-        var forward = 0.0
-        val controller = object : ConsoleController by model {
-            override fun drive(x: Double, y: Double, z: Double, pitch: Double, yaw: Double) { forward = x }
-        }
-        try {
-            rule.setContent { TestWorkbenchTheme { RemotePage(controller, videoContent = {}, manageSession = false) } }
-            rule.onNodeWithTag("remote-surface").performKeyInput { keyDown(Key.W) }
-            rule.waitUntil(3_000) { forward > 0 }
-            rule.onNodeWithTag("onboard-capture-open").performClick()
-            rule.waitUntil(3_000) { forward == 0.0 }
-            rule.onNodeWithTag("onboard-capture-close").performClick()
-            rule.onNodeWithTag("remote-surface").performKeyInput { keyUp(Key.W) }
-            rule.runOnIdle { assertEquals(0.0, forward) }
-        } finally { model.close() }
     }
 }
 
@@ -169,6 +135,7 @@ class OnboardCaptureLayoutTest {
             val model = testConsoleModel()
             val camera = OnboardCameraFixture()
             model.state.value = model.state.value.copy(connected = true)
+            model.mediaSettings.value = model.mediaSettings.value.copy(captureStorage = CaptureStorage.ROBOT_SD)
             model.remoteEnabled.value = true
             model.robotCamera.attach(camera); model.cameraZoom.attach(camera)
             val controller = object : ConsoleController by model {
@@ -183,22 +150,17 @@ class OnboardCaptureLayoutTest {
                         RemotePage(controller, videoContent = { Box(Modifier.fillMaxSize().background(HanppieDesignTokens.RemoteHudSurface)) }, manageSession = false, onAlbum = {})
                     }
                 } }
-                onNodeWithTag("onboard-capture-open").assertIsDisplayed().assertIsEnabled()
-                val button = onNodeWithTag("onboard-capture-open").fetchSemanticsNode().boundsInRoot
+                onNodeWithTag("onboard-capture-open").assertDoesNotExist()
+                onNodeWithTag("remote-record").assertIsDisplayed().assertIsEnabled()
+                val button = onNodeWithTag("remote-record").fetchSemanticsNode().boundsInRoot
                 assertTrue(button.height >= 48)
                 val toolbar = onNodeWithTag("remote-toolbar").fetchSemanticsNode().boundsInRoot
                 val touch = onNodeWithTag("remote-touch-left").fetchSemanticsNode().boundsInRoot
                 assertEquals(toolbar.center.y, button.center.y, 1f)
                 assertTrue(button.bottom <= touch.top)
-                snapshot("sd-capture-$width-$height-$language-$fontScale", onNodeWithTag("remote-surface"))
-                onNodeWithTag("onboard-capture-open").performClick()
-                onNodeWithTag("onboard-photo").performScrollTo().assertIsDisplayed()
-                onNodeWithTag("onboard-record-start").assertIsDisplayed()
-                onNodeWithTag("onboard-record-stop").performScrollTo().assertIsDisplayed()
-                onNodeWithTag("onboard-album-open").performScrollTo().assertIsDisplayed()
-                onNodeWithTag("onboard-capture-close").assertIsDisplayed()
-                snapshot("sd-capture-panel-$width-$height-$language-$fontScale",
-                    onNode(isRoot() and hasAnyDescendant(hasTestTag("onboard-photo"))))
+                onNodeWithTag("cockpit-tools").performClick()
+                onNodeWithTag("tools-album-open").performScrollTo().assertIsDisplayed()
+                snapshot("sd-tools-$width-$height-$language-$fontScale", onNodeWithTag("remote-surface"))
             } finally { model.close(); Localization.initialize("zh", null) }
         }
 

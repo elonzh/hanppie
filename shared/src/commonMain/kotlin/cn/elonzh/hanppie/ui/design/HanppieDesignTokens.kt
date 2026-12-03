@@ -75,11 +75,17 @@ internal object HanppieDesignTokens {
     val RemoteEdgePadding = 16.dp
     val RemoteEdgePaddingCompact = 8.dp
     val RemoteTaskSideMaxWidth = 200.dp
+    val RemoteHudVisualHeight = 40.dp
+    val RemoteHudPillRadius = 20.dp
+    val RemoteHudPanelRadius = 16.dp
     val RemoteHudSurface = Color(0xff1c232b)
     val RemoteHudContent = Color(0xfff4f7fa)
     val RemoteHudMuted = Color(0xffb7c0c8)
     val RemoteHudDanger = Color(0xffff7165)
-    const val RemoteHudAlpha = 0.60f
+    val RemoteHudBorder = Color.White.copy(alpha = 0.22f)
+    val RemoteHudPanelBorder = Color.White.copy(alpha = 0.16f)
+    const val RemoteHudAlpha = 0.68f
+    const val RemoteHudPanelAlpha = 0.88f
 }
 
 /** Semantic theme colors extending Miuix's ColorScheme for syntax, status, navigation, and companion stage. */

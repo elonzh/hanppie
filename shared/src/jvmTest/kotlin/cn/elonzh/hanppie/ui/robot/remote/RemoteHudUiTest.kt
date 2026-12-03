@@ -51,14 +51,16 @@ class RemoteHudUiTest {
             } }
             val telemetry = rule.onNodeWithTag("remote-telemetry")
             val width = telemetry.fetchSemanticsNode().boundsInRoot.width
+            val initialGap = rule.onNodeWithTag("recenter-gimbal").fetchSemanticsNode().boundsInRoot.left -
+                rule.onNodeWithTag("remote-signal").fetchSemanticsNode().boundsInRoot.right
             for ((raw, label) in listOf(null to "未知", 9 to "弱", 29 to "中", 60 to "强", 100 to "强")) {
                 rule.runOnIdle { model.state.value = model.state.value.copy(signalQuality = raw) }
                 rule.onNodeWithTag("remote-signal").assertContentDescriptionEquals("信号强度 $label")
                 rule.onNodeWithText(label).assertDoesNotExist()
-                rule.onNodeWithTag("remote-signal").assertWidthIsEqualTo(20.dp)
+                rule.onNodeWithTag("remote-signal").assertWidthIsEqualTo(18.dp)
                 val signal = rule.onNodeWithTag("remote-signal").fetchSemanticsNode().boundsInRoot
                 val heading = rule.onNodeWithTag("recenter-gimbal").fetchSemanticsNode().boundsInRoot
-                assertEquals(8f, heading.left - signal.right)
+                assertEquals(initialGap, heading.left - signal.right)
                 assertEquals(width, telemetry.fetchSemanticsNode().boundsInRoot.width)
             }
         } finally { model.close() }
@@ -117,21 +119,79 @@ class RemoteHudUiTest {
                 rule.runOnIdle { model.remoteEnabled.value = true }
                 val telemetry = rule.onNodeWithTag("remote-telemetry").fetchSemanticsNode().boundsInRoot
                 val media = rule.onNodeWithTag("remote-media-hud").fetchSemanticsNode().boundsInRoot
-                val capture = rule.onNodeWithTag("onboard-capture-open").fetchSemanticsNode().boundsInRoot
+                val record = rule.onNodeWithTag("remote-record").fetchSemanticsNode().boundsInRoot
                 val zoom = rule.onNodeWithTag("camera-zoom").fetchSemanticsNode().boundsInRoot
                 val leftTouch = rule.onNodeWithTag("remote-touch-left").fetchSemanticsNode().boundsInRoot
                 val rightTouch = rule.onNodeWithTag("remote-touch-right").fetchSemanticsNode().boundsInRoot
                 val ammo = rule.onNodeWithTag("remote-ammo").fetchSemanticsNode().boundsInRoot
                 val fire = rule.onNodeWithContentDescription("红外开火").fetchSemanticsNode().boundsInRoot
                 assertTrue(telemetry.right <= media.left, "${width}x$height: telemetry overlaps media")
-                assertEquals(telemetry.center.y, capture.center.y, 1f)
+                assertEquals(telemetry.center.y, record.center.y, 1f)
                 assertEquals(telemetry.center.y, zoom.center.y, 1f)
-                assertFalse(capture.overlaps(leftTouch), "${width}x$height: capture overlaps left touch controls")
+                assertFalse(record.overlaps(leftTouch), "${width}x$height: record overlaps left touch controls")
                 assertFalse(zoom.overlaps(rightTouch), "${width}x$height: zoom overlaps right touch controls")
+                rule.onNodeWithTag("onboard-capture-open").assertDoesNotExist()
                 rule.onNodeWithTag("tracking-controls").assertDoesNotExist()
+                assertTrue(leftTouch.left >= 40f, "${width}x$height: left stick too close to edge (${leftTouch.left})")
+                assertTrue(width - rightTouch.right >= 40f, "${width}x$height: right stick too close to edge")
                 assertTrue(ammo.right + 20f <= fire.left, "${width}x$height: ammo too close to fire")
                 assertTrue(leftTouch.bottom <= height && rightTouch.bottom <= height, "${width}x$height: touch clipped")
             } finally { model.close() }
         }
+    }
+
+    @Test fun bottomButtonsStayFixedAcrossNoticesAndToolsPanelStaysCompact() {
+        val speaker = object : SpeakerInput {
+            override fun start(onReady: () -> Unit, onError: (Throwable) -> Unit) = Unit
+            override suspend fun finish() = byteArrayOf()
+            override fun cancel() = Unit
+        }
+        val gyro = object : cn.elonzh.hanppie.ui.robot.remote.input.AimGyroscope {
+            override val available = true
+            override fun start() = Unit
+            override fun read() = null
+            override fun stop() = Unit
+        }
+        val model = testConsoleModel(speakerInput = speaker)
+        model.state.value = model.state.value.copy(connected = true, battery = 88, signalQuality = 80)
+        model.remoteEnabled.value = true
+        try {
+            rule.setContent {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    cn.elonzh.hanppie.ui.robot.remote.input.LocalAimGyroscope provides { gyro },
+                ) {
+                    TestWorkbenchTheme {
+                        Box(Modifier.requiredSize(1024.dp, 600.dp)) {
+                            RemotePage(model, onBack = {}, videoContent = {}, manageSession = false)
+                        }
+                    }
+                }
+            }
+            val telemetry = rule.onNodeWithTag("remote-telemetry").fetchSemanticsNode().boundsInRoot
+            assertEquals(512f, telemetry.center.x, 8f, "Telemetry should sit dead-center when wide bar has space")
+
+            // Video toggle is removed from the cockpit top bar; zoom button matches circular HUD icons (48x48 touch box).
+            rule.onNodeWithTag("remote-video-toggle").assertDoesNotExist()
+            val zoomBounds = rule.onNodeWithTag("camera-zoom").fetchSemanticsNode().boundsInRoot
+            assertEquals(zoomBounds.width, zoomBounds.height, 1f, "Zoom button should match circular HUD icon dimensions")
+
+            // Gyro toggle lives inside the Tools menu instead of cluttering the bottom-right area.
+            rule.onNodeWithTag("aim-gyro-toggle").assertDoesNotExist()
+            val micBefore = rule.onNodeWithTag("push-to-talk-button").fetchSemanticsNode().boundsInRoot
+
+            rule.runOnIdle {
+                model.gunCooling.value = cn.elonzh.hanppie.robot.remote.GunCoolingState(heatRaw = 800, fresh = true)
+            }
+            rule.onNodeWithTag("gun-cooling").assertIsDisplayed()
+            assertEquals(micBefore, rule.onNodeWithTag("push-to-talk-button").fetchSemanticsNode().boundsInRoot)
+
+            rule.onNodeWithTag("cockpit-tools").performClick()
+            val toolsPanel = rule.onNodeWithTag("cockpit-tools-panel").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(toolsPanel.width <= 230f, "Tools panel should stay compact instead of stretching to 360dp, got ${toolsPanel.width}")
+            rule.onNodeWithTag("aim-gyro-toggle").assertIsDisplayed()
+            // Tapping blank space dismisses the open popover.
+            rule.onNodeWithTag("cockpit-overlay-scrim").performTouchInput { click(Offset(100f, 200f)) }
+            rule.onNodeWithTag("cockpit-tools-panel").assertDoesNotExist()
+        } finally { model.close() }
     }
 }

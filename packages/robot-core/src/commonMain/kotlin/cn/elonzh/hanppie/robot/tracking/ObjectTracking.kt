@@ -19,6 +19,7 @@ data class TrackingState(
     val report: VisionReport? = null,
     val responseCode: Int? = null,
     val rejectedCommand: Int? = null,
+    val enableMayBeActive: Boolean = false,
 ) {
     /** Official VisionFollow filters against the first tracked rectangle, retaining other candidates. */
     val targets: List<VisionRect> get() {
@@ -76,6 +77,10 @@ class ObjectTracking(
     }
 
     fun stop(problem: TrackingProblem? = null) {
+        if (state.value.phase == TrackingPhase.ERROR && !state.value.blocksManualControl) {
+            mutableState.value = TrackingState()
+            return
+        }
         if (!state.value.blocksManualControl) return
         if (state.value.phase == TrackingPhase.STOPPING) return
         stopProblem = problem
@@ -96,7 +101,12 @@ class ObjectTracking(
         try { pending = Pending(command, id, send(id, payload), nowMillis()) }
         catch (error: Exception) {
             pending = null
-            mutableState.value = state.value.copy(phase = TrackingPhase.ERROR, rectangles = emptyList(), candidates = emptyList(), problem = TrackingProblem.STOP_UNCONFIRMED)
+            val problem = if (state.value.enableMayBeActive || command == Command.DISABLE) {
+                TrackingProblem.STOP_UNCONFIRMED
+            } else {
+                TrackingProblem.TIMED_OUT
+            }
+            mutableState.value = state.value.copy(phase = TrackingPhase.ERROR, rectangles = emptyList(), candidates = emptyList(), problem = problem)
             runCatching { stopMotion() }
             throw error
         }
@@ -118,7 +128,11 @@ class ObjectTracking(
                 return
             }
             when (expected.command) {
-                Command.RESET -> command(Command.ENABLE, TrackingProtocol.ENABLE, TrackingProtocol.enable(true))
+                Command.RESET -> {
+                    // Mark before transmitting ENABLE: a send failure after this point cannot prove the device stayed off.
+                    mutableState.value = state.value.copy(enableMayBeActive = true)
+                    command(Command.ENABLE, TrackingProtocol.ENABLE, TrackingProtocol.enable(true))
+                }
                 Command.ENABLE -> {
                     mutableState.value = state.value.copy(phase = TrackingPhase.SEARCHING)
                     deadline = nowMillis() + 3_000
@@ -127,7 +141,7 @@ class ObjectTracking(
                 Command.CONFIRM -> { confirmed = true; applyStatus() }
                 Command.DISABLE -> {
                     mutableState.value = if (stopProblem == null) TrackingState() else
-                        state.value.copy(phase = TrackingPhase.ERROR, problem = stopProblem)
+                        state.value.copy(phase = TrackingPhase.ERROR, problem = stopProblem, enableMayBeActive = false)
                 }
             }
             return

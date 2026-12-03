@@ -37,12 +37,14 @@ class SettingsStoreTest {
         val media = MediaSettings(
             videoResolution = cn.elonzh.hanppie.robot.media.VideoResolution.R1080P,
             speakerVolume = 80,
+            captureStorage = CaptureStorage.ROBOT_SD,
         )
         val json = settingsJson.encodeToString(SavedSettings(media = media))
         val restored = settingsJson.decodeFromString<SavedSettings>(json)
         assertEquals(media, restored.media)
         assertEquals(cn.elonzh.hanppie.robot.media.VideoResolution.R1080P, restored.media.videoResolution)
         assertEquals(80, restored.media.speakerVolume)
+        assertEquals(CaptureStorage.ROBOT_SD, restored.media.captureStorage)
     }
 
     @Test fun retiredInputPreferencesDoNotDiscardOtherSavedSettings() {

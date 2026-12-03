@@ -84,7 +84,7 @@ class CameraZoomTransitionUiTest {
                 val node = onNodeWithTag("camera-zoom").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                 val zoom = node.fetchSemanticsNode().boundsInRoot
                 assertTrue(zoom.left >= 0 && zoom.right <= width && zoom.top >= 0 && zoom.bottom <= height)
-                for (tag in listOf("cockpit-tools", "onboard-capture-open", "remote-crosshair"))
+                for (tag in listOf("cockpit-tools", "remote-record", "remote-crosshair"))
                     assertFalse(zoom.overlaps(onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot), tag)
             }
             try {

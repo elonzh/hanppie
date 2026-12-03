@@ -1656,6 +1656,12 @@
     <string name="power_wake_hint">让待机中的机器人恢复工作</string>
     <string name="power_reboot_hint">重启机器人，连接将中断</string>
     <string name="power_shutdown_hint">关闭机器人电源，连接将中断</string>
+    <string name="capture_storage">拍摄存储位置</string>
+    <string name="capture_storage_local">本机</string>
+    <string name="capture_storage_robot_sd">机器人 SD 卡</string>
+    <string name="media_sd_photo_saved">照片已保存到 SD 卡</string>
+    <string name="media_sd_recording_started">开始录像（SD 卡）</string>
+    <string name="media_sd_recording_stopped">录像已保存到 SD 卡</string>
     <string name="media_photo_saved">照片已保存</string>
     <string name="media_video_saved">录像已保存</string>
     <string name="media_photo_failed">照片未能保存，请重试</string>

@@ -2,6 +2,7 @@ package cn.elonzh.hanppie.ui.robot.remote
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -14,11 +15,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -59,6 +62,7 @@ import cn.elonzh.hanppie.robot.vision.VisionRect
 import cn.elonzh.hanppie.robot.tracking.kind
 import cn.elonzh.hanppie.robot.tracking.TrackingTargetKind
 import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
+import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.i18n.tr
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -160,68 +164,170 @@ internal fun ObjectTrackingTargets(state: TrackingState, videoWidth: Int, videoH
     }
 }
 
+/** Slim non-interactive status pill for the top-center HUD slot while tracking is active or errored. */
 @Composable
-internal fun ObjectTrackingControls(state: TrackingState, enabled: Boolean, modifier: Modifier,
-    onStart: () -> Unit, onConfirm: () -> Unit, onStop: () -> Unit,
-    unavailableReason: org.jetbrains.compose.resources.StringResource? = null,
-    additionalActions: @Composable RowScope.() -> Unit = {}) {
+internal fun ObjectTrackingStatusPill(
+    state: TrackingState,
+    modifier: Modifier = Modifier,
+) {
     val phase = state.phase
-    val status = when (phase) {
-        TrackingPhase.OFF -> unavailableReason
-        TrackingPhase.STARTING -> Res.string.tracking_preparing
-        TrackingPhase.SEARCHING -> if (state.candidates.none { it.kind == TrackingTargetKind.CANDIDATE })
-            Res.string.tracking_searching else Res.string.tracking_select_target
-        TrackingPhase.SELECTING -> Res.string.tracking_selecting
-        TrackingPhase.TARGET_READY -> Res.string.tracking_ready
-        TrackingPhase.STARTING_FOLLOW -> Res.string.tracking_starting
-        TrackingPhase.FOLLOWING -> Res.string.tracking_following
-        TrackingPhase.STOPPING -> Res.string.tracking_stopping
-        TrackingPhase.ERROR -> when (state.problem) {
-            TrackingProblem.STOP_UNCONFIRMED -> Res.string.tracking_stop_unconfirmed
-            TrackingProblem.TARGET_LOST -> Res.string.tracking_target_lost
-            TrackingProblem.REJECTED -> Res.string.tracking_rejected
-            TrackingProblem.DEVICE_ERROR -> Res.string.tracking_device_error
-            TrackingProblem.UNSUPPORTED_REPORT -> Res.string.tracking_unknown_report
-            else -> Res.string.tracking_timeout
+    val status = trackingStatusResource(state) ?: return
+    val detail = trackingDetailText(state)
+    val danger = phase == TrackingPhase.ERROR
+    HudNoticePill(modifier.testTag("tracking-controls"), danger = danger) {
+        Column(
+            Modifier.padding(vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                tr(status),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = if (danger) HanppieDesignTokens.RemoteHudDanger else HanppieDesignTokens.RemoteHudContent,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+            )
+            detail?.let {
+                Text(
+                    it,
+                    Modifier.testTag("tracking-report-detail"),
+                    color = HanppieDesignTokens.RemoteHudMuted,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
+            }
         }
     }
+}
+
+private fun trackingStatusResource(state: TrackingState): org.jetbrains.compose.resources.StringResource? = when (state.phase) {
+    TrackingPhase.OFF -> null
+    TrackingPhase.STARTING -> Res.string.tracking_preparing
+    TrackingPhase.SEARCHING -> if (state.candidates.none { it.kind == TrackingTargetKind.CANDIDATE })
+        Res.string.tracking_searching else Res.string.tracking_select_target
+    TrackingPhase.SELECTING -> Res.string.tracking_selecting
+    TrackingPhase.TARGET_READY -> Res.string.tracking_ready
+    TrackingPhase.STARTING_FOLLOW -> Res.string.tracking_starting
+    TrackingPhase.FOLLOWING -> Res.string.tracking_following
+    TrackingPhase.STOPPING -> Res.string.tracking_stopping
+    TrackingPhase.ERROR -> when (state.problem) {
+        TrackingProblem.STOP_UNCONFIRMED -> Res.string.tracking_stop_unconfirmed
+        TrackingProblem.TARGET_LOST -> Res.string.tracking_target_lost
+        TrackingProblem.REJECTED -> Res.string.tracking_rejected
+        TrackingProblem.DEVICE_ERROR -> Res.string.tracking_device_error
+        TrackingProblem.UNSUPPORTED_REPORT -> Res.string.tracking_unknown_report
+        else -> Res.string.tracking_timeout
+    }
+}
+
+@Composable
+private fun trackingDetailText(state: TrackingState): String? {
     val report = state.report
-    val detail = when {
+    return when {
         state.responseCode != null -> tr(Res.string.tracking_response_code, state.rejectedCommand?.toString(16) ?: "—", state.responseCode.toString())
         report != null && report.error != 0 -> tr(Res.string.tracking_report_error_code, report.error.toString(), report.type.toString())
         state.problem == TrackingProblem.UNSUPPORTED_REPORT && report != null -> tr(Res.string.tracking_report_unknown,
             report.status.toString(), report.rectangles.map { it.info }.distinct().joinToString(limit = 3).ifEmpty { "—" })
         else -> null
     }
-    val hasHeader = status != null || detail != null
-    Column(modifier
-        .background(HanppieDesignTokens.RemoteHudSurface.copy(alpha = HanppieDesignTokens.RemoteHudAlpha), RoundedCornerShape(12.dp))
-        .padding(horizontal = 10.dp, vertical = if (hasHeader) 4.dp else 0.dp).testTag("tracking-controls"),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        status?.let {
-            Text(tr(it), Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp)
+}
+
+@Composable
+internal fun ObjectTrackingControls(state: TrackingState, enabled: Boolean, modifier: Modifier,
+    onStart: () -> Unit, onConfirm: () -> Unit, onStop: () -> Unit,
+    unavailableReason: org.jetbrains.compose.resources.StringResource? = null,
+    inMenu: Boolean = false,
+    additionalActions: @Composable RowScope.() -> Unit = {}) {
+    val phase = state.phase
+    val status = if (phase == TrackingPhase.OFF) unavailableReason else trackingStatusResource(state)
+    val detail = trackingDetailText(state)
+    if (inMenu) {
+        if (phase == TrackingPhase.OFF && status == null && detail == null) {
+            CockpitMenuRow(
+                label = tr(Res.string.object_tracking),
+                enabled = enabled,
+                tag = "tracking-start",
+                glyph = WorkbenchGlyph.TRACKING,
+                modifier = modifier,
+                action = onStart,
+            )
+            return
         }
-        detail?.let { Text(it, Modifier.testTag("tracking-report-detail"), color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp) }
+        Column(modifier.fillMaxWidth().testTag("tracking-controls"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            status?.let {
+                Text(tr(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = if (phase == TrackingPhase.ERROR) HanppieDesignTokens.RemoteHudDanger else HanppieDesignTokens.RemoteHudContent,
+                    fontSize = 12.sp)
+            }
+            detail?.let { Text(it, Modifier.testTag("tracking-report-detail"), color = HanppieDesignTokens.RemoteHudMuted, fontSize = 11.sp) }
+            if (!state.blocksManualControl) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CockpitPillButton(
+                        tr(if (phase == TrackingPhase.ERROR) Res.string.tracking_retry else Res.string.object_tracking),
+                        enabled, "tracking-start", modifier = Modifier.weight(1f), action = onStart,
+                    )
+                    if (phase == TrackingPhase.ERROR) {
+                        CockpitPillButton(tr(Res.string.close), true, "tracking-dismiss",
+                            modifier = Modifier.weight(1f), action = onStop)
+                    }
+                }
+            }
+            if (phase == TrackingPhase.TARGET_READY) {
+                CockpitPillButton(tr(Res.string.tracking_start_follow), enabled, "tracking-confirm",
+                    selected = true, modifier = Modifier.fillMaxWidth(), action = onConfirm)
+            }
+            if (state.blocksManualControl) {
+                CockpitPillButton(tr(Res.string.tracking_stop), phase != TrackingPhase.STOPPING, "tracking-stop",
+                    danger = true, modifier = Modifier.fillMaxWidth(), action = onStop)
+            }
+        }
+        return
+    }
+    val hasHeader = status != null || detail != null
+    val shape = RoundedCornerShape(14.dp)
+    val danger = phase == TrackingPhase.ERROR
+    Column(modifier
+        .background(HanppieDesignTokens.RemoteHudSurface.copy(alpha = 0.82f), shape)
+        .border(1.dp, if (danger) HanppieDesignTokens.RemoteHudDanger.copy(alpha = 0.5f) else HanppieDesignTokens.RemoteHudBorder, shape)
+        .padding(horizontal = 12.dp, vertical = if (hasHeader) 6.dp else 2.dp).testTag("tracking-controls"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        status?.let {
+            Text(tr(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp, textAlign = TextAlign.Center)
+        }
+        detail?.let {
+            Text(it, Modifier.testTag("tracking-report-detail"), color = HanppieDesignTokens.RemoteHudMuted,
+                fontSize = 11.sp, textAlign = TextAlign.Center)
+        }
         Row(Modifier.width(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (!state.blocksManualControl) HudTextButton(tr(if (phase == TrackingPhase.ERROR) Res.string.tracking_retry else Res.string.object_tracking), enabled, "tracking-start", modifier = Modifier.weight(1f), action = onStart)
+            if (!state.blocksManualControl) CockpitPillButton(
+                tr(if (phase == TrackingPhase.ERROR) Res.string.tracking_retry else Res.string.object_tracking),
+                enabled, "tracking-start", modifier = Modifier.weight(1f), action = onStart)
+            if (!state.blocksManualControl && phase == TrackingPhase.ERROR) CockpitPillButton(
+                tr(Res.string.close), true, "tracking-dismiss", modifier = Modifier.weight(1f), action = onStop)
             if (!state.blocksManualControl) additionalActions()
-            if (phase == TrackingPhase.TARGET_READY) HudTextButton(tr(Res.string.tracking_start_follow), enabled, "tracking-confirm", modifier = Modifier.weight(1f), action = onConfirm)
-            if (state.blocksManualControl) HudTextButton(tr(Res.string.tracking_stop),
-                phase != TrackingPhase.STOPPING, "tracking-stop", modifier = Modifier.weight(1f), action = onStop)
+            if (phase == TrackingPhase.TARGET_READY) CockpitPillButton(
+                tr(Res.string.tracking_start_follow), enabled, "tracking-confirm",
+                selected = true, modifier = Modifier.weight(1f), action = onConfirm)
+            if (state.blocksManualControl) CockpitPillButton(
+                tr(Res.string.tracking_stop), phase != TrackingPhase.STOPPING, "tracking-stop",
+                danger = true, modifier = Modifier.weight(1f), action = onStop)
         }
     }
 }
 
 @Composable
 internal fun HudTextButton(label: String, enabled: Boolean, tag: String, description: String = label,
-    modifier: Modifier = Modifier, action: () -> Unit) {
+    modifier: Modifier = Modifier, textColor: Color? = null, action: () -> Unit) {
     Box(modifier.heightIn(min = HanppieDesignTokens.TouchTarget).testTag(tag)
         .semantics { contentDescription = description }
         .clickable(enabled = enabled, role = Role.Button, onClick = action).padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center) {
-        Text(label, color = if (enabled) HanppieDesignTokens.RemoteHudContent else HanppieDesignTokens.RemoteHudMuted,
-            fontSize = 13.sp, textAlign = TextAlign.Center)
+        Text(label, color = textColor ?: if (enabled) HanppieDesignTokens.RemoteHudContent else HanppieDesignTokens.RemoteHudMuted,
+            fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 1)
     }
 }

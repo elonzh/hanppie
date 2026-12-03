@@ -79,17 +79,10 @@ class CockpitEntryUiTest {
             runOnUiThread { model.videoFrames.recordLiveFrame(null, timeSource.markNow()) }
             mainClock.advanceTimeBy(600)
             waitForIdle()
-            onNodeWithTag("remote-video-toggle").assertIsEnabled()
+            onNodeWithTag("remote-audio-toggle").assertIsEnabled()
+            onNodeWithTag("remote-video-toggle").assertDoesNotExist()
             onNodeWithTag("cockpit-entry-transition").assertDoesNotExist()
             assertTrue(cockpit)
-            onNodeWithTag("remote-video-toggle").performTouchInput { click(center) }
-            assertEquals(1L, activeMedia.requests.value.video)
-            runOnUiThread { activeMedia.state.value = activeMedia.state.value.copy(playing = false, videoReady = false) }
-            mainClock.advanceTimeBy(50)
-            onNodeWithTag("remote-video-toggle").assertIsEnabled().performTouchInput { click(center) }
-            assertEquals(2L, activeMedia.requests.value.video, "A stopped stream must not disable its own restart button")
-            runOnUiThread { activeMedia.state.value = activeMedia.state.value.copy(playing = true); activeMedia.videoReady(true) }
-            mainClock.advanceTimeBy(50)
             onNodeWithTag("remote-audio-toggle").performTouchInput { click(center) }
             onNodeWithTag("remote-photo").performTouchInput { click(center) }
             onNodeWithTag("remote-record").performTouchInput { click(center) }
@@ -100,13 +93,13 @@ class CockpitEntryUiTest {
             runOnUiThread { model.setForeground(false) }
             mainClock.advanceTimeBy(400)
             assertTrue(cockpit)
-            onNodeWithTag("remote-video-toggle").assertIsNotEnabled()
+            onNodeWithTag("remote-audio-toggle").assertIsNotEnabled()
             assertTrue(stream)
             assertEquals(0, stops)
             onNodeWithContentDescription("返回设备").assertIsNotEnabled()
             runOnUiThread { model.setForeground(true) }
             mainClock.advanceTimeBy(400)
-            onNodeWithTag("remote-video-toggle").assertIsEnabled()
+            onNodeWithTag("remote-audio-toggle").assertIsEnabled()
             onNodeWithContentDescription("返回设备").performClick()
             mainClock.advanceTimeBy(120)
             assertFalse(model.remoteEnabled.value, "Exit must stop robot input before animating")
@@ -126,11 +119,11 @@ class CockpitEntryUiTest {
             mainClock.advanceTimeBy(800)
             assertEquals(0, stops, "Losing activation must retain the cockpit decoder")
             assertTrue(stream)
-            onNodeWithTag("remote-video-toggle").assertIsNotEnabled()
+            onNodeWithTag("remote-audio-toggle").assertIsNotEnabled()
             runOnUiThread { activeMedia.videoReady(true); model.setForeground(true) }
             mainClock.advanceTimeBy(600)
             assertTrue(cockpit)
-            onNodeWithTag("remote-video-toggle").assertIsEnabled()
+            onNodeWithTag("remote-audio-toggle").assertIsEnabled()
             assertTrue(model.remoteInput.value.all { it == 0.0 })
         } finally { model.close() }
     }
