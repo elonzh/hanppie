@@ -8,7 +8,9 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -41,6 +43,7 @@ import cn.elonzh.hanppie.ui.robot.audio.AndroidLabAudioImporter
 import cn.elonzh.hanppie.ui.robot.audio.AndroidLabAudioPlayer
 import cn.elonzh.hanppie.ui.robot.remote.AndroidSpeakerInput
 import java.net.DatagramSocket
+import java.util.concurrent.ConcurrentHashMap
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
 
@@ -48,9 +51,26 @@ private class AndroidNetworkResources(app: Application) : AutoCloseable {
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val wifi = app.getSystemService(WifiManager::class.java)
     private val multicast = wifi.createMulticastLock("hanppie-discovery").apply { setReferenceCounted(false) }
-    private fun wifiNetwork() = connectivity.allNetworks.firstOrNull {
-        connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-    } ?: error(tr(Res.string.connect_to_the_robot_s_wi_fi_first))
+    private val wifiNetworks = ConcurrentHashMap.newKeySet<Network>()
+    private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { wifiNetworks.add(network) }
+        override fun onLost(network: Network) { wifiNetworks.remove(network) }
+    }
+    private val callbackRegistered = runCatching {
+        connectivity.registerNetworkCallback(
+            NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+            wifiCallback,
+        )
+    }.isSuccess
+
+    private fun isWifi(network: Network): Boolean =
+        connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+
+    private fun wifiNetwork(): Network =
+        wifiNetworks.firstOrNull(::isWifi)
+            ?: connectivity.activeNetwork?.takeIf(::isWifi)
+            ?: error(tr(Res.string.connect_to_the_robot_s_wi_fi_first))
+
     fun network(): RobotNetwork {
         val network = wifiNetwork()
         return object : RobotNetwork {
@@ -68,7 +88,11 @@ private class AndroidNetworkResources(app: Application) : AutoCloseable {
         if (multicast.isHeld) multicast.release()
     }
 
-    override fun close() = releaseMulticast()
+    override fun close() {
+        if (callbackRegistered) runCatching { connectivity.unregisterNetworkCallback(wifiCallback) }
+        wifiNetworks.clear()
+        releaseMulticast()
+    }
 }
 
 private fun createAndroidWorkbenchViewModel(

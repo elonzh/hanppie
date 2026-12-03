@@ -37,9 +37,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.elonzh.hanppie.ui.design.PasswordTextField
 import cn.elonzh.hanppie.ui.design.adjustableValue
 import cn.elonzh.hanppie.resources.Res
 import cn.elonzh.hanppie.resources.maintenance_service_group
@@ -215,8 +215,9 @@ internal fun ModelSettingsContent(model: ConsoleController) {
         } else ModelCatalog.defaults(provider)
     }
     TextField(config.endpoint, { model.settingsMessage.value = null; model.modelSettings.value = config.withEndpoint(it) }, label = tr(Res.string.api_endpoint), modifier = Modifier.fillMaxWidth().testTag("model-endpoint"), enabled = !chat.running && !settingsBusy, singleLine = true)
-    TextField(config.apiKey, { model.settingsMessage.value = null; model.modelSettings.value = config.copy(apiKey = it) }, label = tr(Res.string.api_key), modifier = Modifier.fillMaxWidth().testTag("model-api-key"), enabled = !chat.running && !settingsBusy, singleLine = true,
-        visualTransformation = PasswordVisualTransformation())
+    PasswordTextField(config.apiKey, { model.settingsMessage.value = null; model.modelSettings.value = config.copy(apiKey = it) },
+        label = tr(Res.string.api_key), modifier = Modifier.fillMaxWidth().testTag("model-api-key"),
+        enabled = !chat.running && !settingsBusy)
     val discoveredModels = modelCatalog.models.takeIf { modelCatalog.matches(config) }.orEmpty()
     val availableModels = (
         ModelCatalog.models[config.provider].orEmpty().map { it.id } +

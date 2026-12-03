@@ -14,10 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +29,7 @@ import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
 import cn.elonzh.hanppie.ui.design.HanppieTheme
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
+import cn.elonzh.hanppie.ui.design.plainTextClipEntry
 import cn.elonzh.hanppie.ui.i18n.tr
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -48,7 +48,7 @@ internal fun AboutSettingsContent(
     onDiagnostics: (() -> Unit)? = null,
 ) {
     val uriHandler = LocalUriHandler.current
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val coroutineScope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
 
@@ -179,9 +179,10 @@ internal fun AboutSettingsContent(
                 ) {
                     Button(
                         onClick = {
-                            clipboardManager.setText(AnnotatedString(buildInfo.formatDiagnosticReport()))
+                            val report = buildInfo.formatDiagnosticReport()
                             copied = true
                             coroutineScope.launch {
+                                clipboard.setClipEntry(plainTextClipEntry(report))
                                 delay(2500)
                                 copied = false
                             }
@@ -240,7 +241,8 @@ internal fun AboutSettingsContent(
                                 try {
                                     uriHandler.openUri(buildInfo.repositoryUrl)
                                 } catch (_: Throwable) {
-                                    clipboardManager.setText(AnnotatedString(buildInfo.repositoryUrl))
+                                    val url = buildInfo.repositoryUrl
+                                    coroutineScope.launch { clipboard.setClipEntry(plainTextClipEntry(url)) }
                                 }
                             }
                             .padding(vertical = 4.dp),

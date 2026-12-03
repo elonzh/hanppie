@@ -13,6 +13,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,7 +35,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -296,22 +298,34 @@ private fun LabDropdown(widget: LabWidget, enabled: Boolean, select: (Int) -> Un
 
 @Composable
 private fun LabInput(widget: LabWidget, enabled: Boolean, onLimit: (Boolean) -> Unit, change: (String) -> Unit) {
-    var draft by remember(widget.token) { mutableStateOf(TextFieldValue(widget.text)) }
+    val state = remember(widget.token) { TextFieldState(widget.text) }
+    val currentText by rememberUpdatedState(widget.text)
+    val currentOnLimit by rememberUpdatedState(onLimit)
+    val currentChange by rememberUpdatedState(change)
     var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(widget.text) { if (draft.text != widget.text) draft = TextFieldValue(widget.text) }
+    LaunchedEffect(widget.token, widget.text) {
+        if (state.text.toString() != widget.text) state.setTextAndPlaceCursorAtEnd(widget.text)
+    }
     val colors = MiuixTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     Box(Modifier.fillMaxSize().background(widget.background.colorOr(colors.secondaryContainer), shape)
         .then(if (focused) Modifier.border(1.dp, colors.primary, shape) else Modifier).padding(horizontal = 12.dp),
         contentAlignment = widget.textStyle.alignment.anchor()) {
-        if (draft.text.isEmpty()) WidgetLabel(widget.hint, widget.hintStyle, Modifier.fillMaxSize())
-        BasicTextField(draft, { next ->
-            val tooLong = next.text.encodeToByteArray().size > 255
-            onLimit(tooLong)
-            if (!tooLong) { draft = next; if (next.text != widget.text) change(next.text) }
-        }, Modifier.fillMaxWidth().testTag("program-input-${widget.key.index}").onFocusChanged { focused = it.isFocused },
-            enabled = enabled, textStyle = widget.textStyle.textStyle(colors.onSurface),
-            cursorBrush = SolidColor(colors.primary))
+        if (state.text.isEmpty()) WidgetLabel(widget.hint, widget.hintStyle, Modifier.fillMaxSize())
+        BasicTextField(
+            state = state,
+            modifier = Modifier.fillMaxWidth().testTag("program-input-${widget.key.index}").onFocusChanged { focused = it.isFocused },
+            enabled = enabled,
+            inputTransformation = InputTransformation {
+                val next = asCharSequence().toString()
+                val tooLong = next.encodeToByteArray().size > 255
+                currentOnLimit(tooLong)
+                if (tooLong) revertAllChanges()
+                else if (next != currentText) currentChange(next)
+            },
+            textStyle = widget.textStyle.textStyle(colors.onSurface),
+            cursorBrush = SolidColor(colors.primary),
+        )
     }
 }
 

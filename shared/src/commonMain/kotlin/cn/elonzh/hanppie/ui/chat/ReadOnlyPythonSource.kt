@@ -15,7 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import cn.elonzh.hanppie.agent.runtime.ScriptPreviewInfo
 import cn.elonzh.hanppie.resources.Res
@@ -28,7 +27,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun ReadOnlyPythonSource(source: String, modifier: Modifier = Modifier, info: ScriptPreviewInfo? = null) {
     val highlighter = rememberPythonHighlight()
-    val highlighted = remember(source, highlighter) { highlighter.filter(AnnotatedString(source)).text }
+    val highlighted = remember(source, highlighter) { highlighter.highlight(source) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (info != null) {
             BasicText(info.name, style = HanppieTheme.typography.cardTitle.copy(color = MiuixTheme.colorScheme.onSurface))

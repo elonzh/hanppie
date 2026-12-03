@@ -178,10 +178,10 @@ class RobotAlbumUiTest {
             rule.onNodeWithTag("album-open").performClick()
             rule.onNodeWithTag("album-export").performClick()
             assertNotNull(opened); assertEquals(opened, exported)
-            assertContentEquals(service.photo, runBlocking { opened!!.file.readBytes() })
+            assertContentEquals(service.photo, runBlocking { opened.file.readBytes() })
             rule.runOnIdle { model.robotAlbum.clear() }
             rule.onNodeWithText("本地媒体", useUnmergedTree = true).performClick()
-            val filename = opened!!.file.name
+            val filename = opened.file.name
             rule.waitUntil(3_000) { rule.onAllNodes(hasText(filename)).fetchSemanticsNodes().isNotEmpty() }
             rule.onNode(hasText(filename) and hasClickAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
             rule.onNode(hasText(filename) and hasClickAction()).assertIsSelected()

@@ -33,7 +33,7 @@ private class JvmRobotDatagram(private val socket: DatagramSocket) : RobotDatagr
         val packet = DatagramPacket(ByteArray(maxBytes), maxBytes)
         return try {
             socket.receive(packet)
-            RobotDatagramPacket(packet.data.copyOf(packet.length), packet.address.hostAddress, packet.port)
+            RobotDatagramPacket(packet.data.copyOf(packet.length), packet.address.hostAddress.orEmpty(), packet.port)
         } catch (_: SocketTimeoutException) { null }
     }
     override fun close() = socket.close()

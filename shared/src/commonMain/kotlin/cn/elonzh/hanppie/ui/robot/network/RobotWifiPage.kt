@@ -11,8 +11,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.*
@@ -170,9 +168,9 @@ internal fun RobotWifiPage(model: ConsoleController, modifier: Modifier = Modifi
                             TextField(draft.ssid, { controller.edit(it, controller.state.value.draft?.password.orEmpty()) },
                                 Modifier.fillMaxWidth().testTag("wifi-ssid"), label = tr(Res.string.wifi_name), singleLine = true)
                             Text(tr(Res.string.wifi_name_rules), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                            TextField(draft.password, { controller.edit(controller.state.value.draft?.ssid.orEmpty(), it) },
-                                Modifier.fillMaxWidth().testTag("wifi-password"), label = tr(Res.string.wifi_password), singleLine = true,
-                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            PasswordTextField(draft.password, { controller.edit(controller.state.value.draft?.ssid.orEmpty(), it) },
+                                label = tr(Res.string.wifi_password), modifier = Modifier.fillMaxWidth().testTag("wifi-password"),
+                                masked = !showPassword,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                             Text(tr(Res.string.wifi_password_rules), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             Button({ showPassword = !showPassword }, Modifier.heightIn(min = 48.dp).testTag("wifi-password-visibility")) { Text(tr(if (showPassword) Res.string.wifi_hide_password else Res.string.wifi_show_password)) }

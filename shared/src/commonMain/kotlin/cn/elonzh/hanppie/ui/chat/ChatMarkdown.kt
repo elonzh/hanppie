@@ -120,7 +120,7 @@ private val chatComponents = markdownComponents(
         MarkdownCodeFence(model.content, model.node, model.typography.code) { code, language, style ->
             if (language?.lowercase() in setOf("python", "py", "python3")) {
                 val highlighter = rememberPythonHighlight()
-                val highlighted = remember(code, highlighter) { highlighter.filter(AnnotatedString(code)).text }
+                val highlighted = remember(code, highlighter) { highlighter.highlight(code) }
                 MarkdownCodeBackground(
                     color = LocalMarkdownColors.current.codeBackground,
                     shape = RoundedCornerShape(LocalMarkdownDimens.current.codeBackgroundCornerSize),

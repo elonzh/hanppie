@@ -20,11 +20,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.robot.protocol.RouterProvisioning
+import cn.elonzh.hanppie.ui.design.PasswordTextField
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.design.WorkbenchIconButton
@@ -384,15 +384,13 @@ private fun RouterCredentials(
             enabled = enabled,
             singleLine = true,
         )
-        TextField(
+        PasswordTextField(
             value = password,
             onValueChange = onPasswordChange,
             modifier = Modifier.fillMaxWidth().testTag("router-password"),
             label = tr(Res.string.router_network_password),
             enabled = enabled,
-            visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            singleLine = true,
         )
         Text(
             validationMessage ?: tr(if (valid) Res.string.router_qr_ready else Res.string.enter_router_credentials),

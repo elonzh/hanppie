@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -56,6 +58,8 @@ internal fun ScriptCodeEditor(
     defaultWrap: Boolean = compact,
 ) {
     val value = field.value
+    val textState = remember { TextFieldState(value.text, value.selection) }
+    val currentEnabled by rememberUpdatedState(enabled)
     val focus = remember { FocusRequester() }
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -65,10 +69,40 @@ internal fun ScriptCodeEditor(
     // Audio insertion and other external edits join the same history as keyboard input.
     LaunchedEffect(value) { history.record(value) }
     fun update(next: TextFieldValue) {
-        if (!enabled) return
+        if (!currentEnabled) return
         history.record(field.value)
         history.record(next)
         onChange(next)
+    }
+    LaunchedEffect(value.text, value.selection) {
+        if (textState.text.toString() != value.text || textState.selection != value.selection) {
+            textState.edit {
+                if (asCharSequence().toString() != value.text) replace(0, length, value.text)
+                selection = TextRange(
+                    value.selection.start.coerceIn(0, length),
+                    value.selection.end.coerceIn(0, length),
+                )
+            }
+        }
+    }
+    LaunchedEffect(textState) {
+        snapshotFlow { textState.text.toString() to textState.selection }.collect { (text, selection) ->
+            val previous = field.value
+            if (text == previous.text && selection == previous.selection) return@collect
+            if (!currentEnabled) return@collect
+            val candidate = TextFieldValue(text, selection)
+            val next = if (text != previous.text) autoIndent(previous, candidate) else candidate
+            if (next.text != text || next.selection != selection) {
+                textState.edit {
+                    if (asCharSequence().toString() != next.text) replace(0, length, next.text)
+                    this.selection = TextRange(
+                        next.selection.start.coerceIn(0, length),
+                        next.selection.end.coerceIn(0, length),
+                    )
+                }
+            }
+            update(next)
+        }
     }
     fun undo() { if (enabled) { history.record(field.value); onChange(history.undo()); focus.requestFocus() } }
     fun redo() { if (enabled) { history.record(field.value); onChange(history.redo()); focus.requestFocus() } }
@@ -156,13 +190,12 @@ internal fun ScriptCodeEditor(
                         .horizontalScroll(horizontal)
                 }
                 BasicTextField(
-                    value = value,
-                    onValueChange = { update(autoIndent(field.value, it)) },
+                    state = textState,
                     enabled = enabled,
                     textStyle = style,
                     cursorBrush = SolidColor(colors.primary),
-                    visualTransformation = highlight,
-                    onTextLayout = { textLayout = it },
+                    outputTransformation = highlight,
+                    onTextLayout = { getResult -> textLayout = getResult() },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
                     modifier = editorSizeModifier
                         .heightIn(min = viewportHeight)

@@ -1,5 +1,7 @@
 package cn.elonzh.hanppie.ui.code
 
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import cn.elonzh.hanppie.ui.design.HanppieTheme
@@ -7,9 +9,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.buildAnnotatedString
 
 @Composable
 internal fun rememberPythonHighlight(cursor: Int = -1): PythonHighlight {
@@ -69,22 +69,34 @@ internal fun pythonTokens(source: String): List<PythonToken> = buildList {
 
 internal class PythonHighlight(private val keyword: Color, private val string: Color,
     private val comment: Color, private val number: Color,
-    private val cursor: Int, private val bracketBackground: Color) : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val result = AnnotatedString.Builder(text)
-        val tokens = pythonTokens(text.text)
-        for (token in tokens) result.addStyle(SpanStyle(color = when (token.kind) {
-            PythonTokenKind.KEYWORD -> keyword
-            PythonTokenKind.STRING -> string
-            PythonTokenKind.COMMENT -> comment
-            PythonTokenKind.NUMBER -> number
-        }), token.start, token.end)
-        matchingBrackets(text.text, cursor, tokens)?.let { (first, second) ->
+    private val cursor: Int, private val bracketBackground: Color) : OutputTransformation {
+    private fun tokenColor(kind: PythonTokenKind): Color = when (kind) {
+        PythonTokenKind.KEYWORD -> keyword
+        PythonTokenKind.STRING -> string
+        PythonTokenKind.COMMENT -> comment
+        PythonTokenKind.NUMBER -> number
+    }
+
+    override fun TextFieldBuffer.transformOutput() {
+        val source = asCharSequence().toString()
+        val tokens = pythonTokens(source)
+        for (token in tokens) addStyle(SpanStyle(color = tokenColor(token.kind)), token.start, token.end)
+        matchingBrackets(source, cursor, tokens)?.let { (first, second) ->
             val style = SpanStyle(background = bracketBackground)
-            result.addStyle(style, first, first + 1)
-            result.addStyle(style, second, second + 1)
+            addStyle(style, first, first + 1)
+            addStyle(style, second, second + 1)
         }
-        return TransformedText(result.toAnnotatedString(), OffsetMapping.Identity)
+    }
+
+    fun highlight(source: String): AnnotatedString = buildAnnotatedString {
+        append(source)
+        val tokens = pythonTokens(source)
+        for (token in tokens) addStyle(SpanStyle(color = tokenColor(token.kind)), token.start, token.end)
+        matchingBrackets(source, cursor, tokens)?.let { (first, second) ->
+            val style = SpanStyle(background = bracketBackground)
+            addStyle(style, first, first + 1)
+            addStyle(style, second, second + 1)
+        }
     }
 }
 

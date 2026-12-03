@@ -196,7 +196,6 @@ internal class LabUiControl(
                             136 -> widget.copy(background = color())
                             else -> throw UnsupportedOperationException()
                         }
-                        else -> throw UnsupportedOperationException()
                     }
                 }
             }

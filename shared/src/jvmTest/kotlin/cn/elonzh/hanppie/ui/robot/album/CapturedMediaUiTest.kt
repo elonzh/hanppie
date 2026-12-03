@@ -65,7 +65,7 @@ class CapturedMediaUiTest {
                 val savedPhoto = model.robotAlbum.state.value.local.first { it.file.path == photo.path }
                 assertNotNull(savedPhoto.createdAt)
                 assertTrue(onAllNodesWithText(photo.name, substring = true).fetchSemanticsNodes().isNotEmpty())
-                val created = tr(Res.string.media_created_at, formatLocalDateTime(savedPhoto.createdAt!!, DateTimeStyle.SHORT))
+                val created = tr(Res.string.media_created_at, formatLocalDateTime(savedPhoto.createdAt, DateTimeStyle.SHORT))
                 onAllNodesWithText(created).onFirst().assertIsDisplayed()
                 waitUntil(timeoutMillis = 10_000) { model.robotAlbum.state.value.localThumbnails.size == 2 &&
                     model.robotAlbum.state.value.localThumbnails.values.all { it is MediaThumbnail.Ready } }
