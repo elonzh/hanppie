@@ -333,7 +333,7 @@ class UiReviewRegressionTest {
     }
 
     @Test
-    fun prewarmedStillDoesNotBypassCockpitTimeoutRecoveryWhenLiveVideoStops() = runDesktopComposeUiTest(width = 900, height = 550) {
+    fun cockpitStillTimesOutAndRecoversWhenLiveVideoArrivesLater() = runDesktopComposeUiTest(width = 900, height = 550) {
         mainClock.autoAdvance = false
         Localization.initialize("en", "en")
         val timeSource = TestTimeSource()
@@ -367,6 +367,17 @@ class UiReviewRegressionTest {
             onNodeWithTag("cockpit-entry-error").assertIsDisplayed()
             onNodeWithTag("cockpit-entry-retry").assertIsDisplayed()
             onNodeWithTag("cockpit-entry-exit").assertIsDisplayed()
+
+            runOnUiThread {
+                model.videoFrames.recordLiveFrame("192.0.2.1", timeSource.markNow() - 1.seconds)
+            }
+            mainClock.advanceTimeBy(600)
+            onNodeWithTag("cockpit-entry-error").assertIsDisplayed()
+
+            runOnUiThread { model.videoFrames.recordLiveFrame("192.0.2.1", timeSource.markNow()) }
+            mainClock.advanceTimeBy(600)
+            onNodeWithTag("cockpit-entry-error").assertDoesNotExist()
+            onNodeWithTag("remote-video-toggle").assertIsEnabled()
         } finally {
             model.close()
         }

@@ -149,7 +149,7 @@ internal fun ReticleCalibrationPage(model: ConsoleController, modifier: Modifier
                 SettingsDropdown(tr(Res.string.display_picture_zoom), "display-calibration-zoom", (zoomValue ?: -1).toString(),
                     (if (zoomValue == null) listOf("-1" to tr(Res.string.display_zoom_unknown)) else emptyList()) +
                         listOf("100" to tr(Res.string.display_sight_normal), "400" to tr(Res.string.display_sight_zoom)), enabled) {
-                    if (it != "-1") model.cameraZoom.setZoom(it.toInt())
+                    if (it != "-1") model.cameraZoom.setZoom(it.toInt(), smooth = true)
                 }
             }
         }

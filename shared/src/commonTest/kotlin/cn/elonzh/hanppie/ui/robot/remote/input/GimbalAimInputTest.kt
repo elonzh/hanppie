@@ -19,10 +19,10 @@ class GimbalAimInputTest {
         input.startGyroscope(); assertTrue(gyro.running)
         gyro.reading = GyroscopeReading(.5, .25, 0.0, 10, 0, 1); now = 50
         val result = input.frame(AimInputSettings(), 90)
-        assertEquals(.25 * 180 / PI, result.pitch, 1e-6)
-        assertEquals(.5 * 180 / PI * 1.4, result.yaw, 1e-6)
+        assertEquals(-.25 * 180 / PI, result.pitch, 1e-6)
+        assertEquals(-.5 * 180 / PI * 1.4, result.yaw, 1e-6)
         gyro.reading = gyro.reading!!.copy(x = 10.0, y = 10.0, stamp = 11); now = 100
-        assertEquals(AimVelocity(-30.0, 30.0), input.frame(AimInputSettings(gyroSensitivity = 100, gyroInvertY = true), 30))
+        assertEquals(AimVelocity(30.0, -30.0), input.frame(AimInputSettings(gyroSensitivity = 100, gyroInvertY = true), 30))
         gyro.reading = gyro.reading!!.copy(x = .009, y = -.009, stamp = 12); now = 150
         assertEquals(AimVelocity(), input.frame(AimInputSettings(), 90))
     }
@@ -63,7 +63,7 @@ class GimbalAimInputTest {
     }
 
     @Test fun naturalLandscapeAndBothRotatedScreensUseTheCurrentDisplayAxes() {
-        val expected = listOf(.2 to -.3, .3 to .2, -.2 to .3, -.3 to -.2)
+        val expected = listOf(.2 to -.3, -.3 to -.2, -.2 to .3, .3 to .2)
         expected.forEachIndexed { rotation, axes ->
             val gyro = Gyro(); val input = GimbalAimInput(gyro, { 50 }, { 0 })
             input.startGyroscope(); gyro.reading = GyroscopeReading(.2, .3, 0.0, 1, 0, rotation)

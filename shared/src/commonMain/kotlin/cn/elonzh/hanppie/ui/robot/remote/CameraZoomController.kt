@@ -20,7 +20,8 @@ import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.AtomicReference
 
 internal data class CameraZoomState(val hundredths: Int? = null, val error: UiText? = null,
-    val connection: Long = 0, val operation: Long? = null) {
+    val connection: Long = 0, val operation: Long? = null, val targetHundredths: Int? = null,
+    val requiresOneX: Boolean = false) {
     val busy: Boolean get() = operation != null
 }
 
@@ -40,21 +41,28 @@ internal class CameraZoomController(private val scope: CoroutineScope) {
         mutableState.update { if (binding.load() === current) CameraZoomState(connection = current.id) else it }
         val observer = scope.launch(start = CoroutineStart.LAZY) {
             service.state.collect { value ->
-                mutableState.update { if (it.connection == current.id && binding.load() === current)
-                    it.copy(hundredths = value.zoomHundredths) else it }
+                mutableState.update { previous ->
+                    if (previous.connection != current.id || binding.load() !== current) previous else {
+                        val zoom = value.zoomHundredths
+                        previous.copy(hundredths = zoom,
+                            requiresOneX = if (!previous.busy && zoom != null) zoom != 100 else previous.requiresOneX)
+                    }
+                }
             }
         }
         current.observer.store(observer)
         if (binding.load() === current) observer.start() else observer.cancel()
     }
 
-    fun setZoom(hundredths: Int) {
+    fun setZoom(hundredths: Int, smooth: Boolean = false) {
         val current = binding.load() ?: return
         if (state.value.busy) return
         val token = revision.addAndFetch(1)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                current.service.setZoom(hundredths, smooth = true)
+                current.service.setZoom(hundredths, smooth)
+                mutableState.update { if (it.connection == current.id && it.operation == token)
+                    it.copy(requiresOneX = hundredths != 100) else it }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -65,11 +73,15 @@ internal class CameraZoomController(private val scope: CoroutineScope) {
         if (!current.operation.compareAndSet(null, job)) { job.cancel(); return }
         fun finished() {
             current.operation.compareAndSet(job, null)
-            mutableState.update { if (it.connection == current.id && it.operation == token) it.copy(operation = null) else it }
+            mutableState.update {
+                if (it.connection == current.id && it.operation == token)
+                    it.copy(operation = null, targetHundredths = if (it.error == null) null else it.targetHundredths) else it
+            }
         }
         job.invokeOnCompletion { finished() }
         mutableState.update { if (it.connection == current.id && !it.busy && binding.load() === current && current.operation.load() === job)
-            it.copy(operation = token, error = null) else it }
+            it.copy(operation = token, error = null, targetHundredths = hundredths,
+                requiresOneX = it.requiresOneX || hundredths != 100) else it }
         if (binding.load() !== current || state.value.operation != token) job.cancel()
         if (!job.start()) finished()
     }

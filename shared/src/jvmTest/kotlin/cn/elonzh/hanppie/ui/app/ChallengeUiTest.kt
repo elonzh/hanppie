@@ -99,6 +99,7 @@ class ChallengeUiTest {
                 }
                 runOnIdle { lifecycle.registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME) }
                 model.enableRemote(); waitUntil(timeoutMillis = 5_000) { model.remoteEnabled.value && !model.state.value.busy }
+                onNodeWithTag("cockpit-tools").performClick()
                 onNodeWithTag("challenge-open").assertIsEnabled().assertIsDisplayed(); capture("entry")
                 onNodeWithTag("challenge-open").performClick(); capture("practice-setup")
                 onNodeWithTag("challenge-mode-target_race").performClick()
@@ -161,6 +162,7 @@ class ChallengeUiTest {
                 onNodeWithTag("challenge-dismiss").assertIsDisplayed().performClick()
                 waitUntil(timeoutMillis = 5_000) { !model.challenge.value.ownsRound }
                 assertFalse(model.gelSelected.value); assertEquals(1, dismisses)
+                onNodeWithTag("cockpit-tools").performClick()
                 onNodeWithTag("challenge-open").performClick()
                 onNodeWithTag("challenge-mode-target_practice").performClick()
                 onNodeWithTag("challenge-start").assertIsDisplayed().performClick()

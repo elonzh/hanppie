@@ -27,6 +27,7 @@ internal class AndroidAimGyroscope(context: Context) : AimGyroscope {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
             override fun onSensorChanged(event: SensorEvent) {
                 if (event.values.size < 3 || event.timestamp < startedAt) return
+                // Display rotation describes clockwise content rotation, equal to counterclockwise device rotation.
                 @Suppress("DEPRECATION") // Associated display, including API levels before Context.display.
                 val rotation = window.defaultDisplay.rotation
                 val value = GyroscopeReading(event.values[0].toDouble(), event.values[1].toDouble(),

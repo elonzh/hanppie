@@ -43,10 +43,10 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.*
@@ -58,9 +58,9 @@ internal class RobotDecoder(
     private val report: (String, Boolean) -> Unit,
     private val onRecordingStopped: () -> Unit = {},
     private val onRecordingError: (String) -> Unit = {},
-    private val onVideoFrame: (TimeMark) -> Unit = {},
     private val resolution: VideoResolution = VideoResolution.R720P,
 ) : AutoCloseable {
+    val videoFrameAt = MutableStateFlow<TimeMark?>(null)
     private val videoQueue = ArrayBlockingQueue<ByteArray>(256)
     private val audioQueue = ArrayBlockingQueue<ByteArray>(64)
     private val active = AtomicBoolean(true)
@@ -79,7 +79,7 @@ internal class RobotDecoder(
         try {
             val parser = AnnexB(); val units = cn.elonzh.hanppie.robot.media.H264AccessUnits()
             var sps: ByteArray? = null; var pps: ByteArray? = null
-            var frames = 0; var stamp = 0L
+            var stamp = 0L
             val info = MediaCodec.BufferInfo()
             while (active.get()) {
                 if (discontinuity.getAndSet(false)) { parser.reset(); units.reset(); codec?.stop(); codec?.release(); codec = null; sps = null; pps = null }
@@ -99,12 +99,6 @@ internal class RobotDecoder(
                         val created = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
                         codec = created
                         created.configure(format, surface, null, 0)
-                        created.setOnFrameRenderedListener({ _, _, nanoTime ->
-                            if (active.get()) {
-                                val ageNanos = (System.nanoTime() - nanoTime).coerceAtLeast(0L)
-                                onVideoFrame(TimeSource.Monotonic.markNow() - ageNanos.nanoseconds)
-                            }
-                        }, android.os.Handler(android.os.Looper.getMainLooper()))
                         created.start()
                     }
                     val frame = units.accept(nal) ?: continue
@@ -130,8 +124,12 @@ internal class RobotDecoder(
                     } else { discontinuity.set(true); break }
                     var output = decoder.dequeueOutputBuffer(info, 0)
                     while (output >= 0) {
-                        decoder.releaseOutputBuffer(output, true); frames++
-                        if (frames == 1) report("", false)
+                        val frameAt = if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && surface.isValid) {
+                            TimeSource.Monotonic.markNow()
+                        } else null
+                        decoder.releaseOutputBuffer(output, frameAt != null)
+                        // Surface render callbacks can arrive late or be omitted by MediaCodec.
+                        if (frameAt != null) videoFrameAt.value = frameAt
                         output = decoder.dequeueOutputBuffer(info, 0)
                     }
                 }
@@ -594,17 +592,22 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
             },
             onRecordingStopped = { if (decoderActive.get()) uiScope.launch { recording = false; controls.recording(false) } },
             onRecordingError = { if (decoderActive.get()) uiScope.launch { controls.notice(uiText(Res.string.media_record_failed)) } },
-            onVideoFrame = { renderedAt ->
-                if (decoderActive.get()) {
-                    model.videoFrames.recordLiveFrame(connectedAddress, renderedAt, connectedRevision)
-                    controls.videoReady(true)
-                }
-            },
             resolution = resolution) else null
+        val frameObserver = activeDecoder?.let { source ->
+            uiScope.launch {
+                source.videoFrameAt.collect { frameAt ->
+                    if (frameAt != null && decoderActive.get()) {
+                        model.videoFrames.recordLiveFrame(connectedAddress, frameAt, connectedRevision)
+                        controls.videoReady(true)
+                    }
+                }
+            }
+        }
         decoder = activeDecoder
         if (activeDecoder != null) { model.videoSink = activeDecoder::video; model.audioSink = activeDecoder::audio; model.startMedia(sound) }
         onDispose {
             decoderActive.set(false)
+            frameObserver?.cancel()
             retainFrame()
             controls.videoReady(false)
             model.videoFrames.clearFreshness()

@@ -22,6 +22,8 @@ import cn.elonzh.hanppie.agent.tools.SaveLabScriptTool
 import cn.elonzh.hanppie.agent.tools.StopLabTool
 import cn.elonzh.hanppie.resources.robot_power_task_active
 import cn.elonzh.hanppie.resources.challenge_not_ready
+import cn.elonzh.hanppie.resources.tracking_rejected
+import cn.elonzh.hanppie.resources.vision_rejected
 import cn.elonzh.hanppie.resources.arm_task_active
 import cn.elonzh.hanppie.resources.arm_target_changed
 import cn.elonzh.hanppie.resources.extensions_task_active
@@ -428,27 +430,33 @@ internal class ConsoleModel(
         runCatching { session.load()?.labUi?.interact(runId, key, token, event, value, final) }
             .onFailure { log(it.message.orEmpty()) }
     }
-    override fun startVision(mode: cn.elonzh.hanppie.robot.vision.VisionMode, color: cn.elonzh.hanppie.robot.vision.VisionColor?) {
-        val current = session.load() ?: return
+    override fun startVision(mode: cn.elonzh.hanppie.robot.vision.VisionMode, color: cn.elonzh.hanppie.robot.vision.VisionColor?): UiText? {
+        val unavailable = uiText(cn.elonzh.hanppie.resources.Res.string.challenge_not_ready)
+        val current = session.load() ?: return unavailable
         if (!remoteEnabled.value || !isForeground || !windowActive.value || !acceptingWork.load() || state.value.busy || chat.state.value.running ||
-            tracking.value.blocksManualControl || !videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) return
+            tracking.value.blocksManualControl || !videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) return unavailable
         gimbalCentering.cancel(); stopFiring()
-        runCatching { current.startVision(mode, color) }.onFailure { log(it.message.orEmpty()) }
-    }
-    override fun stopVision() { runCatching { session.load()?.stopVision() } }
-    private fun trackingAction(action: (RobotSession) -> Unit) {
-        val current = session.load() ?: return
-        if (!remoteEnabled.value || !isForeground || !windowActive.value || state.value.busy || chat.state.value.running) return
-        gimbalCentering.cancel(); stopFiring()
-        runCatching { action(current) }.onFailure { error ->
-            runCatching { current.stopTracking() }
+        return runCatching { current.startVision(mode, color) }.exceptionOrNull()?.let { error ->
             log(error.message.orEmpty())
+            uiText(cn.elonzh.hanppie.resources.Res.string.vision_rejected)
         }
     }
-    override fun startObjectTracking() {
-        if (videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) trackingAction { it.startTracking() }
+    override fun stopVision() { runCatching { session.load()?.stopVision() } }
+    private fun trackingAction(action: (RobotSession) -> Unit): UiText? {
+        val unavailable = uiText(cn.elonzh.hanppie.resources.Res.string.challenge_not_ready)
+        val current = session.load() ?: return unavailable
+        if (!remoteEnabled.value || !isForeground || !windowActive.value || state.value.busy || chat.state.value.running) return unavailable
+        gimbalCentering.cancel(); stopFiring()
+        return runCatching { action(current) }.exceptionOrNull()?.let { error ->
+            runCatching { current.stopTracking() }
+            log(error.message.orEmpty())
+            uiText(cn.elonzh.hanppie.resources.Res.string.tracking_rejected)
+        }
     }
-    override fun selectTrackingTarget(x: Float, y: Float) = trackingAction { it.selectTrackingTarget(x, y) }
+    override fun startObjectTracking(): UiText? =
+        if (videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) trackingAction { it.startTracking() }
+        else uiText(cn.elonzh.hanppie.resources.Res.string.challenge_not_ready)
+    override fun selectTrackingTarget(x: Float, y: Float) { trackingAction { it.selectTrackingTarget(x, y) } }
     override fun confirmObjectTracking() {
         if (videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)) trackingAction { it.confirmTracking() }
     }

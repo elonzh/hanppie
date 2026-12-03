@@ -75,11 +75,13 @@ class OnboardCaptureUiTest {
             result("拍照请求已确认")
             rule.onNodeWithTag("onboard-record-start").performClick()
             result("已确认机器人开始录像")
+            rule.onNodeWithTag("onboard-capture-panel").assertIsDisplayed()
             rule.onNodeWithTag("onboard-photo").assertIsNotEnabled()
             rule.onNodeWithTag("onboard-record-start").assertIsNotEnabled()
             rule.onNodeWithTag("onboard-record-stop").assertIsEnabled()
-            rule.onNodeWithTag("onboard-capture-close").performScrollTo().performClick()
-            rule.onNodeWithTag("onboard-capture-open").assertTextEquals("SD · 42 秒").performClick()
+            rule.onNodeWithTag("onboard-capture-close").performClick()
+            rule.onNodeWithTag("onboard-capture-open").assert(SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "SD · 42 秒")).performClick()
             rule.onNodeWithTag("onboard-record-stop").performScrollTo().performClick()
             result("已确认机器人停止录像")
             rule.onNodeWithTag("onboard-album-open").performScrollTo().performClick()
@@ -108,6 +110,7 @@ class OnboardCaptureUiTest {
             result("拍录结果未确认，请检查当前状态；需要时停止录像。")
             rule.runOnIdle { camera.state.value = CameraState() }
             rule.waitUntil(3_000) { rule.onAllNodes(hasTestTag("onboard-capture-status") and hasText("等待存储卡状态…")).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag("onboard-capture-panel").assertIsDisplayed()
             rule.onNodeWithTag("onboard-photo").assertIsNotEnabled()
             rule.onNodeWithTag("onboard-record-start").assertIsNotEnabled()
             rule.onNodeWithTag("onboard-record-stop").performScrollTo().assertIsEnabled().performClick()
@@ -145,7 +148,7 @@ class OnboardCaptureUiTest {
             rule.waitUntil(3_000) { forward > 0 }
             rule.onNodeWithTag("onboard-capture-open").performClick()
             rule.waitUntil(3_000) { forward == 0.0 }
-            rule.onNodeWithTag("onboard-capture-close").performScrollTo().performClick()
+            rule.onNodeWithTag("onboard-capture-close").performClick()
             rule.onNodeWithTag("remote-surface").performKeyInput { keyUp(Key.W) }
             rule.runOnIdle { assertEquals(0.0, forward) }
         } finally { model.close() }
@@ -183,16 +186,17 @@ class OnboardCaptureLayoutTest {
                 onNodeWithTag("onboard-capture-open").assertIsDisplayed().assertIsEnabled()
                 val button = onNodeWithTag("onboard-capture-open").fetchSemanticsNode().boundsInRoot
                 assertTrue(button.height >= 48)
-                val tracking = onNodeWithTag("tracking-start").fetchSemanticsNode().boundsInRoot
+                val toolbar = onNodeWithTag("remote-toolbar").fetchSemanticsNode().boundsInRoot
                 val touch = onNodeWithTag("remote-touch-left").fetchSemanticsNode().boundsInRoot
-                assertTrue(button.right <= tracking.left && button.bottom <= touch.top)
+                assertEquals(toolbar.center.y, button.center.y, 1f)
+                assertTrue(button.bottom <= touch.top)
                 snapshot("sd-capture-$width-$height-$language-$fontScale", onNodeWithTag("remote-surface"))
                 onNodeWithTag("onboard-capture-open").performClick()
                 onNodeWithTag("onboard-photo").performScrollTo().assertIsDisplayed()
                 onNodeWithTag("onboard-record-start").assertIsDisplayed()
                 onNodeWithTag("onboard-record-stop").performScrollTo().assertIsDisplayed()
                 onNodeWithTag("onboard-album-open").performScrollTo().assertIsDisplayed()
-                onNodeWithTag("onboard-capture-close").performScrollTo().assertIsDisplayed()
+                onNodeWithTag("onboard-capture-close").assertIsDisplayed()
                 snapshot("sd-capture-panel-$width-$height-$language-$fontScale",
                     onNode(isRoot() and hasAnyDescendant(hasTestTag("onboard-photo"))))
             } finally { model.close(); Localization.initialize("zh", null) }

@@ -107,7 +107,11 @@ internal class CameraCommands(
             return state.value.zoomHundredths?.takeIf { nowMillis() - lastReceived < 1_500 }
                 ?: throw RobotRequestException(RequestProblem.INVALID_RESPONSE)
         }
-        var value = requireFreshZoom()
+        // The absolute 1× reset is the recovery path when camera status has stopped arriving.
+        // It uses the same command and still requires an ACK and a new matching status.
+        val resetting = !smooth && hundredths == 100
+        if (closed) throw RobotRequestException(RequestProblem.DISCONNECTED)
+        var value = if (resetting) hundredths else requireFreshZoom()
         var previous = nowMillis()
         do {
             if (smooth && value != hundredths) {
@@ -118,7 +122,7 @@ internal class CameraCommands(
                 previous = now
             } else value = hundredths
             coroutineContext.ensureActive()
-            requireFreshZoom()
+            if (!resetting) requireFreshZoom()
             val before = state.value.revision
             write(byteArrayOf(9, 0, 0, 0, 0).apply { put16(3, value) })
             if (value == hundredths) {

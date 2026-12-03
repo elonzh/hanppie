@@ -74,12 +74,12 @@ internal interface ConsoleController : AutoCloseable {
     /** Freshly observed MAC for the active connection (never inherited from saved history). */
     val currentVerifiedRobotMac: String? get() = null
     val tracking: StateFlow<TrackingState>
-    fun startObjectTracking()
+    fun startObjectTracking(): UiText?
     fun selectTrackingTarget(x: Float, y: Float)
     fun confirmObjectTracking()
     fun stopObjectTracking()
     val vision: StateFlow<cn.elonzh.hanppie.robot.vision.VisionState>
-    fun startVision(mode: cn.elonzh.hanppie.robot.vision.VisionMode, color: cn.elonzh.hanppie.robot.vision.VisionColor? = null)
+    fun startVision(mode: cn.elonzh.hanppie.robot.vision.VisionMode, color: cn.elonzh.hanppie.robot.vision.VisionColor? = null): UiText?
     fun stopVision()
     val challenge: StateFlow<cn.elonzh.hanppie.robot.challenge.ChallengeState>
     val gunCooling: StateFlow<cn.elonzh.hanppie.robot.remote.GunCoolingState>

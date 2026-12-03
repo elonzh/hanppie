@@ -24,8 +24,9 @@ internal class IosAimGyroscope(private val orientation: () -> UIInterfaceOrienta
         val value = motion.deviceMotion ?: return null
         if (value.timestamp < startedAt) return null
         val rotation = when (orientation()) {
-            UIInterfaceOrientationLandscapeLeft -> 1
-            UIInterfaceOrientationLandscapeRight -> 3
+            // Interface orientation describes the content; LandscapeRight puts the device top on the left.
+            UIInterfaceOrientationLandscapeRight -> 1
+            UIInterfaceOrientationLandscapeLeft -> 3
             UIInterfaceOrientationPortrait -> 0
             UIInterfaceOrientationPortraitUpsideDown -> 2
             else -> return null

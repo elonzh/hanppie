@@ -32,13 +32,18 @@ class VisionUiTest {
     @Test fun existingRemoteEntryStartsModesAndStaleVideoStopsWithoutResuming() {
         Localization.initialize("zh", null)
         val model = testConsoleModel()
+        model.state.value = model.state.value.copy(connected = true)
         val vision = MutableStateFlow(VisionState())
         val starts = mutableListOf<VisionMode>()
         var stops = 0
         var publish = true
         val controller = object : ConsoleController by model {
             override val vision = vision
-            override fun startVision(mode: VisionMode, color: VisionColor?) { starts += mode; vision.value = VisionState(VisionPhase.ACTIVE, mode, mask = mode.mask, enableMayBeActive = true) }
+            override fun startVision(mode: VisionMode, color: VisionColor?): cn.elonzh.hanppie.ui.i18n.UiText? {
+                starts += mode
+                vision.value = VisionState(VisionPhase.ACTIVE, mode, mask = mode.mask, enableMayBeActive = true)
+                return null
+            }
             override fun stopVision() { stops++; vision.value = VisionState() }
             override fun drive(x: Double, y: Double, z: Double, pitch: Double, yaw: Double) = Unit
         }
@@ -48,12 +53,14 @@ class VisionUiTest {
                 LaunchedEffect(Unit) { val frame = ImageBitmap(1280, 720); while (true) { if (publish) model.videoFrames.publish(null, frame); delay(50) } }
                 RemotePage(controller, videoContent = {}, manageSession = false)
             } }
+            rule.onNodeWithTag("cockpit-tools").performClick()
             rule.waitUntil(3_000) { rule.onAllNodesWithTag("vision-tools").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithTag("vision-tools").performClick()
             rule.onNodeWithTag("vision-start-aim").performClick()
             assertEquals(listOf(VisionMode.ROBOT_AIM), starts)
             rule.onNodeWithTag("tracking-start").assertDoesNotExist()
             rule.onNodeWithTag("vision-stop").performClick()
+            rule.onNodeWithTag("cockpit-tools").performClick()
             rule.onNodeWithTag("vision-tools").performClick()
             rule.onNodeWithTag("vision-start-markers").performClick()
             rule.onNodeWithTag("vision-current-color").performClick()
@@ -154,6 +161,7 @@ class VisionLayoutTest {
         runDesktopComposeUiTest(width = width, height = height) {
             Localization.initialize(language, null)
             val model = testConsoleModel()
+            model.state.value = model.state.value.copy(connected = true)
             val vision = MutableStateFlow(VisionState())
             val controller = object : ConsoleController by model {
                 override val vision = vision
@@ -194,18 +202,21 @@ class VisionLayoutTest {
                     runOnIdle { vision.value = value }
                     waitForIdle()
                     if (name in listOf("chooser", "marker-colors", "line-colors")) {
+                        onNodeWithTag("cockpit-tools").performClick()
                         onNodeWithTag("vision-tools").performClick()
                         if (name != "chooser") onNodeWithTag(if (name == "marker-colors") "vision-start-markers" else "vision-start-lines").performClick()
                         val picker = onNodeWithTag("vision-picker").fetchSemanticsNode().boundsInRoot
                         assertTrue(picker.left >= 0 && picker.right <= width && picker.bottom <= height)
                     }
                     if (name == "line-details") onNodeWithTag("vision-show-details").performClick()
-                    val tag = if (value.phase == VisionPhase.OFF) "tracking-controls" else "vision-controls"
-                    onNodeWithTag(tag).assertIsDisplayed()
-                    val controls = onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
-                    val telemetry = onNodeWithTag("remote-telemetry").fetchSemanticsNode().boundsInRoot
-                    assertTrue(controls.top >= telemetry.bottom)
-                    assertTrue(controls.left >= 0 && controls.right <= width && controls.bottom <= height)
+                    if (name == "off") onNodeWithTag("tracking-controls").assertDoesNotExist()
+                    else {
+                        val tag = if (value.phase == VisionPhase.OFF) "vision-picker" else "vision-controls"
+                        val controls = onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                        val telemetry = onNodeWithTag("remote-telemetry").fetchSemanticsNode().boundsInRoot
+                        assertTrue(controls.top >= telemetry.bottom)
+                        assertTrue(controls.left >= 0 && controls.right <= width && controls.bottom <= height)
+                    }
                     if (name == "chooser") onNodeWithTag("vision-start-aim").assertIsDisplayed()
                     if (name in listOf("markers", "pose", "lines")) for (index in 0..1) {
                         val labelTag = if (name == "markers") "vision-marker-$index" else "vision-result-$index"
@@ -220,7 +231,7 @@ class VisionLayoutTest {
                     buffered.setRGB(0, 0, image.width, image.height, pixels, 0, image.width)
                     val file = File("build/reports/ui/vision-v03-$width-$height-$language-$fontScale-$name.png"); file.parentFile.mkdirs()
                     ImageIO.write(buffered, "png", file)
-                    if (name in listOf("chooser", "marker-colors", "line-colors")) onNodeWithTag("vision-tools").performClick()
+                    if (name in listOf("chooser", "marker-colors", "line-colors")) onNodeWithTag("cockpit-tools").performClick()
                 }
             } finally { model.close(); Localization.initialize("zh", null) }
         }

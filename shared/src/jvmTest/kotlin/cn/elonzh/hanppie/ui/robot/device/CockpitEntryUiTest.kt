@@ -30,6 +30,7 @@ import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.*
 import kotlin.time.Clock
+import kotlin.time.TestTimeSource
 
 @OptIn(ExperimentalTestApi::class)
 class CockpitEntryUiTest {
@@ -38,6 +39,7 @@ class CockpitEntryUiTest {
         Localization.initialize("zh", null)
         val model = testConsoleModel()
         model.state.value = model.state.value.copy(connected = true)
+        val timeSource = TestTimeSource()
         val controller = object : ConsoleController by model {
             override fun enableRemote() { model.remoteEnabled.value = true }
         }
@@ -72,6 +74,9 @@ class CockpitEntryUiTest {
             assertTrue(model.remoteInput.value.all { it == 0.0 })
             val activeMedia = requireNotNull(media)
             runOnUiThread { activeMedia.videoReady(true) }
+            mainClock.advanceTimeBy(400)
+            onNodeWithTag("cockpit-entry-transition").assertExists()
+            runOnUiThread { model.videoFrames.recordLiveFrame(null, timeSource.markNow()) }
             mainClock.advanceTimeBy(600)
             waitForIdle()
             onNodeWithTag("remote-video-toggle").assertIsEnabled()

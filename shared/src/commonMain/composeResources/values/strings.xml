@@ -624,13 +624,18 @@
     <string name="speaker_language_ko">한국어</string>
     <string name="speaker_language_fr">Français</string>
     <string name="speaker_language_ru">Русский</string>
+    <string name="camera_zoom_title">Zoom</string>
+    <string name="camera_zoom_target">Target %1$s</string>
+    <string name="camera_zoom_reset">Return to 1×</string>
+    <string name="cockpit_tools">Tools</string>
+    <string name="cockpit_actions_paused">Controls paused</string>
+    <string name="cockpit_tools_needs_one_x">Return to 1× to use these tools</string>
     <string name="camera_zoom_failed">Zoom was not confirmed. Check the connection and try again.</string>
     <string name="camera_zoom_to_normal">Return to 1× zoom</string>
     <string name="camera_zoom_to_four">Switch to 4× zoom</string>
     <string name="camera_zoom_changing">Changing zoom…</string>
     <string name="camera_zoom_waiting">Waiting for camera</string>
     <string name="camera_zoom_value">Zoom %1$s×</string>
-    <string name="camera_zoom_tracking_unavailable">Return to 1× zoom to start tracking</string>
     <string name="robot_camera_settings">Onboard camera</string>
     <string name="camera_settings_connect_first">Connect the robot to set anti-flicker and its camera clock.</string>
     <string name="camera_settings_failed">Camera settings were not confirmed. Check the connection, then refresh.</string>
@@ -651,6 +656,7 @@
     <string name="camera_storage">Onboard SD card</string>
     <string name="camera_storage_connect_first">Connect a robot to view and format its storage card</string>
     <string name="camera_storage_waiting">Waiting for storage card status…</string>
+    <string name="camera_storage_status_late">No storage card status received yet. Check the connection.</string>
     <string name="camera_storage_absent">No storage card inserted</string>
     <string name="camera_storage_ready">Storage card ready</string>
     <string name="camera_storage_unknown">Storage card status unrecognized</string>
@@ -1593,7 +1599,6 @@
     <string name="aim_preferences_help">Start gyroscope control in the cockpit. Changing these preferences releases active input.</string>
     <string name="aim_gyro_start">Gyroscope</string>
     <string name="aim_gyro_stop">Stop gyroscope</string>
-    <string name="aim_gyro_hint">Rotate the device to aim · Tap again to stop</string>
     <string name="aim_preparing">Preparing input…</string>
     <string name="aim_sensor_failed">Gyroscope unavailable. Check motion access and try again.</string>
     <string name="aim_sensor_stale">Gyroscope stopped updating. Tap to restart.</string>
@@ -1604,7 +1609,6 @@
     <string name="pressure_fire_sensitivity">Pressure sensitivity</string>
     <string name="pressure_fire_help">Press firmly anywhere on the cockpit to fire; release to stop. The on-screen fire button is hidden while enabled. Higher sensitivity needs less pressure.</string>
     <string name="camera_zoom_error_title">Zoom not confirmed</string>
-    <string name="camera_zoom_error_details">View zoom problem</string>
     <string name="host_file_failed_value">The file action could not be completed: %1$s</string>
     <string name="host_preferences_load_failed_value">Saved preferences could not be restored: %1$s</string>
     <string name="host_preferences_save_failed_value">This preference could not be saved: %1$s</string>

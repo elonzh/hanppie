@@ -31,12 +31,12 @@ class CameraZoomControllerTest {
         } finally { controller.clear(); scope.cancel(); pool.shutdownNow() }
     }
 
-    @Test fun smoothingKeepsReportedValuesSeparateFromTheTargetAndRejectsOverlappingRequests(): Unit = runBlocking {
+    @Test fun oneRequestKeepsReportedValuesSeparateFromTheTargetAndRejectsOverlappingRequests(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val peer = RobotSessionFixture(); val finish = CompletableDeferred<Unit>(); val requests = mutableListOf<Int>()
         val camera = object : RobotCameraService by peer.camera {
             override suspend fun setZoom(hundredths: Int, smooth: Boolean) {
-                assertTrue(smooth); requests += hundredths
+                assertFalse(smooth); requests += hundredths
                 peer.cameraState.value = CameraState(200)
                 finish.await(); peer.cameraState.value = CameraState(hundredths)
             }
@@ -45,9 +45,10 @@ class CameraZoomControllerTest {
         try {
             controller.attach(camera); controller.setZoom(400)
             assertEquals(200, controller.state.value.hundredths); assertTrue(controller.state.value.busy)
+            assertEquals(400, controller.state.value.targetHundredths)
             controller.setZoom(100); assertEquals(listOf(400), requests)
             finish.complete(Unit)
-            assertEquals(CameraZoomState(400), controller.state.value.copy(connection = 0))
+            assertEquals(CameraZoomState(400, requiresOneX = true), controller.state.value.copy(connection = 0))
         } finally { controller.clear(); scope.cancel() }
     }
 

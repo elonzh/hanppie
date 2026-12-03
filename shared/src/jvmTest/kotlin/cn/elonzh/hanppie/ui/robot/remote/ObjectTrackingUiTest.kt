@@ -48,6 +48,7 @@ class ObjectTrackingUiTest {
     @Test fun targetSelectionConfirmationStopAndStaleVideoHaveDistinctControls() {
         Localization.initialize("zh", null)
         val model = testConsoleModel()
+        model.state.value = model.state.value.copy(connected = true)
         val tracking = MutableStateFlow(TrackingState())
         val rect = VisionRect(.5f, .5f, .2f, .4f, 2)
         var selected: Pair<Float, Float>? = null
@@ -55,7 +56,10 @@ class ObjectTrackingUiTest {
         var refreshVideo = true
         val controller = object : ConsoleController by model {
             override val tracking = tracking
-            override fun startObjectTracking() { tracking.value = TrackingState(TrackingPhase.SEARCHING, candidates = listOf(rect.copy(info = 1))) }
+            override fun startObjectTracking(): cn.elonzh.hanppie.ui.i18n.UiText? {
+                tracking.value = TrackingState(TrackingPhase.SEARCHING, candidates = listOf(rect.copy(info = 1)))
+                return null
+            }
             override fun selectTrackingTarget(x: Float, y: Float) {
                 selected = x to y
                 tracking.value = TrackingState(TrackingPhase.TARGET_READY, listOf(rect))
@@ -73,6 +77,7 @@ class ObjectTrackingUiTest {
                 }
                 Box(Modifier.requiredSize(844.dp, 390.dp)) { RemotePage(controller, videoContent = {}, manageSession = false) }
             } }
+            rule.onNodeWithTag("cockpit-tools").performClick()
             rule.waitUntil(3_000) {
                 rule.onAllNodes(hasTestTag("tracking-start") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
@@ -88,7 +93,7 @@ class ObjectTrackingUiTest {
             rule.onNodeWithContentDescription("红外开火").assertIsNotEnabled()
             rule.onNodeWithTag("remote-crosshair").assertDoesNotExist()
             rule.onNodeWithTag("tracking-stop").performClick()
-            rule.onNodeWithTag("tracking-start").assertIsDisplayed()
+            rule.onNodeWithTag("tracking-start").assertDoesNotExist()
             val stopsBeforeVideoExpiry = stopCount
             rule.runOnIdle { tracking.value = TrackingState(TrackingPhase.FOLLOWING, listOf(rect.copy(info = 3))); refreshVideo = false }
             rule.waitUntil(3_000) { stopCount > stopsBeforeVideoExpiry }
@@ -175,6 +180,7 @@ class ObjectTrackingLayoutTest {
         runDesktopComposeUiTest(width = width, height = height) {
             Localization.initialize(language, null)
             val model = testConsoleModel()
+            model.state.value = model.state.value.copy(connected = true)
             val tracking = MutableStateFlow(TrackingState(TrackingPhase.TARGET_READY, listOf(VisionRect(.5f, .52f, .2f, .4f, 2))))
             val controller = object : ConsoleController by model {
                 override val tracking = tracking

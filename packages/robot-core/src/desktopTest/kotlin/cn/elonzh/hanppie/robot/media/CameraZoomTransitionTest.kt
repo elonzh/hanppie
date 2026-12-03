@@ -111,6 +111,26 @@ class CameraZoomTransitionTest {
         assertEquals(1, count)
     }
 
+    @Test fun absoluteOneXCanRecoverMissingStatusButWaitsForNewConfirmation(): Unit = runBlocking {
+        val writes = mutableListOf<Int>()
+        val sent = CompletableDeferred<Unit>()
+        val camera = CameraCommands({ _, _, _, body ->
+            writes += body.u16(3)
+            sent.complete(Unit)
+            byteArrayOf(0)
+        }, nowMillis = clock())
+        assertEquals(RequestProblem.INVALID_RESPONSE, assertFailsWith<RobotRequestException> { camera.setZoom(200) }.problem)
+        val reset = async { camera.setZoom(100) }
+        withTimeout(5_000) { sent.await() }
+        assertEquals(listOf(100), writes)
+        assertNull(camera.state.value.zoomHundredths)
+        camera.receive(frame(120))
+        assertFalse(reset.isCompleted)
+        camera.receive(frame(100))
+        reset.await()
+        assertEquals(100, camera.state.value.zoomHundredths)
+    }
+
     @Test fun closingDuringTheTransitionPreventsFurtherWrites(): Unit = runBlocking {
         var count = 0; lateinit var camera: CameraCommands
         camera = CameraCommands({ _, _, _, _ -> count++; camera.close(); byteArrayOf(0) }, nowMillis = clock())

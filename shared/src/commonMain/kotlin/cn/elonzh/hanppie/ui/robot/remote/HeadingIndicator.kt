@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -60,6 +61,9 @@ internal fun HeadingIndicator(relativeYaw: Double?, modifier: Modifier = Modifie
                 drawCircle(blue, 3f, Offset(32f, 34f))
             }
         }
-        Text(angle, modifier = Modifier.width(40.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Start, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = HanppieDesignTokens.RemoteHudContent, fontSize = 11.sp)
+        Text(angle, modifier = Modifier.width(40.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            color = HanppieDesignTokens.RemoteHudContent, fontSize = 11.sp, maxLines = 1)
     }
 }

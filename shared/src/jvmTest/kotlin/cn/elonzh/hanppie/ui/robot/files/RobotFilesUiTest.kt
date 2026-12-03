@@ -91,6 +91,8 @@ class RobotFilesUiTest {
             WorkbenchGlyph.CHEVRON_DOWN to "chevron-down",
             WorkbenchGlyph.CHEVRON_UP to "chevron-up",
             WorkbenchGlyph.WRAP_TEXT to "text-wrap",
+            WorkbenchGlyph.GYROSCOPE to "smartphone",
+            WorkbenchGlyph.CLOSE to "x",
         )
 
         assertEquals(WorkbenchGlyph.entries.toSet(), expected.keys)

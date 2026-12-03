@@ -40,7 +40,7 @@ class AimInputUiTest {
         var age = 0L
         var stamp = 0L
         override fun start() { running = true }
-        override fun read() = if (running) GyroscopeReading(.2, .1, 0.0, stamp++, age, 1) else null
+        override fun read() = if (running) GyroscopeReading(.2, -.1, 0.0, stamp++, age, 1) else null
         override fun stop() { running = false }
     }
     private class InputLifecycle : LifecycleOwner {
@@ -98,7 +98,7 @@ class AimInputUiTest {
                 onNodeWithTag("remote-surface").performKeyInput { keyUp(Key.DirectionUp) }
                 waitUntil(timeoutMillis = 5000) { model.remoteInput.value.all { it == 0.0 } }
                 onNodeWithTag("aim-gyro-toggle").performClick()
-                waitUntil(timeoutMillis = 5000) { gyro.running && model.remoteInput.value[3] > 0 && model.remoteInput.value[4] > 0 }
+                waitUntil(timeoutMillis = 5000) { gyro.running && model.remoteInput.value[3] > 0 && model.remoteInput.value[4] < 0 }
                 capture("gyro")
                 onNodeWithTag("remote-surface").performKeyInput { keyDown(Key.Escape); keyUp(Key.Escape) }
                 waitUntil(timeoutMillis = 5000) { !gyro.running && model.remoteInput.value.all { it == 0.0 } }
@@ -117,6 +117,9 @@ class AimInputUiTest {
                     mode = cn.elonzh.hanppie.robot.vision.VisionMode.ROBOT_AIM, enableMayBeActive = true) }
                 waitUntil(timeoutMillis = 5000) { !gyro.running }
                 runOnIdle { session.vision.value = cn.elonzh.hanppie.robot.vision.VisionState() }
+                waitUntil(timeoutMillis = 5000) {
+                    onAllNodes(hasTestTag("aim-gyro-toggle") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                }
                 onNodeWithTag("aim-gyro-toggle").performClick()
                 waitUntil(timeoutMillis = 5000) { gyro.running }
                 runOnIdle {

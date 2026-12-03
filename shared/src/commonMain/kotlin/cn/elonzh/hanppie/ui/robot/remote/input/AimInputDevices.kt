@@ -2,7 +2,7 @@ package cn.elonzh.hanppie.ui.robot.remote.input
 
 import androidx.compose.runtime.staticCompositionLocalOf
 
-/** Calibrated device angular rate in rad/s, with current screen rotation in quarter turns. */
+/** Calibrated device angular rate in rad/s. Rotation counts counterclockwise device quarter turns, viewed from the screen side. */
 internal data class GyroscopeReading(val x: Double, val y: Double, val z: Double,
     val stamp: Long, val ageMillis: Long, val rotation: Int)
 

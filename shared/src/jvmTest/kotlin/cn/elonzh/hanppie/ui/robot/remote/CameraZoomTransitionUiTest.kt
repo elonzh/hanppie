@@ -17,8 +17,6 @@ import cn.elonzh.hanppie.robot.session.*
 import cn.elonzh.hanppie.ui.app.*
 import cn.elonzh.hanppie.ui.design.TestWorkbenchTheme
 import cn.elonzh.hanppie.ui.i18n.Localization
-import cn.elonzh.hanppie.ui.i18n.tr
-import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.ui.robot.display.displayFixtureVideo
 import cn.elonzh.hanppie.ui.settings.*
 import kotlinx.coroutines.*
@@ -46,6 +44,7 @@ class CameraZoomTransitionUiTest {
             Localization.initialize("zh", "zh")
             val model = testConsoleModel(); val peer = RobotSessionFixture()
             val calls = AtomicInteger(0); val smoothRequests = CopyOnWriteArrayList<Boolean>()
+            peer.cameraState.value = CameraState(100)
             val finish = CompletableDeferred<Unit>(); val cancelled = (4..6).associateWith { CompletableDeferred<Unit>() }
             val camera = object : RobotCameraService by peer.camera {
                 override suspend fun setZoom(hundredths: Int, smooth: Boolean) {
@@ -60,6 +59,7 @@ class CameraZoomTransitionUiTest {
                     }
                 }
             }
+            model.state.value = model.state.value.copy(connected = true)
             model.remoteEnabled.value = true; model.cameraZoom.attach(camera)
             val controller = object : ConsoleController by model {
                 override fun drive(x: Double, y: Double, z: Double, pitch: Double, yaw: Double) {}
@@ -70,8 +70,7 @@ class CameraZoomTransitionUiTest {
             var visible by mutableStateOf(true); var publishing by mutableStateOf(true)
             fun capture(name: String) {
                 waitForIdle()
-                val surface = if (name.startsWith("error-details"))
-                    onNode(isRoot() and hasAnyDescendant(hasTestTag("camera-zoom-error"))) else onNodeWithTag("remote-surface")
+                val surface = onNodeWithTag("remote-surface")
                 val image = surface.captureToImage(); val pixels = IntArray(image.width * image.height); image.readPixels(pixels)
                 val output = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
                 output.setRGB(0, 0, image.width, image.height, pixels, 0, image.width)
@@ -85,7 +84,7 @@ class CameraZoomTransitionUiTest {
                 val node = onNodeWithTag("camera-zoom").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                 val zoom = node.fetchSemanticsNode().boundsInRoot
                 assertTrue(zoom.left >= 0 && zoom.right <= width && zoom.top >= 0 && zoom.bottom <= height)
-                for (tag in listOf("tracking-controls", "onboard-capture-open", "remote-crosshair"))
+                for (tag in listOf("cockpit-tools", "onboard-capture-open", "remote-crosshair"))
                     assertFalse(zoom.overlaps(onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot), tag)
             }
             try {
@@ -102,50 +101,51 @@ class CameraZoomTransitionUiTest {
                 }
                 ready(); capture("idle"); fits()
                 onNodeWithTag("camera-zoom").performClick()
+                onNodeWithTag("camera-zoom-four").performClick()
                 waitUntil(timeoutMillis = 5_000) { model.cameraZoom.state.value.busy && model.cameraZoom.state.value.hundredths == 200 }
-                onNodeWithTag("camera-zoom").assertIsNotEnabled(); onNodeWithTag("tracking-start").assertIsNotEnabled()
+                onNodeWithTag("camera-zoom-reset").assertIsNotEnabled()
+                onNodeWithTag("camera-zoom-target").assertIsDisplayed()
                 capture("transition"); fits()
                 if (allLanguages) for (language in AppLanguage.entries.map { it.preference }) {
                     runOnIdle { Localization.initialize(language, language) }; fits(); capture("transition-$language")
                 }
-                finish.complete(Unit); ready()
-                waitUntil(timeoutMillis = 5_000) { model.cameraZoom.state.value.hundredths == 400 }
-                assertEquals(400, model.cameraZoom.state.value.hundredths)
-                capture("four"); onNodeWithTag("camera-zoom").performClick()
+                finish.complete(Unit)
+                waitUntil(timeoutMillis = 5_000) { model.cameraZoom.state.value.hundredths == 400 && !model.cameraZoom.state.value.busy }
+                capture("four"); onNodeWithTag("camera-zoom-reset").performClick()
                 waitUntil(timeoutMillis = 5_000) {
                     model.cameraZoom.state.value.error != null && !model.cameraZoom.state.value.busy && model.cameraZoom.state.value.hundredths == 250
                 }
-                assertEquals(250, model.cameraZoom.state.value.hundredths)
                 fits(); capture("partial-error")
-                onNodeWithContentDescription(tr(Res.string.camera_zoom_error_details)).assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
-                onNodeWithTag("camera-zoom-error").assertIsDisplayed(); capture("error-details")
+                onNodeWithTag("camera-zoom-error").assertIsDisplayed()
                 if (allLanguages) for (language in AppLanguage.entries.map { it.preference }) {
                     runOnIdle { Localization.initialize(language, language) }
                     onNodeWithTag("camera-zoom-error").assertTextEquals(checkNotNull(model.cameraZoom.state.value.error).resolve())
-                    onNodeWithTag("camera-zoom-error-close").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                    onNodeWithTag("camera-zoom-reset").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                     capture("error-details-$language")
                 }
-                onNodeWithTag("camera-zoom-error-close").performClick()
-                onNodeWithTag("camera-zoom").performClick(); ready()
-                assertEquals(100, model.cameraZoom.state.value.hundredths); onNodeWithTag("camera-zoom-error").assertDoesNotExist()
-                capture("recovered-one"); onNodeWithTag("camera-zoom").performClick()
+                onNodeWithTag("camera-zoom-retry").performClick()
+                waitUntil(timeoutMillis = 5_000) { model.cameraZoom.state.value.hundredths == 100 && !model.cameraZoom.state.value.busy }
+                onNodeWithTag("camera-zoom-error").assertDoesNotExist()
+                capture("recovered-one"); onNodeWithTag("camera-zoom-four").performClick()
                 waitUntil(timeoutMillis = 5_000) { calls.get() == 4 && model.cameraZoom.state.value.busy }
                 runOnIdle { publishing = false }; waitForIdle()
                 runOnIdle { model.videoFrames.publish("other connection", video) }
                 waitUntil(timeoutMillis = 5_000) { cancelled.getValue(4).isCompleted && !model.cameraZoom.state.value.busy }
-                onNodeWithTag("camera-zoom").assertIsNotEnabled(); capture("video-lost")
-                runOnIdle { publishing = true }; ready(); assertEquals(4, calls.get()); capture("video-restored")
-                onNodeWithTag("camera-zoom").performClick()
+                onNodeWithTag("camera-zoom-reset").assertIsNotEnabled(); capture("video-lost")
+                runOnIdle { publishing = true }
+                waitUntil(timeoutMillis = 5_000) { onAllNodes(hasTestTag("camera-zoom-four") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                assertEquals(4, calls.get()); capture("video-restored")
+                onNodeWithTag("camera-zoom-four").performClick()
                 waitUntil(timeoutMillis = 5_000) { calls.get() == 5 && model.cameraZoom.state.value.busy }
                 runOnIdle { lifecycle.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE) }
                 waitUntil(timeoutMillis = 5_000) { cancelled.getValue(5).isCompleted && !model.cameraZoom.state.value.busy }
                 runOnIdle { lifecycle.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME) }; ready(); assertEquals(5, calls.get())
-                onNodeWithTag("camera-zoom").performClick()
+                onNodeWithTag("camera-zoom-four").performClick()
                 waitUntil(timeoutMillis = 5_000) { calls.get() == 6 && model.cameraZoom.state.value.busy }
                 runOnIdle { visible = false }
                 waitUntil(timeoutMillis = 5_000) { cancelled.getValue(6).isCompleted && !model.cameraZoom.state.value.busy }
                 runOnIdle { visible = true }; ready(); assertEquals(6, calls.get()); capture("remounted")
-                assertEquals(List(6) { true }, smoothRequests.toList())
+                assertEquals(List(6) { false }, smoothRequests.toList())
                 assertNull(model.cameraZoom.state.value.error)
             } finally { finish.complete(Unit); model.close() }
         }

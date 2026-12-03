@@ -624,13 +624,18 @@
     <string name="speaker_language_ko">한국어</string>
     <string name="speaker_language_fr">Français</string>
     <string name="speaker_language_ru">Русский</string>
+    <string name="camera_zoom_title">变焦</string>
+    <string name="camera_zoom_target">目标 %1$s</string>
+    <string name="camera_zoom_reset">恢复 1×</string>
+    <string name="cockpit_tools">工具</string>
+    <string name="cockpit_actions_paused">操控已暂停</string>
+    <string name="cockpit_tools_needs_one_x">恢复 1× 后可使用这些工具</string>
     <string name="camera_zoom_failed">变焦尚未确认，请检查连接后重试</string>
     <string name="camera_zoom_to_normal">恢复 1 倍变焦</string>
     <string name="camera_zoom_to_four">切换到 4 倍变焦</string>
     <string name="camera_zoom_changing">正在变焦…</string>
     <string name="camera_zoom_waiting">等待相机状态</string>
     <string name="camera_zoom_value">变焦 %1$s×</string>
-    <string name="camera_zoom_tracking_unavailable">恢复 1 倍变焦后可跟随</string>
     <string name="robot_camera_settings">机器人相机</string>
     <string name="camera_settings_connect_first">连接机器人后可设置抗闪烁和相机日期</string>
     <string name="camera_settings_failed">相机设置未确认，请检查连接后刷新</string>
@@ -651,6 +656,7 @@
     <string name="camera_storage">机器人 SD 卡</string>
     <string name="camera_storage_connect_first">连接机器人后可查看存储卡并格式化</string>
     <string name="camera_storage_waiting">等待存储卡状态…</string>
+    <string name="camera_storage_status_late">暂未收到存储卡状态，请检查连接。</string>
     <string name="camera_storage_absent">未插入存储卡</string>
     <string name="camera_storage_ready">存储卡可用</string>
     <string name="camera_storage_unknown">存储卡状态待识别</string>
@@ -1593,7 +1599,6 @@
     <string name="aim_preferences_help">在操控页开启陀螺仪。修改这些设置会释放当前输入。</string>
     <string name="aim_gyro_start">陀螺仪云台</string>
     <string name="aim_gyro_stop">停止陀螺仪</string>
-    <string name="aim_gyro_hint">转动终端瞄准 · 再次点击停止</string>
     <string name="aim_preparing">正在准备输入…</string>
     <string name="aim_sensor_failed">陀螺仪不可用，请检查运动访问权限后重试。</string>
     <string name="aim_sensor_stale">陀螺仪读数已过期，请点击重新开启。</string>
@@ -1604,7 +1609,6 @@
     <string name="pressure_fire_sensitivity">压力灵敏度</string>
     <string name="pressure_fire_help">用力按压操控画面任意位置发射，抬手停止。开启后隐藏屏幕发射按钮；灵敏度越高，所需压力越小。</string>
     <string name="camera_zoom_error_title">变焦未确认</string>
-    <string name="camera_zoom_error_details">查看变焦问题</string>
     <string name="host_file_failed_value">文件操作未完成：%1$s</string>
     <string name="host_preferences_load_failed_value">无法恢复已保存的偏好：%1$s</string>
     <string name="host_preferences_save_failed_value">偏好保存失败：%1$s</string>

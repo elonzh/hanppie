@@ -64,12 +64,13 @@ internal class GimbalAimInput(private val gyro: AimGyroscope,
         }
         rotation = reading.rotation; lastStamp = reading.stamp
         state.value = state.value.copy(ready = true)
-        val x = when (reading.rotation) { 1 -> reading.y; 2 -> -reading.x; 3 -> -reading.y; else -> reading.x }
-        val y = when (reading.rotation) { 1 -> -reading.x; 2 -> -reading.y; 3 -> reading.x; else -> reading.y }
+        // With the device top at screen left, device +Y points left and device +X points up.
+        val screenX = when (reading.rotation) { 1 -> -reading.y; 2 -> -reading.x; 3 -> reading.y; else -> reading.x }
+        val screenY = when (reading.rotation) { 1 -> reading.x; 2 -> -reading.y; 3 -> -reading.x; else -> reading.y }
         // Preserve the official 0.01 rad/s truncation and horizontal 1.4 ratio.
         fun quantize(number: Double) = sign(number) * (abs(number) * 100).toLong() / 100.0
         val gain = 180 / PI * settings.gyroSensitivity / 50.0
-        val value = AimVelocity(quantize(x) * gain * if (settings.gyroInvertY) -1 else 1, -quantize(y) * gain * 1.4)
+        val value = AimVelocity(quantize(screenX) * gain * if (settings.gyroInvertY) -1 else 1, -quantize(screenY) * gain * 1.4)
         fun limited(number: Double) = if (number == 0.0) 0.0 else number.coerceIn(-maximum.toDouble(), maximum.toDouble())
         return AimVelocity(limited(value.pitch), limited(value.yaw))
     }

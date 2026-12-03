@@ -27,7 +27,6 @@ import cn.elonzh.hanppie.ui.i18n.UiText
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.i18n.uiText
 import cn.elonzh.hanppie.ui.robot.remote.*
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -95,7 +94,7 @@ internal fun RobotExperience(
         }
     }
     val connectionRevision = model.currentConnectionRevision
-    val liveFresh = ready.videoReady && freshnessTick >= 0L &&
+    val liveFresh = streamEnabled && ready.videoReady && freshnessTick >= 0L &&
         model.videoFrames.isFresh(state.connectedAddress, connectionRevision)
     val currentReady by rememberUpdatedState(liveFresh)
     val exit: () -> Unit = {
@@ -116,7 +115,6 @@ internal fun RobotExperience(
             entryIssue = null
             showWaitingOverlay = entryAttempt > 0
             onCockpitChanged(true)
-            var frameArrived = false
             coroutineScope {
                 val waitingDelay = if (!showWaitingOverlay) {
                     launch {
@@ -127,51 +125,27 @@ internal fun RobotExperience(
                 val stillCrossfade = if (model.videoFrames.image(state.connectedAddress, model.currentConnectionRevision) != null && reveal.value < 1f) {
                     launch { reveal.animateTo(1f, tween(ENTRY_REVEAL_MILLIS, easing = FastOutSlowInEasing)) }
                 } else null
-                val outcome = coroutineScope {
-                    val resolved = CompletableDeferred<Int>()
-                    val waiter = launch {
-                        val result = snapshotFlow {
-                            val rev = model.currentConnectionRevision
-                            val tick = freshnessTick
-                            val hasFreshLive = ready.videoReady && (
-                                (tick >= 0L && model.videoFrames.isFresh(state.connectedAddress, rev)) ||
-                                    !model.videoFrames.hasAnyFrame(state.connectedAddress, rev)
-                                )
-                            when {
-                                ready.videoFailed -> -1
-                                hasFreshLive -> 1
-                                else -> 0
-                            }
-                        }.first { it != 0 }
-                        resolved.complete(result)
-                    }
-                    val timer = launch {
-                        delay(FIRST_FRAME_TIMEOUT_MILLIS)
-                        resolved.complete(0)
-                    }
-                    resolved.await().also {
-                        waiter.cancel()
-                        timer.cancel()
-                    }
+                val timeout = launch {
+                    delay(FIRST_FRAME_TIMEOUT_MILLIS)
+                    if (entryIssue == null) entryIssue = uiText(Res.string.cockpit_video_timeout)
                 }
+                // The timeout exposes recovery actions while this attempt continues to observe live video.
+                snapshotFlow { currentReady to ready.videoFailed }.first { (live, failed) ->
+                    if (failed) {
+                        showWaitingOverlay = true
+                        entryIssue = ready.notice ?: uiText(Res.string.media_video_failed)
+                    }
+                    live
+                }
+                timeout.cancel()
                 waitingDelay?.cancel()
+                showWaitingOverlay = false
+                entryIssue = null
                 stillCrossfade?.join()
-                if (outcome == 1) {
-                    frameArrived = true
-                    if (reveal.value < 1f) reveal.animateTo(1f, tween(ENTRY_REVEAL_MILLIS, easing = FastOutSlowInEasing))
-                } else {
-                    showWaitingOverlay = true
-                    entryIssue = if (outcome == -1) {
-                        ready.notice ?: uiText(Res.string.media_video_failed)
-                    } else {
-                        uiText(Res.string.cockpit_video_timeout)
-                    }
-                }
+                if (reveal.value < 1f) reveal.animateTo(1f, tween(ENTRY_REVEAL_MILLIS, easing = FastOutSlowInEasing))
             }
-            if (frameArrived) {
-                hud.animateTo(1f, tween(ENTRY_HUD_MILLIS, easing = FastOutSlowInEasing))
-                interactive = true
-            }
+            hud.animateTo(1f, tween(ENTRY_HUD_MILLIS, easing = FastOutSlowInEasing))
+            interactive = true
         } else if (active) {
             requested = false
             interactive = false

@@ -31,13 +31,23 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun VisionModeControls(vision: VisionState, tracking: TrackingState, enabled: Boolean, modifier: Modifier,
     onStart: (VisionMode, VisionColor?) -> Unit, onStop: () -> Unit, onStartTracking: () -> Unit,
     onConfirmTracking: () -> Unit, onStopTracking: () -> Unit,
-    unavailableReason: org.jetbrains.compose.resources.StringResource? = null, onChallenge: (() -> Unit)? = null) {
+    unavailableReason: org.jetbrains.compose.resources.StringResource? = null, inMenu: Boolean = false, onChallenge: (() -> Unit)? = null) {
     var choosing by remember { mutableStateOf(false) }
     var colorMode by remember { mutableStateOf<VisionMode?>(null) }
     LaunchedEffect(enabled, tracking.active, vision.phase) { if (!enabled || tracking.active || vision.phase != VisionPhase.OFF) choosing = false }
     if (vision.phase in listOf(VisionPhase.OFF, VisionPhase.CLOSED)) {
         Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-            ObjectTrackingControls(tracking, enabled, Modifier, onStartTracking, onConfirmTracking, onStopTracking, unavailableReason) {
+            if (inMenu) {
+                if (choosing) HudTextButton(tr(Res.string.back), true, "vision-tools") { choosing = false; colorMode = null }
+                else {
+                    ObjectTrackingControls(tracking, enabled, Modifier, onStartTracking, onConfirmTracking, onStopTracking, unavailableReason)
+                    if (!tracking.blocksManualControl) {
+                        HudTextButton(tr(Res.string.vision_tools), enabled, "vision-tools", modifier = Modifier.fillMaxWidth()) { choosing = true; colorMode = null }
+                        if (onChallenge != null) HudTextButton(tr(Res.string.challenge_entry), enabled, "challenge-open",
+                            modifier = Modifier.fillMaxWidth(), action = onChallenge)
+                    }
+                }
+            } else ObjectTrackingControls(tracking, enabled, Modifier, onStartTracking, onConfirmTracking, onStopTracking, unavailableReason) {
                 HudTextButton(tr(Res.string.vision_tools), enabled, "vision-tools", modifier = Modifier.weight(1f)) { choosing = !choosing; colorMode = null }
                 if (onChallenge != null) HudTextButton(tr(Res.string.challenge_entry), enabled, "challenge-open", modifier = Modifier.weight(1f), action = onChallenge)
             }

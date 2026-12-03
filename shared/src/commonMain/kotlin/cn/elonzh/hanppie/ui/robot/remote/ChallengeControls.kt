@@ -17,7 +17,6 @@ import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.robot.challenge.*
 import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
-import cn.elonzh.hanppie.ui.design.WorkbenchDialog
 import cn.elonzh.hanppie.ui.i18n.UiText
 import cn.elonzh.hanppie.ui.i18n.tr
 import top.yukonga.miuix.kmp.basic.*
@@ -60,7 +59,7 @@ private data class Score(val configuration: ChallengeConfiguration, val name: St
 
 /** Scores live with this cockpit, matching the fixed component's local list rather than inventing cloud persistence. */
 @Composable
-internal fun ChallengeDialogs(choosing: Boolean, state: ChallengeState, enabled: Boolean, sounds: Boolean, onSoundsChange: (Boolean) -> Unit, maxContentHeight: Dp,
+internal fun ChallengePanels(choosing: Boolean, state: ChallengeState, enabled: Boolean, sounds: Boolean, onSoundsChange: (Boolean) -> Unit, maxContentHeight: Dp, modifier: Modifier,
     onChooseClose: () -> Unit, onStart: (ChallengeConfiguration) -> UiText?, onStop: () -> Unit, onDismiss: () -> Unit) {
     var mode by remember { mutableStateOf(ChallengeMode.TARGET_PRACTICE) }
     var firing by remember { mutableStateOf(ChallengeFiring.INFRARED) }
@@ -72,8 +71,7 @@ internal fun ChallengeDialogs(choosing: Boolean, state: ChallengeState, enabled:
     LaunchedEffect(choosing) { if (choosing) startError = null }
     LaunchedEffect(state.phase) { if (state.phase == ChallengePhase.PREPARING) savedRound = null }
     val result = state.phase == ChallengePhase.RESULT
-    WorkbenchDialog(show = choosing && !state.ownsRound, onDismissRequest = onChooseClose,
-        title = tr(Res.string.challenge_title)) {
+    if (choosing && !state.ownsRound) CockpitPanel(tr(Res.string.challenge_title), modifier, onClose = onChooseClose) {
         Column(Modifier.fillMaxWidth().heightIn(max = maxContentHeight)
             .testTag("challenge-setup"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -125,8 +123,7 @@ internal fun ChallengeDialogs(choosing: Boolean, state: ChallengeState, enabled:
             Button(onChooseClose, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("challenge-setup-close")) { Text(tr(Res.string.cancel)) }
         }
     }
-    WorkbenchDialog(show = result, onDismissRequest = { if (state.stopConfirmed) onDismiss() },
-        title = tr(Res.string.challenge_finished)) {
+    if (result) CockpitPanel(tr(Res.string.challenge_finished), modifier, onClose = onDismiss.takeIf { state.stopConfirmed }) {
         val configuration = state.configuration
         Column(Modifier.fillMaxWidth().heightIn(max = maxContentHeight)
             .testTag("challenge-result"), verticalArrangement = Arrangement.spacedBy(12.dp)) {

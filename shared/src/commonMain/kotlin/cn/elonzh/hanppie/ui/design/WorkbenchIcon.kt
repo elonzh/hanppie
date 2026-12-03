@@ -68,6 +68,8 @@ import com.composables.icons.lucide.Video
 import com.composables.icons.lucide.VideoOff
 import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.VolumeX
+import com.composables.icons.lucide.Smartphone
+import com.composables.icons.lucide.X
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.GripVertical
@@ -79,11 +81,13 @@ internal enum class WorkbenchGlyph {
     BACK, ADD, IMPORT, EXPORT, UPLOAD, DOWNLOAD, SAVE, EDIT, DELETE, STOP, ACTIVITY, CHEVRON_RIGHT, CHEVRON_DOWN, CHEVRON_UP,
     FILE, FILE_TEXT, FOLDER, REFRESH, MORE, OPEN, VIDEO, VIDEO_OFF, SPEAKER, MUTED, CAMERA, RECORD,
     CROSSHAIR, SEARCH, CONNECT, WIFI, ROUTER, BATTERY, SIGNAL, SIGNAL_LOW, SIGNAL_MEDIUM, SIGNAL_UNKNOWN, PACKETS, MICROPHONE, SEND, ROBOT, CODE, CHAT, SETTINGS,
-    PLAY, PAUSE, GRIP_VERTICAL, INFO, COPY, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, GUIDE, WRAP_TEXT,
+    PLAY, PAUSE, GRIP_VERTICAL, INFO, COPY, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, GUIDE, WRAP_TEXT, GYROSCOPE, CLOSE,
 }
 
 internal val WorkbenchGlyph.icon: ImageVector get() = when (this) {
     WorkbenchGlyph.BACK -> Lucide.ArrowLeft
+    WorkbenchGlyph.CLOSE -> Lucide.X
+    WorkbenchGlyph.GYROSCOPE -> Lucide.Smartphone
     WorkbenchGlyph.GUIDE -> Lucide.BookOpen
     WorkbenchGlyph.ADD -> Lucide.Plus
     WorkbenchGlyph.IMPORT -> Lucide.FileInput

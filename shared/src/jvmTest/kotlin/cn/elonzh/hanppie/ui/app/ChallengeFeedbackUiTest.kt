@@ -110,6 +110,7 @@ class ChallengeFeedbackUiTest {
                     }
                 }
                 model.enableRemote(); waitUntil(timeoutMillis = 5_000) { model.remoteEnabled.value && !model.state.value.busy }
+                onNodeWithTag("cockpit-tools").performClick()
                 onNodeWithTag("challenge-open").performClick()
                 onNodeWithTag("challenge-sounds").performScrollTo().assertIsOn().assertHeightIsAtLeast(48.dp); capture("sounds-on")
                 onNodeWithTag("challenge-start").performClick()
@@ -179,6 +180,7 @@ class ChallengeFeedbackUiTest {
                 waitForIdle(); assertEquals(count,cues.size,"Returning to the page must not replay an old sound")
                 state { ChallengeState() }
                 waitUntil(timeoutMillis = 5_000) { closed.get() == 2 }
+                onNodeWithTag("cockpit-tools").performClick()
                 onNodeWithTag("challenge-open").performClick()
                 onNodeWithTag("challenge-sounds").performScrollTo().performClick().assertIsOff(); capture("sounds-off")
                 onNodeWithTag("challenge-start").performClick()

@@ -86,6 +86,7 @@ class ChallengeRecoveryUiTest {
                 }
                 model.enableRemote()
                 waitUntil(timeoutMillis = 5000) { model.remoteEnabled.value && !model.state.value.busy }
+                onNodeWithTag("cockpit-tools").performClick()
                 onNodeWithTag("challenge-open").assertIsEnabled().performClick()
                 onNodeWithTag("challenge-start").performClick()
                 onNodeWithTag("challenge-start-error").assertTextEquals(tr(Res.string.challenge_not_ready))
@@ -100,6 +101,7 @@ class ChallengeRecoveryUiTest {
                 assertEquals(1, attempts)
                 assertTrue(model.remoteInput.value.all { it == 0.0 }); assertFalse(model.firing.value)
                 onNodeWithTag("challenge-setup-close").performClick()
+                onNodeWithTag("cockpit-tools").performClick()
                 onNodeWithTag("challenge-open").performClick()
                 onNodeWithTag("challenge-start-error").assertDoesNotExist()
                 runOnIdle { reject = false }
