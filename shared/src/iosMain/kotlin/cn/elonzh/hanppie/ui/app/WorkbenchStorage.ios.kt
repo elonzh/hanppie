@@ -39,10 +39,15 @@ internal actual fun createPlatformWorkbenchStorage(): WorkbenchStorage {
     val database = buildAgentRuntimeDatabase(Room.databaseBuilder<AgentRuntimeDatabase>(
         name = PlatformFile(databases, "agent-runtime.db").path,
     ))
+    var owner: AutoCloseable? = null
     try {
+        val directory = Path(PlatformFile(files, "agent-runtime/sessions").path)
+        SystemFileSystem.createDirectories(directory)
+        val lease = RuntimeDirectoryOwners.acquire(SystemFileSystem.resolve(directory).toString())
+        owner = lease
         val sessions = SessionRepository(
-            JsonlSessionEventStore(IosJournalDirectory(PlatformFile(files, "agent-runtime/sessions").path)),
-            database.sessionProjectionDao(), database,
+            JsonlSessionEventStore(IosJournalDirectory(directory.toString())),
+            database.sessionProjectionDao(), database, recoverActiveRuns = lease != null, allowWrites = lease != null,
         )
         return WorkbenchStorage(
             DataStoreSettingsStore(preferences),
@@ -56,7 +61,7 @@ internal actual fun createPlatformWorkbenchStorage(): WorkbenchStorage {
                 }
                 SkillLibrary.load(IosSkillFileSystem, root, SystemFileSystem::resolve)
             },
-            AgentRuntimeStorage(sessions, database), scope,
+            AgentRuntimeStorage(sessions, database) { lease?.close() }, scope,
         )
-    } catch (error: Exception) { database.close(); scope.cancel(); throw error }
+    } catch (error: Exception) { try { database.close() } finally { owner?.close(); scope.cancel() }; throw error }
 }

@@ -64,7 +64,7 @@
     <string name="unknown">未知</string>
     <string name="test_model_configuration">测试连接</string>
     <string name="testing_model_configuration">连接测试中…</string>
-    <string name="model_test_complete">连接正常</string>
+    <string name="model_test_complete">已验证模型目录及所选模型</string>
     <string name="model_test_model_missing_value">模型目录中找不到所选模型：%1$s</string>
     <string name="model_test_catalog_failed_value">目录检查失败：%1$s</string>
     <string name="api_endpoint">API 地址</string>
@@ -352,7 +352,7 @@
     <string name="first_token_value_run_value_ms">首字 %1$s · 本次运行 %2$sms</string>
     <string name="enter_an_https_api_endpoint">请填写 HTTPS API 地址</string>
     <string name="enter_a_model_and_api_key">请填写模型和 API Key</string>
-    <string name="message_too_long">消息过长</string>
+    <string name="message_too_long">消息最多可输入 12,000 个字符。</string>
     <string name="context_full_start_a_new_chat">对话上下文已满，请开启新对话</string>
     <string name="model_or_tool_operation_timed_out_review_tool_history">模型请求或工具操作连续超过 120 秒，已取消。请检查工具记录；机内脚本不会因此自动停止。</string>
     <string name="agent_model_request_limit_reached">本轮已达到模型请求上限，为避免工具循环已停止。请检查工具记录后继续。</string>
@@ -1696,4 +1696,19 @@
     <string name="chat_active_run_elsewhere">另一段对话正在运行。</string>
     <string name="chat_active_approval_elsewhere">另一段对话正在等待你的审批。</string>
     <string name="chat_return_to_active_run">查看</string>
+    <string name="invalid_output_budget">输出 token 上限必须是正整数。</string>
+    <string name="reply_length_limit">输出已达模型长度上限，回答可能未完整。</string>
+    <string name="reply_reasoning_limit">模型在输出正文前耗尽了输出或思考预算。</string>
+    <string name="reply_filtered">服务商过滤了本次回答。</string>
+    <string name="reply_stream_interrupted">响应流中断，未确认回答完整。</string>
+    <string name="reply_unknown_finish">服务商返回了未知的结束状态。</string>
+    <string name="continue_previous_reply">请从上一条回答中断处继续。</string>
+    <string name="output_budget_label">输出 token 上限（留空使用模型默认值）</string>
+    <string name="reply_unconfirmed">服务商已结束传输，但未说明回答是否完整。</string>
+    <string name="chat_load_earlier">加载更早消息</string>
+    <string name="chat_continue_reply">继续生成</string>
+    <string name="chat_error_in_conversation">%1$s：%2$s</string>
+    <string name="chat_open_error_conversation">打开来源对话</string>
+    <string name="chat_preview_audio">音频 %1$s · %2$s · %3$s 毫秒</string>
+    <string name="chat_configure_to_continue">设置模型后继续</string>
 </resources>

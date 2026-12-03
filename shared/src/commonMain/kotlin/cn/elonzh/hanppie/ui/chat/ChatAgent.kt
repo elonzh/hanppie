@@ -11,23 +11,17 @@ import ai.koog.agents.core.agent.config.AIAgentConfig
 import ai.koog.agents.core.agent.execution.AgentExecutionInfo
 import ai.koog.agents.core.tools.ToolDescriptor
 import ai.koog.agents.core.tools.ToolRegistry
-import ai.koog.http.client.ktor.KtorKoogHttpClient
 import ai.koog.prompt.Prompt
 import ai.koog.prompt.dsl.prompt
 import ai.koog.prompt.dsl.ModerationResult
-import ai.koog.prompt.executor.clients.openai.OpenAIChatParams
-import ai.koog.prompt.executor.clients.openai.OpenAIClientSettings
-import ai.koog.prompt.executor.clients.openai.OpenAILLMClient
-import ai.koog.prompt.executor.llms.MultiLLMPromptExecutor
 import ai.koog.prompt.executor.model.PromptExecutor
 import ai.koog.prompt.llm.*
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.streaming.StreamFrame
-import cn.elonzh.hanppie.agent.provider.ProviderErrorSanitizer
+import cn.elonzh.hanppie.agent.provider.*
 import cn.elonzh.hanppie.agent.runtime.*
 import cn.elonzh.hanppie.resources.*
-import cn.elonzh.hanppie.ui.i18n.Localization
 import cn.elonzh.hanppie.ui.i18n.UiText
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.i18n.uiText
@@ -85,6 +79,8 @@ private class NonClosingPromptExecutor(private val delegate: PromptExecutor) : P
     override fun close() = Unit
 }
 
+internal const val MAX_CHAT_INPUT_LENGTH = 12_000
+
 internal enum class ChatRole { USER, ASSISTANT, REASONING, TOOL, SCRIPT, SYSTEM }
 internal data class ChatLine(
     val role: ChatRole,
@@ -92,13 +88,20 @@ internal data class ChatLine(
     val toolCall: MessagePart.Tool.Call? = null,
     val toolResult: MessagePart.Tool.Result? = null,
     val canceled: Boolean = false,
+    val id: String = Uuid.random().toString(),
+    val runId: String? = null,
+    val uiText: UiText? = null,
+    val scriptInfo: ScriptPreviewInfo? = null,
 )
 internal data class ToolApproval(
     val toolCall: MessagePart.Tool.Call,
     val preview: String,
     val id: String = Uuid.random().toString(),
+    val scriptInfo: ScriptPreviewInfo? = null,
 )
 internal enum class ChatPhase { INITIALIZING, IDLE, RUNNING, MANAGING, CLOSED }
+internal data class ChatDraft(val text: String, val revision: Long)
+
 internal data class ChatState(
     val lines: List<ChatLine> = emptyList(), val phase: ChatPhase = ChatPhase.INITIALIZING,
     val streaming: String = "", val streamingReasoning: String = "", val approval: ToolApproval? = null, val error: UiText? = null,
@@ -110,11 +113,25 @@ internal data class ChatState(
     val draftGeneration: Long = 0,
     val sessions: List<AgentSession> = emptyList(),
     val draft: String = "",
+    val drafts: Map<String, ChatDraft> = emptyMap(),
+    val newDraftKey: String = Uuid.random().toString(),
+    val draftRevision: Long = 0,
+    val activeRunId: String? = null,
+    val activeDraftKey: String? = null,
+    val streamSequence: Long = 0,
+    val streamMessageId: String? = null,
+    val errorSessionId: String? = null,
+    val continuationRunId: String? = null,
+    val windowSize: Int = 250,
+    val hasOlderMessages: Boolean = false,
 ) {
     val running: Boolean get() = phase == ChatPhase.RUNNING
     val ready: Boolean get() = phase == ChatPhase.IDLE
     val canSend: Boolean get() = ready
-    val viewingActiveRun: Boolean get() = running && (activeRunSessionId == null || activeRunSessionId == sessionId)
+    val viewingActiveRun: Boolean get() = running && when {
+        activeRunSessionId != null -> activeRunSessionId == sessionId
+        else -> sessionId == null && (activeDraftKey == null || activeDraftKey == newDraftKey)
+    }
     val canBrowseSessions: Boolean get() = phase == ChatPhase.IDLE || phase == ChatPhase.RUNNING
 }
 
@@ -135,11 +152,9 @@ internal class ChatAgent(
     private val manageJob = AtomicReference<Job?>(null)
     private val viewMutex = Mutex()
     private val approval = AtomicReference<PendingApproval?>(null)
-    private val viewedSessionHistory = AtomicReference<Pair<String?, List<Message>>>(null to emptyList())
     private var executor: PromptExecutor? = null
     private var http: HttpClient? = null
     private var settings: ModelSettings? = null
-    private val drafts = MutableStateFlow<Map<String, String>>(emptyMap())
     private val initializationJob: Job
 
     init {
@@ -177,6 +192,7 @@ internal class ChatAgent(
         config: ModelSettings,
         expectedSessionId: String? = state.value.sessionId,
         expectedDraftGeneration: Long = state.value.draftGeneration,
+        continuationOf: String? = null,
     ): Boolean {
         if (text.isBlank()) return false
         val reference = Uuid.random().toString()
@@ -184,20 +200,13 @@ internal class ChatAgent(
         if (!snapshot.ready || snapshot.sessionId != expectedSessionId || snapshot.draftGeneration != expectedDraftGeneration) {
             return rejectCommand("agent.send", reference)
         }
-        val currentHistory = viewedSessionHistory.load().takeIf { it.first == snapshot.sessionId }?.second.orEmpty()
-        val validationError = config.validationError() ?: when {
-            text.length > 12000 -> uiText(Res.string.message_too_long)
-            currentHistory.sumOf { it.toString().length }.toLong() + text.length >=
-                ((config.llModel.contextLength ?: 64_000L) * 3L).coerceAtMost(3_000_000L) ->
-                uiText(Res.string.context_full_start_a_new_chat)
-            else -> null
-        }
+        val validationError = config.validationError() ?: if (text.length > MAX_CHAT_INPUT_LENGTH) uiText(Res.string.message_too_long) else null
         if (validationError != null) {
-            state.update { it.copy(error = validationError) }
+            state.update { it.copy(error = validationError, errorSessionId = snapshot.sessionId) }
             return false
         }
         val runId = Uuid.random().toString()
-        if (!beginRun(expectedSessionId, expectedDraftGeneration)) return rejectCommand("agent.send", reference)
+        if (!beginRun(expectedSessionId, expectedDraftGeneration, runId, continuationOf)) return rejectCommand("agent.send", reference)
         lateinit var launched: Job
         launched = scope.launch(start = CoroutineStart.LAZY) {
             val started = TimeSource.Monotonic.markNow()
@@ -207,95 +216,79 @@ internal class ChatAgent(
             // Koog uses this same caller-supplied runId and root execution path.
             val executionInfo = AgentExecutionInfo(null, AGENT_ID)
             val activeToolCalls = AtomicReference<List<MessagePart.Tool.Call>>(emptyList())
-            var terminalToolCompleted = false
             fun consumeActiveToolCalls(): List<MessagePart.Tool.Call> {
                 while (true) {
                     val current = activeToolCalls.load()
                     if (activeToolCalls.compareAndSet(current, emptyList())) return current
                 }
             }
+            var runFeedback: UiText? = null
             var currentSessionId: String? = snapshot.sessionId
             try {
-                val initialHistory = if (currentSessionId == null) {
+                val initialHistory = currentSessionId?.let { id ->
+                    val records = sessions.records(id)
+                    completedContext(records.filter { it.incompleteReason == null || it.message.textContent().isNotBlank() }.map { it.message })
+                }.orEmpty()
+                val userMessage = prompt("hanppie-user-message") { user(text) }.messages.single() as Message.User
+                val systemPrompt = listOf(SYSTEM_PROMPT, skillsPrompt()).filter(String::isNotBlank).joinToString("\n\n")
+                val initial = prompt("hanppie", params = chatParams(config)) {
+                    system(systemPrompt)
+                    messages(initialHistory)
+                }
+                if (exceedsContextBudget(model, initial.messages + userMessage, config.maxOutputTokens, toolRegistry)) {
+                    runFeedback = uiText(Res.string.context_full_start_a_new_chat)
+                    return@launch
+                }
+                if (currentSessionId == null) {
                     // A conversation exists only once something is sent: the first message creates the session and
                     // names it, so an unused "new chat" leaves nothing in the history. Running inside try/finally
                     // guarantees runJob and RUNNING phase always unwind on storage failure or cancellation.
                     val created = try {
                         val createdSession = sessions.create(sessionTitleFromMessage(text))
-                        drafts.update { current -> current - NEW_CHAT_DRAFT }
-                        state.update { current ->
-                            current.copy(
-                                sessionId = if (current.sessionId == null) createdSession.id else current.sessionId,
-                                activeRunSessionId = createdSession.id,
-                                draftGeneration = current.draftGeneration + 1,
-                            )
+                        viewMutex.withLock {
+                            state.update { current ->
+                                val oldKey = snapshot.newDraftKey
+                                val sameView = current.sessionId == null && current.newDraftKey == oldKey
+                                val pending = current.drafts[oldKey]
+                                val remaining = if (pending == null) current.drafts - oldKey
+                                    else (current.drafts - oldKey) + (createdSession.id to pending)
+                                current.copy(
+                                    sessionId = if (sameView) createdSession.id else current.sessionId,
+                                    newDraftKey = if (current.newDraftKey == oldKey) Uuid.random().toString() else current.newDraftKey,
+                                    drafts = remaining, draft = if (sameView) pending?.text.orEmpty() else current.draft,
+                                    activeRunSessionId = createdSession.id,
+                                    draftGeneration = current.draftGeneration + if (sameView) 1 else 0,
+                                )
+                            }
+                            refreshLists()
                         }
-                        refreshLists()
                         createdSession
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
                         logFailure("session.create", reference, null, error, config.apiKey)
-                        state.update {
-                            it.copy(
-                                error = uiText(
-                                    Res.string.conversation_history_operation_failed,
-                                    ProviderErrorSanitizer.sanitizeUserSummary(error, config.apiKey),
-                                ),
-                            )
-                        }
+                        runFeedback = uiText(Res.string.conversation_history_operation_failed,
+                            ProviderErrorSanitizer.sanitizeUserSummary(error, config.apiKey))
                         return@launch
                     }
                     currentSessionId = created.id
-                    emptyList()
-                } else {
-                    // Always read the pinned run's authoritative context so browsing another session
-                    // during a prior completion can never contaminate this run's history (R2-AGENT-2).
-                    completedContext(sessions.messages(currentSessionId))
                 }
                 val runSessionId = currentSessionId
-                val userMessage = prompt("hanppie-user-message") { user(text) }.messages.single() as Message.User
-                sessions.append(runSessionId, AgentStartingEvent(
-                    eventId(), runId, timestamp(), executionInfo, userMessage, model,
-                ))
+                val startEvent = AgentStartingEvent(eventId(), runId, timestamp(), executionInfo, userMessage, model)
+                persistMessage(runSessionId, startEvent, userMessage)
                 runStarted = true
-                chatLogger.info {
-                    "Agent run started runId=$runId currentSessionId=$runSessionId " +
-                        "provider=${model.provider.id} model=${model.id}"
-                }
-                drafts.update { current ->
-                    if (current[runSessionId] == text) current - runSessionId else current
-                }
-                val firstMessageInSession = state.value.sessionId == runSessionId && state.value.lines.isEmpty()
                 state.update { current ->
-                    if (current.sessionId == runSessionId) {
-                        current.copy(
-                            lines = (current.lines + ChatLine(ChatRole.USER, text)).takeLast(250),
-                            draft = drafts.value[runSessionId].orEmpty(),
-                            userMessageRevision = current.userMessageRevision + 1,
-                        )
-                    } else {
-                        current
-                    }
+                    val submitted = snapshot.drafts[snapshot.sessionId ?: snapshot.newDraftKey]
+                    val clear = submitted?.text == text && current.drafts[runSessionId] == submitted
+                    val remaining = if (clear) current.drafts - runSessionId else current.drafts
+                    current.copy(drafts = remaining, draft = if (current.sessionId == runSessionId) remaining[runSessionId]?.text.orEmpty() else current.draft,
+                        userMessageRevision = current.userMessageRevision + if (current.sessionId == runSessionId) 1 else 0)
                 }
-                if (firstMessageInSession) {
-                    // The first message names the conversation; nothing else renames it except the user.
-                    val title = sessionTitleFromMessage(text)
-                    if (sessions.find(runSessionId)?.title != title) renameSessionTitle(runSessionId, title)
-                }
-                drafts.update { current -> if (current[runSessionId] == text) current - runSessionId else current }
                 if (settings != config && executorOverride == null) {
                     executor?.close(); http?.close()
                     val newHttp = createHttpClient()
                     executor = try {
-                        MultiLLMPromptExecutor(config.llModel.provider to OpenAILLMClient(
-                            config.apiKey,
-                            OpenAIClientSettings(
-                                baseUrl = config.endpoint.trimEnd('/') + "/",
-                                chatCompletionsPath = "chat/completions",
-                            ),
-                            KtorKoogHttpClient.Factory(newHttp),
-                        ))
+                        chatExecutor(config, newHttp)
                     } catch (error: Exception) {
                         newHttp.close()
                         throw error
@@ -303,7 +296,7 @@ internal class ChatAgent(
                     http = newHttp
                     settings = config
                 }
-                suspend fun requestApproval(toolCall: MessagePart.Tool.Call, preview: String): Boolean {
+                suspend fun requestApproval(toolCall: MessagePart.Tool.Call, preview: String, scriptInfo: ScriptPreviewInfo?): Boolean {
                     val toolCallId = requireNotNull(toolCall.id)
                     val approvalId = Uuid.random().toString()
                     val decision = CompletableDeferred<Boolean>()
@@ -314,7 +307,7 @@ internal class ChatAgent(
                     // Publish the approval token together with the preview so stale clicks from a prior
                     // approval can never settle a subsequent destructive request (R2-AGENT-5).
                     check(approval.compareAndSet(null, pending))
-                    state.update { it.copy(approval = ToolApproval(toolCall, preview, approvalId)) }
+                    state.update { it.copy(approval = ToolApproval(toolCall, preview, approvalId, scriptInfo)) }
                     return try {
                         decision.await().also { accepted ->
                             sessions.append(runSessionId, ToolApprovalResolvedEvent(
@@ -336,10 +329,7 @@ internal class ChatAgent(
                                 val canceledMessage = prompt("tool-approval-canceled") {
                                     user { toolResult(canceledPart) }
                                 }.messages.single()
-                                sessions.append(runSessionId, MessageEvent(
-                                    eventId(), runId, timestamp(), executionInfo, canceledMessage,
-                                ))
-                                showToolResultForSession(runSessionId, canceledPart)
+                                persistMessage(runSessionId, MessageEvent(eventId(), runId, timestamp(), executionInfo, canceledMessage), canceledMessage)
                             } catch (persistenceError: Exception) {
                                 logFailure("tool.approval.persist-cancellation", runId, runSessionId, persistenceError, config.apiKey)
                             }
@@ -354,40 +344,18 @@ internal class ChatAgent(
                 }
                 val terminalToolNames = toolRegistry.tools.filter { tool -> tool is TerminalTool }
                     .mapTo(mutableSetOf()) { tool -> tool.name }
-                val reasoning = ReasoningStream()
                 val strategy = hanppieAgentStrategy(
-                    onStreamFrame = { frame ->
-                        if (frame is StreamFrame.ReasoningDelta || frame is StreamFrame.ReasoningComplete) {
-                            val text = reasoning.accept(frame)
-                            state.update { old -> old.copy(
-                                streamingReasoning = text,
-                                firstTokenMs = old.firstTokenMs ?: started.elapsedNow().inWholeMilliseconds,
-                            ) }
-                        }
-                        if (frame is StreamFrame.TextDelta) state.update { old -> old.copy(
-                            streaming = old.streaming + frame.text,
-                            firstTokenMs = old.firstTokenMs ?: started.elapsedNow().inWholeMilliseconds,
-                        ) }
+                    onModelRequest = { state.update { it.copy(streamSequence = it.streamSequence + 1, streamMessageId = eventId(), streaming = "", streamingReasoning = "") } },
+                    onStreamUpdate = { answer, reasoning ->
+                        state.update { old -> old.copy(streaming = answer, streamingReasoning = reasoning,
+                            firstTokenMs = old.firstTokenMs ?: started.elapsedNow().inWholeMilliseconds.takeIf { answer.isNotEmpty() || reasoning.isNotEmpty() }) }
                     },
                     onMessage = { message ->
-                        sessions.append(runSessionId, MessageEvent(
-                            eventId(), runId, timestamp(), executionInfo, message,
-                        ))
-                        val reasoningText = message.reasoningText()
-                        if (reasoningText.isNotBlank()) appendForSession(runSessionId, ChatRole.REASONING, reasoningText)
-                        reasoning.clear()
-                        state.update { it.copy(streamingReasoning = "") }
-                        val calls = message.parts.filterIsInstance<MessagePart.Tool.Call>()
-                        if (calls.isNotEmpty()) {
-                            if (state.value.streaming.isNotBlank()) appendForSession(runSessionId, ChatRole.ASSISTANT, state.value.streaming)
-                            state.update { it.copy(streaming = "") }
-                            calls.forEach { showToolCallForSession(runSessionId, it) }
-                        }
+                        val messageId = if (message is Message.Assistant) requireNotNull(state.value.streamMessageId) else eventId()
+                        persistMessage(runSessionId, MessageEvent(messageId, runId, timestamp(), executionInfo, message), message)
+                        state.update { it.copy(streaming = "", streamingReasoning = "") }
                         val results = message.parts.filterIsInstance<MessagePart.Tool.Result>()
                         if (results.isNotEmpty()) {
-                            results.forEach { showToolResultForSession(runSessionId, it) }
-                            terminalToolCompleted = terminalToolCompleted ||
-                                results.any { result -> result.tool in terminalToolNames }
                             activeToolCalls.store(emptyList())
                         }
                     },
@@ -396,17 +364,6 @@ internal class ChatAgent(
                         .map { it.name }.toSet(),
                     modelRequestTimeoutMillis = operationTimeoutMillis,
                 )
-                // The configured thinking depth belongs to real conversations, so it is applied here and
-                // left unset when the user keeps the provider default. Nothing else shapes these requests.
-                val baseParams = OpenAIChatParams(maxTokens = 4096, parallelToolCalls = false)
-                val chatParams = config.thinkingDepth.effort
-                    ?.let { effort -> baseParams.copy(reasoningEffort = effort) }
-                    ?: baseParams
-                val availableSkills = skillsPrompt()
-                val initial = prompt("hanppie", params = chatParams) {
-                    system(listOf(SYSTEM_PROMPT, availableSkills).filter(String::isNotBlank).joinToString("\n\n"))
-                    messages(initialHistory)
-                }
                 val agent = AIAgent(
                     id = AGENT_ID,
                     promptExecutor = NonClosingPromptExecutor(executorOverride ?: requireNotNull(executor)),
@@ -423,22 +380,17 @@ internal class ChatAgent(
                             activeToolCalls.store(activeToolCalls.load() + toolCall)
                         }
                         this.requestApproval = ::requestApproval
-                        onApprovedPreview = { _, preview -> appendForSession(runSessionId, ChatRole.SCRIPT, preview) }
+                        onApprovedPreview = { call, preview, info ->
+                            appendForSession(runSessionId, ChatRole.SCRIPT, preview, id = "$runId/${call.id}/preview", scriptInfo = info)
+                        }
                     }
                 }
                 val result = try { agent.run(text, runId) } finally { agent.close() }
-                val updatedHistory = completedContext(sessions.messages(runSessionId))
-                viewMutex.withLock {
-                    if (state.value.sessionId == runSessionId) {
-                        viewedSessionHistory.store(runSessionId to updatedHistory)
-                    }
-                }
-                if (!terminalToolCompleted) appendForSession(runSessionId, ChatRole.ASSISTANT, result)
-                state.update { it.copy(replyRevision = it.replyRevision + 1, lastReply = result) }
                 sessions.append(runSessionId, AgentCompletedEvent(
                     eventId(), runId, timestamp(), executionInfo, result,
                 ))
                 runTerminal = true
+                state.update { if (it.sessionId == runSessionId) it.copy(replyRevision = it.replyRevision + 1, lastReply = result) else it }
                 chatLogger.info { "Agent run completed runId=$runId currentSessionId=$runSessionId" }
                 try {
                     refreshLists()
@@ -446,12 +398,22 @@ internal class ChatAgent(
                     throw error
                 } catch (error: Exception) {
                     logFailure("session.refresh", runId, runSessionId, error, config.apiKey)
-                    state.update { it.copy(
-                        error = uiText(
-                            Res.string.conversation_history_operation_failed,
-                            ProviderErrorSanitizer.redactSecrets(error.toString(), config.apiKey),
-                        ),
-                    ) }
+                    runFeedback = uiText(Res.string.conversation_history_operation_failed,
+                        ProviderErrorSanitizer.sanitizeUserSummary(error, config.apiKey))
+                }
+            } catch (e: IncompleteReply) {
+                val id = requireNotNull(currentSessionId)
+                val event = AgentExecutionFailedEvent(requireNotNull(state.value.streamMessageId), runId, timestamp(), executionInfo,
+                    failure = e.message.orEmpty(), incompleteReason = e.reason, partial = e.partial)
+                try {
+                    persistMessage(id, event, e.partial, e.reason)
+                    runTerminal = true
+                    runFeedback = e.reason.feedback(e.partial.textContent().isNotBlank())
+                } catch (failure: Exception) {
+                    if (failure is CancellationException) throw failure
+                    logFailure("session.persist-incomplete", runId, id, failure, config.apiKey)
+                    runFeedback = uiText(Res.string.conversation_history_operation_failed,
+                        ProviderErrorSanitizer.sanitizeUserSummary(failure, config.apiKey))
                 }
             } catch (e: ModelRequestLimitExceededException) {
                 val runSessionId = currentSessionId
@@ -465,7 +427,7 @@ internal class ChatAgent(
                 } catch (persistenceError: Exception) {
                     logFailure("agent.run.persist-failure", runId, runSessionId, persistenceError, config.apiKey)
                 }
-                state.update { it.copy(error = uiText(Res.string.agent_model_request_limit_reached)) }
+                runFeedback = uiText(Res.string.agent_model_request_limit_reached)
             } catch (e: TimeoutCancellationException) {
                 val runSessionId = currentSessionId
                 logFailure("agent.run", runId, runSessionId, e, config.apiKey)
@@ -478,7 +440,7 @@ internal class ChatAgent(
                 } catch (persistenceError: Exception) {
                     logFailure("agent.run.persist-failure", runId, runSessionId, persistenceError, config.apiKey)
                 }
-                state.update { it.copy(error = uiText(Res.string.model_or_tool_operation_timed_out_review_tool_history)) }
+                runFeedback = uiText(Res.string.model_or_tool_operation_timed_out_review_tool_history)
             } catch (e: CancellationException) {
                 val runSessionId = currentSessionId
                 if (runStarted && !runTerminal && runSessionId != null) withContext(NonCancellable) {
@@ -493,7 +455,7 @@ internal class ChatAgent(
                 }
                 chatLogger.info { "Agent run cancelled runId=$runId currentSessionId=$runSessionId terminal=$runTerminal" }
                 if (!runTerminal && runSessionId != null) {
-                    appendForSession(runSessionId, ChatRole.SYSTEM, tr(Res.string.run_canceled_canceling_chat_does_not_stop_robot_scripts))
+                    withContext(NonCancellable) { appendForSession(runSessionId, ChatRole.SYSTEM, "", id = "$runId/canceled", notice = uiText(Res.string.run_canceled_canceling_chat_does_not_stop_robot_scripts)) }
                 }
             } catch (e: Exception) {
                 val runSessionId = currentSessionId
@@ -507,33 +469,40 @@ internal class ChatAgent(
                 } catch (persistenceError: Exception) {
                     logFailure("agent.run.persist-failure", runId, runSessionId, persistenceError, config.apiKey)
                 }
-                state.update { it.copy(error = uiText(
+                runFeedback = if (e is ContextLimitException) uiText(Res.string.context_full_start_a_new_chat) else uiText(
                     Res.string.run_incomplete_value_check_network_model_settings_and_tool,
                     ProviderErrorSanitizer.sanitizeUserSummary(e, config.apiKey),
-                )) }
+                )
             } finally {
                 // Only the active run owner may release approval and RUNNING phase so a finishing run
                 // can never clobber a newly launched subsequent run (R3-AGENT P1-3).
-                if (runJob.compareAndSet(launched, null)) {
-                    approval.store(null)
-                    val finishedSessionId = currentSessionId
-                    state.update { current ->
-                        val settledLines = if (finishedSessionId != null && current.sessionId == finishedSessionId) {
-                            current.lines.map { line ->
-                                if (line.role == ChatRole.TOOL && line.toolResult == null) line.copy(canceled = true) else line
+                withContext(NonCancellable) {
+                    viewMutex.withLock {
+                        if (runJob.compareAndSet(launched, null)) {
+                            approval.store(null)
+                            val finishedSessionId = currentSessionId
+                            state.update { current ->
+                                val settledLines = if (finishedSessionId != null && current.sessionId == finishedSessionId) {
+                                    current.lines.map { line ->
+                                        if (line.runId == runId && line.role == ChatRole.TOOL && line.toolResult == null) line.copy(canceled = true) else line
+                                    }
+                                } else {
+                                    current.lines
+                                }
+                                current.copy(
+                                    lines = settledLines,
+                                    error = runFeedback ?: current.error,
+                                    errorSessionId = if (runFeedback != null) finishedSessionId else current.errorSessionId,
+                                    phase = if (current.phase == ChatPhase.RUNNING) ChatPhase.IDLE else current.phase,
+                                    activeRunSessionId = null,
+                                    activeRunId = null, activeDraftKey = null,
+                                    approval = null,
+                                    streaming = "",
+                                    streamingReasoning = "",
+                                    elapsedMs = started.elapsedNow().inWholeMilliseconds,
+                                )
                             }
-                        } else {
-                            current.lines
                         }
-                        current.copy(
-                            lines = settledLines,
-                            phase = if (current.phase == ChatPhase.RUNNING) ChatPhase.IDLE else current.phase,
-                            activeRunSessionId = null,
-                            approval = null,
-                            streaming = "",
-                            streamingReasoning = "",
-                            elapsedMs = started.elapsedNow().inWholeMilliseconds,
-                        )
                     }
                 }
             }
@@ -568,10 +537,7 @@ internal class ChatAgent(
         executionInfo: AgentExecutionInfo,
         activeToolCalls: List<MessagePart.Tool.Call>,
     ) {
-        val persistedResultIds = sessions.messages(sessionId)
-            .flatMap { it.parts.filterIsInstance<MessagePart.Tool.Result>() }
-            .mapNotNull { it.id }
-            .toSet()
+        val persistedResultIds = sessions.completedToolIds(sessionId, runId)
         activeToolCalls.forEach { toolCall ->
             val toolCallId = requireNotNull(toolCall.id)
             if (toolCallId in persistedResultIds) return@forEach
@@ -580,62 +546,52 @@ internal class ChatAgent(
             val resultMessage = prompt("tool-outcome-interrupted-result") {
                 user { toolResult(resultPart) }
             }.messages.single()
-            sessions.append(sessionId, MessageEvent(
-                eventId(), runId, timestamp(), executionInfo, resultMessage,
-            ))
-            showToolResultForSession(sessionId, resultPart)
-            sessions.append(sessionId, MessageEvent(
-                eventId(), runId, timestamp(), executionInfo,
-                prompt("tool-outcome-interrupted") { system(notice) }.messages.single(),
-            ))
+            persistMessage(sessionId, MessageEvent(eventId(), runId, timestamp(), executionInfo, resultMessage), resultMessage)
+            val unknown = prompt("tool-outcome-interrupted") { system(notice) }.messages.single()
+            persistMessage(sessionId, MessageEvent(eventId(), runId, timestamp(), executionInfo, unknown), unknown)
         }
-        sessions.append(sessionId, MessageEvent(
-            eventId(), runId, timestamp(), executionInfo,
-            prompt("interrupted") { system(RUN_INTERRUPTED_NOTICE) }.messages.single(),
-        ))
-        val updatedHistory = completedContext(sessions.messages(sessionId))
+        val notice = prompt("interrupted") { system(RUN_INTERRUPTED_NOTICE) }.messages.single()
+        persistMessage(sessionId, MessageEvent(eventId(), runId, timestamp(), executionInfo, notice), notice)
+    }
+
+    private suspend fun persistMessage(sessionId: String, event: AgentRunEvent, message: Message, reason: IncompleteReason? = null) {
+        val record = SessionMessage(event.eventId, event.runId, message, reason)
         viewMutex.withLock {
-            if (state.value.sessionId == sessionId) {
-                viewedSessionHistory.store(sessionId to updatedHistory)
+            try {
+                sessions.append(sessionId, event)
+            } catch (e: Exception) {
+                if (reason != null && e !is CancellationException) publishRecord(sessionId, record, canContinue = false)
+                throw e
             }
+            publishRecord(sessionId, record, canContinue = reason == IncompleteReason.LENGTH && message.textContent().isNotBlank())
         }
     }
 
-    private fun appendForSession(sessionId: String, role: ChatRole, text: String) {
-        state.update { current ->
-            if (current.sessionId != sessionId) current
-            else current.copy(lines = (current.lines + ChatLine(role, text)).takeLast(250))
-        }
-    }
-
-    private fun showToolCallForSession(sessionId: String, toolCall: MessagePart.Tool.Call) {
-        state.update { current ->
-            if (current.sessionId != sessionId) {
-                current
-            } else if (current.lines.any { line -> line.toolCall?.id == toolCall.id }) {
-                current
-            } else {
-                current.copy(lines = (current.lines + ChatLine(ChatRole.TOOL, toolCall = toolCall)).takeLast(250))
-            }
-        }
-    }
-
-    private fun showToolResultForSession(sessionId: String, toolResult: MessagePart.Tool.Result) {
+    private fun publishRecord(sessionId: String, record: SessionMessage, canContinue: Boolean) {
         state.update { current ->
             if (current.sessionId != sessionId) return@update current
-            val index = current.lines.indexOfLast { line ->
-                line.role == ChatRole.TOOL && line.toolResult == null &&
-                    (line.toolCall?.id == toolResult.id ||
-                        (line.toolCall?.id == null && line.toolCall?.tool == toolResult.tool))
-            }
-            if (index < 0) {
-                current.copy(lines = (current.lines + ChatLine(ChatRole.TOOL, toolResult = toolResult)).takeLast(250))
-            } else {
-                current.copy(lines = current.lines.toMutableList().also { lines ->
-                    lines[index] = lines[index].copy(toolResult = toolResult)
-                })
-            }
+            val lines = current.lines.toMutableList()
+            lines.appendRecord(record, current.activeRunId)
+            current.copy(
+                lines = lines.takeLast(current.windowSize),
+                hasOlderMessages = current.hasOlderMessages || lines.size > current.windowSize,
+                continuationRunId = record.runId.takeIf { canContinue },
+            )
         }
+    }
+
+    private suspend fun appendForSession(sessionId: String, role: ChatRole, text: String, id: String, notice: UiText? = null, scriptInfo: ScriptPreviewInfo? = null) = viewMutex.withLock {
+        val line = ChatLine(role, text, id = id, runId = state.value.activeRunId, uiText = notice, scriptInfo = scriptInfo)
+        state.update { current -> if (current.sessionId != sessionId) current else {
+            val lines = current.lines + line
+            current.copy(lines = lines.takeLast(current.windowSize), hasOlderMessages = current.hasOlderMessages || lines.size > current.windowSize)
+        } }
+    }
+
+    fun continueReply(config: ModelSettings, expectedRunId: String): Boolean {
+        val current = state.value
+        if (!current.ready || current.continuationRunId != expectedRunId) return false
+        return send(tr(Res.string.continue_previous_reply), config, current.sessionId, current.draftGeneration, continuationOf = expectedRunId)
     }
 
     fun approve(accepted: Boolean) {
@@ -658,12 +614,8 @@ internal class ChatAgent(
     fun clear() = manage("session.create") { openDraft(clearDraft = true) }
 
     fun updateDraft(text: String) {
-        val key = state.value.sessionId ?: NEW_CHAT_DRAFT
-        val bounded = text.take(12_000)
-        drafts.update { it + (key to bounded) }
-        state.update { current ->
-            if ((current.sessionId ?: NEW_CHAT_DRAFT) == key) current.copy(draft = bounded) else current
-        }
+        state.update { current -> current.copy(drafts = current.drafts + ((current.sessionId ?: current.newDraftKey) to ChatDraft(text, current.draftRevision + 1)),
+            draft = text, draftRevision = current.draftRevision + 1) }
     }
 
     fun newSession() = manage("session.create") {
@@ -690,7 +642,7 @@ internal class ChatAgent(
                 return@manage
             }
             sessions.delete(sessionId)
-            drafts.update { it - sessionId }
+            state.update { it.copy(drafts = it.drafts - sessionId) }
             if (state.value.sessionId == sessionId) {
                 val next = sessions.list().firstOrNull()
                 if (next == null) openDraft() else openInternal(next.id)
@@ -715,7 +667,7 @@ internal class ChatAgent(
                 throw error
             } catch (error: Exception) {
                 logFailure(operation, reference, sessionId, error, settings?.apiKey)
-                state.update { it.copy(
+                state.update { it.copy(errorSessionId = it.sessionId,
                     error = uiText(
                         Res.string.conversation_history_operation_failed,
                         ProviderErrorSanitizer.sanitizeUserSummary(error, settings?.apiKey),
@@ -756,46 +708,55 @@ internal class ChatAgent(
         return true
     }
 
-    private suspend fun openInternal(sessionId: String) {
-        val storedMessages = sessions.messages(sessionId)
-        val contextHistory = completedContext(storedMessages)
-        val isRunTarget = state.value.activeRunSessionId == sessionId
-        val lines = toChatLines(storedMessages, runActive = isRunTarget).takeLast(250)
+    fun loadOlderMessages(): Boolean {
+        val snapshot = state.value
+        val id = snapshot.sessionId ?: return false
+        if (!snapshot.hasOlderMessages) return false
+        return manage("session.load-older", id) {
+            if (state.value.sessionId == id) openInternal(id, state.value.windowSize + 250)
+        }
+    }
+
+    private suspend fun openInternal(sessionId: String, window: Int = 250) {
+        val records = sessions.recentRecords(sessionId, window + 1)
+        val last = records.lastOrNull()
+        val lines = mutableListOf<ChatLine>()
+        records.forEach { lines.appendRecord(it, state.value.activeRunId) }
         val available = sessions.list()
-        viewedSessionHistory.store(sessionId to contextHistory)
         state.update { current ->
             val keepRunOverlay = current.running
             val switched = current.sessionId != sessionId
             current.copy(
-                lines = lines,
+                lines = lines.takeLast(window),
+                windowSize = window, hasOlderMessages = lines.size > window || records.size > window,
+                continuationRunId = last?.runId?.takeIf { last.incompleteReason == IncompleteReason.LENGTH && last.message.textContent().isNotBlank() },
                 streaming = if (keepRunOverlay) current.streaming else "",
                 streamingReasoning = if (keepRunOverlay) current.streamingReasoning else "",
                 approval = if (keepRunOverlay) current.approval else null,
-                error = null,
+                error = current.error?.takeIf { current.errorSessionId == sessionId },
                 firstTokenMs = if (keepRunOverlay) current.firstTokenMs else null,
                 elapsedMs = if (keepRunOverlay) current.elapsedMs else null,
                 sessionId = sessionId,
                 draftGeneration = if (switched) current.draftGeneration + 1 else current.draftGeneration,
                 sessions = available,
-                lastReply = if (keepRunOverlay) current.lastReply else "",
-                draft = drafts.value[sessionId].orEmpty(),
+                lastReply = if (switched) "" else current.lastReply,
+                draft = current.drafts[sessionId]?.text.orEmpty(),
             )
         }
     }
 
     private suspend fun refreshLists() {
-        state.update { it.copy(sessions = sessions.list()) }
+        val available = sessions.list()
+        state.update { it.copy(sessions = available) }
     }
 
     /** An unsent composer: no stored conversation until a message is sent. */
     private suspend fun openDraft(clearDraft: Boolean = false) {
-        if (clearDraft) {
-            drafts.update { it - NEW_CHAT_DRAFT }
-        }
-        val restoredDraft = drafts.value[NEW_CHAT_DRAFT].orEmpty()
-        viewedSessionHistory.store(null to emptyList())
         val available = sessions.list()
+        val newKey = Uuid.random().toString()
         state.update { current ->
+            val key = if (clearDraft) newKey else current.newDraftKey
+            val retained = if (clearDraft && current.newDraftKey != current.activeDraftKey) current.drafts - current.newDraftKey else current.drafts
             val keepRunOverlay = current.running
             current.copy(
                 lines = emptyList(),
@@ -807,7 +768,8 @@ internal class ChatAgent(
                 elapsedMs = if (keepRunOverlay) current.elapsedMs else null,
                 sessionId = null,
                 draftGeneration = current.draftGeneration + 1,
-                draft = restoredDraft,
+                newDraftKey = key, drafts = retained, draft = retained[key]?.text.orEmpty(),
+                continuationRunId = null, hasOlderMessages = false, windowSize = 250,
                 sessions = available,
             )
         }
@@ -817,54 +779,6 @@ internal class ChatAgent(
     private suspend fun renameSessionTitle(sessionId: String, title: String) {
         sessions.rename(sessionId, title)
         refreshLists()
-    }
-
-    private fun toChatLines(messages: List<Message>, runActive: Boolean = false): List<ChatLine> {
-        val lines = mutableListOf<ChatLine>()
-        messages.forEach { message ->
-            val reasoning = message.reasoningText()
-            if (reasoning.isNotBlank()) lines += ChatLine(ChatRole.REASONING, reasoning)
-            val text = message.parts.filterIsInstance<MessagePart.Text>()
-                .joinToString("") { part -> part.text }.trim().toDisplayedText()
-            if (text.isNotBlank()) {
-                val role = when (message) {
-                    is Message.User -> ChatRole.USER
-                    is Message.Assistant -> ChatRole.ASSISTANT
-                    else -> ChatRole.SYSTEM
-                }
-                lines += ChatLine(role, text)
-            }
-            message.parts.filterIsInstance<MessagePart.Tool.Call>().forEach { toolCall ->
-                lines += ChatLine(ChatRole.TOOL, toolCall = toolCall)
-            }
-            message.parts.filterIsInstance<MessagePart.Tool.Result>().forEach { toolResult ->
-                val index = lines.indexOfLast { line ->
-                    line.role == ChatRole.TOOL && line.toolResult == null &&
-                        (line.toolCall?.id == toolResult.id ||
-                            (line.toolCall?.id == null && line.toolCall?.tool == toolResult.tool))
-                }
-                if (index < 0) {
-                    lines += ChatLine(ChatRole.TOOL, toolResult = toolResult)
-                } else {
-                    lines[index] = lines[index].copy(toolResult = toolResult)
-                }
-            }
-        }
-        return if (runActive) {
-            lines
-        } else {
-            lines.map { line ->
-                if (line.role == ChatRole.TOOL && line.toolResult == null) line.copy(canceled = true) else line
-            }
-        }
-    }
-
-    private fun String.toDisplayedText(): String = when (this) {
-        RUN_INTERRUPTED_NOTICE -> tr(Res.string.previous_run_interrupted)
-        PROCESS_RESTART_NOTICE -> tr(Res.string.previous_run_interrupted_after_restart)
-        else -> toolNameFromUnknownNotice(this)?.let { toolName ->
-            tr(Res.string.value_started_result_unknown, toolName)
-        } ?: this
     }
 
     /**
@@ -947,16 +861,20 @@ internal class ChatAgent(
     private fun timestamp() = Clock.System.now().toEpochMilliseconds()
 
     /** Starts a run only if the viewed session and draft generation still match the submitter's snapshot (R3-AGENT P1-2). */
-    private fun beginRun(expectedSessionId: String?, expectedDraftGeneration: Long): Boolean {
+    private fun beginRun(expectedSessionId: String?, expectedDraftGeneration: Long, runId: String, continuationOf: String?): Boolean {
         while (true) {
             val current = state.value
             if (current.phase != ChatPhase.IDLE ||
                 current.sessionId != expectedSessionId ||
-                current.draftGeneration != expectedDraftGeneration
+                current.draftGeneration != expectedDraftGeneration ||
+                (continuationOf != null && continuationOf != current.continuationRunId)
             ) return false
             if (state.compareAndSet(current, current.copy(
                     phase = ChatPhase.RUNNING,
                     activeRunSessionId = expectedSessionId,
+                    activeRunId = runId,
+                    activeDraftKey = current.newDraftKey.takeIf { expectedSessionId == null },
+                    errorSessionId = null,
                     error = null,
                     streaming = "",
                     streamingReasoning = "",
@@ -970,7 +888,7 @@ internal class ChatAgent(
         while (true) {
             val current = state.value
             if (current.phase != expected) return false
-            if (state.compareAndSet(current, current.copy(phase = next, error = null))) return true
+            if (state.compareAndSet(current, current.copy(phase = next))) return true
         }
     }
 
@@ -985,6 +903,7 @@ internal class ChatAgent(
             if (current.phase == ChatPhase.RUNNING) current.copy(
                 phase = ChatPhase.IDLE,
                 activeRunSessionId = null,
+                activeRunId = null, activeDraftKey = null,
                 approval = null,
                 streaming = "",
                 streamingReasoning = "",
@@ -1043,7 +962,7 @@ internal class ChatAgent(
                 "sessionId=${snapshot.sessionId ?: "none"} phase=${snapshot.phase.name}"
         }
         if (snapshot.phase != ChatPhase.CLOSED) state.update { current ->
-            if (current.phase == snapshot.phase) current.copy(error = uiText(
+            if (current.phase == snapshot.phase) current.copy(errorSessionId = current.sessionId, error = uiText(
                 Res.string.agent_runtime_cannot_accept_commands_value, snapshot.phase.name,
             )) else current
         }
@@ -1067,8 +986,6 @@ internal class ChatAgent(
     companion object {
         private const val AGENT_ID = "hanppie-agent"
 
-        /** Draft key for a conversation that has no stored session yet. */
-        private const val NEW_CHAT_DRAFT = "hanppie-new-chat-draft"
         internal val SYSTEM_PROMPT get() = """
             你是憨皮，RoboMaster 系列机器人的智能助手。连续对话，理解上下文。
             当前设备型号只能来自可靠的设备信息；不得根据已验证机型推断连接目标的型号，也不得声称未经验证的型号已经受支持。
@@ -1079,32 +996,4 @@ internal class ChatAgent(
             取消对话不能证明机内动作停止。工具失败后不得自动重试有副作用的操作。
         """.trimIndent()
     }
-}
-
-private fun Message.reasoningText(): String = parts.filterIsInstance<MessagePart.Reasoning>()
-    .map { it.content.joinToString("").ifEmpty { it.summary.orEmpty().joinToString("") } }
-    .joinToString("")
-
-/** Complete frames replace their deltas; opaque encrypted payloads are never display text. */
-private class ReasoningStream {
-    private val parts = linkedMapOf<String, Pair<String, String>>()
-
-    fun accept(frame: StreamFrame): String {
-        when (frame) {
-            is StreamFrame.ReasoningDelta -> {
-                val key = frame.index?.let { "index:$it" } ?: frame.id ?: "default"
-                val previous = parts[key] ?: ("" to "")
-                parts[key] = (previous.first + frame.text.orEmpty()) to (previous.second + frame.summary.orEmpty())
-            }
-            is StreamFrame.ReasoningComplete -> {
-                val key = frame.index?.let { "index:$it" } ?: frame.id ?: "default"
-                parts[key] = frame.content.joinToString("") to frame.summary.orEmpty().joinToString("")
-            }
-            else -> Unit
-        }
-        return parts.values.map { (text, summary) -> text.ifEmpty { summary } }
-            .joinToString("")
-    }
-
-    fun clear() = parts.clear()
 }

@@ -4,6 +4,7 @@ import ai.koog.prompt.llm.LLMCapability
 import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.executor.clients.openai.base.models.ReasoningEffort
 import ai.koog.prompt.llm.LLModel
+import cn.elonzh.hanppie.resources.invalid_output_budget
 import cn.elonzh.hanppie.resources.Res
 import org.jetbrains.compose.resources.StringResource
 import cn.elonzh.hanppie.resources.enter_a_model_and_api_key
@@ -26,6 +27,7 @@ internal data class ModelSettings(
     val model: String = "qwen3.8-flash",
     val thinkingDepth: ThinkingDepth = ThinkingDepth.MODEL_DEFAULT,
     val apiKey: String = "",
+    val maxOutputTokens: Int? = null,
 ) {
     val llModel: LLModel get() = ModelCatalog.resolve(provider, model)
 
@@ -40,6 +42,7 @@ internal data class ModelSettings(
                 !url.trailingQuery
         } == true
         return when {
+            maxOutputTokens != null && maxOutputTokens <= 0 -> uiText(Res.string.invalid_output_budget)
             !validEndpoint -> uiText(Res.string.enter_an_https_api_endpoint)
             (requireModel && model.isBlank()) || apiKey.isBlank() -> uiText(Res.string.enter_a_model_and_api_key)
             else -> null
@@ -138,8 +141,9 @@ internal object ModelCatalog {
         model = models[provider]?.firstOrNull()?.id.orEmpty(),
     )
 
-    fun resolve(provider: ModelProviderPreset, id: String): LLModel = models[provider]
-        ?.firstOrNull { it.id == id }
+    fun knownModel(provider: ModelProviderPreset, id: String): LLModel? = models[provider]?.firstOrNull { it.id == id }
+
+    fun resolve(provider: ModelProviderPreset, id: String): LLModel = knownModel(provider, id)
         ?: LLModel(koogProvider(provider), id, textTools, null, null)
 
     private fun koogProvider(provider: ModelProviderPreset): LLMProvider = when (provider) {

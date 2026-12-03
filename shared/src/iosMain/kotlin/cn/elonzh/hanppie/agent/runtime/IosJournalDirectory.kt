@@ -10,7 +10,7 @@ import platform.posix.*
 internal class IosJournalDirectory(private val directory: String) : JournalDirectory {
     init { check(NSFileManager.defaultManager.createDirectoryAtPath(directory, true, null, null)) }
     override fun names(): List<String> = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, null)
-        ?.filterIsInstance<String>().orEmpty()
+        ?.filterIsInstance<String>() ?: error("Cannot enumerate session journals")
     override fun read(name: String): ByteArray? {
         val fd = open("$directory/$name", O_RDONLY)
         if (fd < 0) { if (errno == ENOENT) return null; error("Cannot read session journal: $errno") }

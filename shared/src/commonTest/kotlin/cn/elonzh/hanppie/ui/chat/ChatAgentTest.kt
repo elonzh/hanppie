@@ -226,7 +226,7 @@ class ChatAgentTest {
             agent.ready()
             agent.send("检查", config)
             withTimeout(5_000) { delivered.await() }
-            assertEquals("先检查 状态。\n再回答。", agent.state.value.streamingReasoning)
+            withTimeout(5000) { agent.state.first { it.streamingReasoning == "先检查 状态。\n再回答。" } }
             resume.complete(Unit)
             val completed = agent.finished()
             assertEquals("先检查 状态。\n再回答。", completed.lines.single { it.role == ChatRole.REASONING }.text)
@@ -343,16 +343,16 @@ class ChatAgentTest {
         }
     }
 
-    @Test fun fullContextRejectsTheNextMessageWithoutCallingTheModelAgain(): Unit = runBlocking {
+    @Test fun unknownContextLetsTheProviderDecideTheLimit(): Unit = runBlocking {
         val fake = Fake { text("A".repeat(192000)) }
         val small = config.copy(model = "offline-unknown-context")
         agent({ "未连接" }, { error("No robot") }, { error("No robot") }, fake).use { agent ->
             agent.ready()
             assertTrue(agent.send("first", small))
             assertNull(agent.finished().error)
-            assertFalse(agent.send("next", small))
-            assertEquals(Res.string.context_full_start_a_new_chat, agent.state.value.error?.resource)
-            assertEquals(1, fake.prompts.size)
+            assertTrue(agent.send("next", small))
+            assertNull(agent.finished().error)
+            assertEquals(2, fake.prompts.size)
         }
     }
 
@@ -406,7 +406,9 @@ class ChatAgentTest {
             agent.send("打印 test", config)
             withTimeout(5000) { agent.state.first { it.approval != null || !it.running } }
             assertNull(agent.state.value.error)
-            assertEquals("# 测试脚本\n$source", agent.state.value.approval?.preview); assertEquals(0, executions)
+            assertEquals(source, agent.state.value.approval?.preview)
+            assertEquals("测试脚本", agent.state.value.approval?.scriptInfo?.name)
+            assertEquals(0, executions)
             agent.approve(true); agent.finished()
             assertEquals(1, executions)
             assertEquals(1, requests)
@@ -451,16 +453,18 @@ class ChatAgentTest {
             agent.ready()
             agent.send("执行音乐脚本", config)
             withTimeout(5_000) { agent.state.first { it.approval != null || !it.running } }
-            val preview = assertNotNull(agent.state.value.approval).preview
-            assertContains(preview, "音乐脚本")
-            assertContains(preview, "audio[0]: 音乐 (20 ms)")
-            assertContains(preview, original.source)
+            val approval = assertNotNull(agent.state.value.approval)
+            assertEquals(original.source, approval.preview)
+            assertEquals(ScriptPreviewInfo("音乐脚本", listOf(ScriptPreviewInfo.Audio(0, "音乐", 20))), approval.scriptInfo)
             assertNull(executed)
             saved = saved.copy(source = "def start(): pass", audioClips = emptyList())
             packets[2] = 99 // Even mutable repository buffers cannot alter the approved payload.
             agent.approve(true)
             assertNull(agent.finished().error)
             assertEquals(1, loads)
+            val shown = agent.state.value.lines.single { it.role == ChatRole.SCRIPT }
+            assertEquals(original.source, shown.text)
+            assertEquals(approval.scriptInfo, shown.scriptInfo)
             val uploaded = assertNotNull(executed)
             assertEquals(original.id, uploaded.id)
             assertEquals(original.source, uploaded.source)
@@ -973,7 +977,7 @@ class ChatAgentTest {
             agent.updateDraft("第一个会话的草稿")
             assertEquals("第一个会话的草稿", agent.state.value.draft)
 
-            agent.send("第一条消息", config)
+            agent.send("第一个会话的草稿", config)
             agent.finished()
             val first = requireNotNull(agent.state.value.sessionId)
             assertEquals("", agent.state.value.draft, "a sent draft is cleared")
@@ -987,5 +991,187 @@ class ChatAgentTest {
             withTimeout(5_000) { agent.state.first { it.sessionId == first } }
             assertEquals("第一个会话的新草稿", agent.state.value.draft)
         }
+    }
+
+    @Test fun firstSendMigratesOnlyItsOwnDraftGeneration() = runBlocking {
+        for (switchToNew in listOf(false, true)) {
+            val storage = TestSessionHistory()
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val delayed = object : SessionHistory by storage {
+                override suspend fun create(title: String): AgentSession {
+                    entered.complete(Unit)
+                    release.await()
+                    return storage.create(title)
+                }
+            }
+            val fake = Fake { text("ok") }
+            ChatAgent(ToolRegistry {}, { error("offline") }, delayed, fake).use { chat ->
+                chat.ready()
+                chat.updateDraft("first")
+                assertTrue(chat.send("first", config))
+                withTimeout(5000) { entered.await() }
+                chat.updateDraft("follow-up")
+                if (switchToNew) {
+                    val generation = chat.state.value.draftGeneration
+                    assertTrue(chat.newSession())
+                    withTimeout(5000) { chat.state.first { it.draftGeneration > generation } }
+                    chat.updateDraft("separate draft")
+                }
+                release.complete(Unit)
+                val settled = chat.finished()
+                if (switchToNew) {
+                    assertNull(settled.sessionId)
+                    assertEquals("separate draft", settled.draft)
+                    assertTrue(chat.openSession(storage.list().single().id))
+                }
+                assertEquals("follow-up", chat.ready().draft)
+            }
+        }
+    }
+
+    @Test fun interruptedToolIdsAndVisibleCardsBelongToTheirOwnRun() = runBlocking {
+        val history = TestSessionHistory()
+        val entered = CompletableDeferred<Unit>()
+        var runs = 0
+        val fake = Fake { call("stop_lab", id = "reused-id") }
+        agent({ "offline" }, { error("unused") }, {
+            if (++runs == 2) { entered.complete(Unit); awaitCancellation() }
+            "test result"
+        }, fake, history).use { chat ->
+            chat.ready()
+            chat.send("one", config)
+            assertNull(chat.finished().error)
+            chat.send("two", config)
+            withTimeout(5000) { entered.await() }
+            chat.cancelAndJoin()
+            val id = chat.state.value.sessionId!!
+            for (iteration in 0..1) {
+                val lines = chat.state.value.lines.filter { it.role == ChatRole.TOOL }
+                assertEquals(2, lines.size)
+                assertEquals(2, lines.map { it.runId }.distinct().size)
+                assertEquals(2, lines.map { it.id }.distinct().size)
+                assertFalse(lines.first().toolResult!!.isError)
+                assertEquals("stop_lab", toolNameFromUnknownNotice(lines.last().toolResult!!.output))
+                assertFalse(lines.last().canceled)
+                assertTrue(chat.openSession(id))
+                chat.ready()
+            }
+        }
+    }
+
+    @Test fun historyPagingPreservesIdsSourceWhitespaceAndCompleteModelContext() = runBlocking {
+        val history = TestSessionHistory()
+        val id = history.create("old").id
+        val execution = ai.koog.agents.core.agent.execution.AgentExecutionInfo(null, "test")
+        repeat(275) { i ->
+            val original = when (i) {
+                0 -> "    original  \n"
+                1 -> RUN_INTERRUPTED_NOTICE
+                else -> "line $i"
+            }
+            val message = prompt("seed") { user(original) }.messages.single()
+            history.append(id, MessageEvent("event-$i", "r", i.toLong(), execution, message))
+        }
+        val fake = Fake { text("    result  \n") }
+        ChatAgent(ToolRegistry {}, { error("offline") }, history, fake).use { chat ->
+            val small = chat.ready()
+            assertTrue(small.hasOlderMessages)
+            assertTrue(chat.loadOlderMessages())
+            val full = chat.ready()
+            assertFalse(full.hasOlderMessages)
+            assertEquals("    original  \n", full.lines.first().text)
+            assertEquals(RUN_INTERRUPTED_NOTICE, full.lines[1].text)
+            assertNull(full.lines[1].uiText)
+            assertEquals(small.lines.map { it.id }, full.lines.takeLast(250).map { it.id })
+            assertTrue(chat.send("send", config))
+            val live = chat.finished()
+            assertEquals("    result  \n", live.lines.last().text)
+            assertTrue(fake.prompts.single().messages.any { it.textContent() == "    original  \n" })
+            chat.openSession(id)
+            assertEquals(live.lines.last(), chat.ready().lines.last())
+        }
+    }
+
+    @Test fun knownContextAccountsForSystemSkillsAndRequestedOutputBeforeCreatingSession() = runBlocking {
+        val history = TestSessionHistory()
+        val fake = Fake { text("unexpected") }
+        ChatAgent(ToolRegistry {}, { error("offline") }, history, fake, skillsPrompt = { "S".repeat(6000) }).use { chat ->
+            chat.ready()
+            chat.updateDraft("retained")
+            assertTrue(chat.send("retained", config.copy(maxOutputTokens = 999_000)))
+            assertEquals(Res.string.context_full_start_a_new_chat, chat.finished().error?.resource)
+            assertTrue(fake.prompts.isEmpty())
+            assertTrue(history.list().isEmpty())
+            assertEquals("retained", chat.state.value.draft)
+        }
+    }
+
+    @Test fun backgroundFinishCannotOverwriteOrDuplicateAnOpeningSession() = runBlocking {
+        val history = TestSessionHistory()
+        val a = history.create("A").id
+        val b = history.create("B").id
+        val reading = CompletableDeferred<Unit>()
+        val finishRead = CompletableDeferred<Unit>()
+        val request = CompletableDeferred<Unit>()
+        val finishRequest = CompletableDeferred<Unit>()
+        var block = false
+        val store = object : SessionHistory by history {
+            override suspend fun recentRecords(sessionId: String, limit: Int): List<SessionMessage> {
+                val snapshot = history.recentRecords(sessionId, limit)
+                if (block && sessionId == a) { reading.complete(Unit); finishRead.await() }
+                return snapshot
+            }
+        }
+        val fake = Fake {
+            request.complete(Unit); finishRequest.await()
+            listOf(StreamFrame.TextDelta("partial"), StreamFrame.End("length"))
+        }
+        ChatAgent(ToolRegistry {}, { error("offline") }, store, fake).use { chat ->
+            chat.ready(); chat.openSession(a); chat.ready()
+            chat.send("hi", config)
+            withTimeout(5000) { request.await() }
+            chat.openSession(b)
+            withTimeout(5000) { chat.state.first { it.sessionId == b } }
+            block = true
+            chat.openSession(a)
+            withTimeout(5000) { reading.await() }
+            finishRequest.complete(Unit)
+            finishRead.complete(Unit)
+            val settled = chat.finished()
+            assertEquals(a, settled.errorSessionId)
+            assertEquals(listOf("partial"), settled.lines.filter { it.role == ChatRole.ASSISTANT }.map { it.text })
+            assertEquals(settled.lines.size, settled.lines.distinctBy { it.id }.size)
+        }
+    }
+
+    @Test fun partialAnswerStaysVisibleWhenTheFinalWriteFails() = runBlocking {
+        val history = object : SessionHistory by TestSessionHistory() {
+            override suspend fun append(sessionId: String, event: SessionEvent): SessionEvent {
+                if (event is AgentExecutionFailedEvent) error("disk full")
+                return event
+            }
+        }
+        val fake = Fake { listOf(StreamFrame.TextDelta("retained"), StreamFrame.End("length")) }
+        ChatAgent(ToolRegistry {}, { error("offline") }, history, fake).use { chat ->
+            chat.ready()
+            assertTrue(chat.send("request", config))
+            val result = chat.finished()
+            assertEquals(Res.string.conversation_history_operation_failed, result.error?.resource)
+            assertEquals("retained", result.lines.single { it.role == ChatRole.ASSISTANT }.text)
+            assertNull(result.continuationRunId)
+        }
+    }
+
+    @Test fun largeImmediateStreamPublishesBatchedSnapshotsAndKeepsEveryCharacter() = runBlocking {
+        val reply = ModelReply()
+        var updates = 0
+        val frames = flow {
+            repeat(20_000) { emit(StreamFrame.TextDelta("x")) }
+            emit(StreamFrame.End("stop"))
+        }
+        reply.read(frames, 10_000) { _, _ -> updates++ }
+        assertEquals("x".repeat(20_000), reply.finish(emptySet()).textContent())
+        assertTrue(updates in 1..1000)
     }
 }

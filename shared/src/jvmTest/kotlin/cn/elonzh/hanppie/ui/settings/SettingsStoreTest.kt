@@ -3,6 +3,7 @@ package cn.elonzh.hanppie.ui.settings
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import cn.elonzh.hanppie.resources.invalid_output_budget
 import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.ui.app.testConsoleModel
 import cn.elonzh.hanppie.ui.robot.remote.RemoteLedState
@@ -77,6 +78,14 @@ class SettingsStoreTest {
         assertEquals(RemoteLedState.STANDBY, remoteLedState(enabled = false, recording = false, talking = false))
     }
 
+    @Test fun olderModelSettingsDecodeWithServerDefaults() {
+        val old = kotlinx.serialization.json.Json.decodeFromString<ModelSettings>("""{"model":"existing-model","apiKey":"fixture"}""")
+        assertNull(old.maxOutputTokens)
+        assertEquals("existing-model", old.model)
+        assertEquals(cn.elonzh.hanppie.resources.Res.string.invalid_output_budget,
+            old.copy(maxOutputTokens = 0).validationError()?.resource)
+    }
+
     @Test fun dataStorePersistsSettingsIncludingApiKeyAndUiPreferences() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("hanppie-settings-")
         val file = directory.resolve("settings.preferences_pb").toFile()
@@ -84,7 +93,7 @@ class SettingsStoreTest {
         val dataStore = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
         val store = DataStoreSettingsStore(dataStore)
         try {
-            val expected = SavedSettings(ModelSettings(endpoint = "https://example.test/v1", model = "test", apiKey = "secret-value"))
+            val expected = SavedSettings(ModelSettings(endpoint = "https://example.test/v1", model = "test", apiKey = "secret-value", maxOutputTokens = 7135))
             store.save(expected)
             store.saveLanguage("en")
             store.saveAppearance(AppearanceSettings(NightMode.DARK))

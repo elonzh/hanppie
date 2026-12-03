@@ -31,14 +31,16 @@ JSONL 是耐久事实来源，SQLite 是可删除、可重建的读模型。UI �
 | `sessionId` | 可重新打开、继续工作的 Session |
 | `runId` | 一次 Koog agent run，在事件、日志与投影中关联 |
 | `eventId` | 耐久事件 ID，用于幂等与追加游标 |
-| `toolCallId` | 沿用 Koog 工具调用 ID，审批、开始与结果使用同一值 |
-| 消息 ID | 沿用 Koog `Message.id`，持久化前保证稳定 |
+| `toolCallId` | 同一 run 内关联工具请求、审批、开始与结果，不跨 run 匹配 |
+| 消息 ID | 消息行沿用事件 ID 并附带部件位置或类别，重开后保持稳定 |
 
-事件顺序采用文件行顺序，追加通过 `expectedLastEventId` 校验，不另造序号或 hash 链。工具完成直接保存包含 `MessagePart.Tool.Result` 的完整消息。
+事件顺序采用文件行顺序，指定游标的追加通过 `expectedLastEventId` 校验，运行时持有写入权时在同一文件锁内读取并追加到实际末尾，不另造序号或 hash 链。工具完成直接保存包含 `MessagePart.Tool.Result` 的完整消息。
 
 ## 耐久记录
 
 接受用户消息与开始 run 在同一次提交中完成，提交成功后才能清空输入。消息完成、审批请求与决定、工具开始、run 完成/失败/取消均留下耐久事实。
+
+遇到非正常模型终态时，失败事件可携带原因及已接收的助手正文和推理。该消息不含未完成的工具调用。Room 读模型按会话与运行关联消息，旧投影在迁移后由日志补齐归属。
 
 SSE、token delta、keepalive 和 `StreamFrame` 只用于实时反馈，不进入事件日志。进程退出可以丢失尚未完成的流式片段，不能丢失已接受输入、审批或副作用开始事实。
 
@@ -64,14 +66,14 @@ sequenceDiagram
     participant E as Event Store
     participant P as Projector
     participant D as 查询库
-    R->>E: append(expectedLastEventId, event)
+    R->>E: appendAtTail(sessionId, event)
     E-->>R: durable commit
     R->>P: project(event)
     P->>D: 事务更新读模型与 checkpoint
     Note over R,D: 中途退出后由事件重建投影
 ```
 
-checkpoint 与事件不一致时重建对应 Session；删除查询库后仍可恢复列表、消息与终态。不能用破坏性数据库迁移冒充事件迁移，也不能跨脚本库和事件源制造伪原子性。
+同一日志在目录锁内核对上次已验证的字节前缀，顺序追加只解码新增事件，文件被替换或截短时重新校验。checkpoint 与事件不一致时重建对应 Session；删除查询库后仍可恢复列表、消息与终态。不能用破坏性数据库迁移冒充事件迁移，也不能跨脚本库和事件源制造伪原子性。
 
 ## 工具与运行
 
@@ -114,7 +116,7 @@ sequenceDiagram
 - 尚未开始副作用的模型请求可以重试；工具开始后不能一键重跑整个 run。
 - 取消 run 不表示机内脚本停止，停止由独立设备入口完成。停止尝试不能被存储故障阻断。
 
-审批跨重启继续、增量事件读取、历史分页和 graph checkpoint 是独立扩展，不改变上述契约。引入前应明确实际需求；checkpoint 不能代替跨 run 的 Session 历史。
+审批跨重启继续、增量事件读取和 graph checkpoint 是独立扩展，不改变上述契约。引入前应明确实际需求；checkpoint 不能代替跨 run 的 Session 历史。
 
 ## 模型服务边界
 

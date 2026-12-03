@@ -15,7 +15,8 @@ import kotlinx.coroutines.IO
         AgentRunProjection::class,
         SessionProjectionCheckpoint::class,
     ],
-    version = 1,
+    version = 2,
+    autoMigrations = [androidx.room3.AutoMigration(from = 1, to = 2)],
     exportSchema = true,
 )
 @ConstructedBy(AgentRuntimeDatabaseConstructor::class)

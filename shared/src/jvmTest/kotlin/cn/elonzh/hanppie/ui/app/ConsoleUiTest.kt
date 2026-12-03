@@ -643,7 +643,7 @@ class ConsoleUiTest {
             rule.runOnIdle {
                 val old = model.chat.state.value
                 model.chat.state.value = old.copy(lines = old.lines + ChatLine(ChatRole.ASSISTANT, old.streaming),
-                    streaming = "## 下一步\n\n等待指令。")
+                    streamSequence = old.streamSequence + 1, streaming = "## 下一步\n\n等待指令。")
             }
             rule.waitUntil(5000) { rule.onAllNodesWithText("下一步").fetchSemanticsNodes().size == 1 }
             rule.onAllNodesWithText("连接状态").assertCountEquals(1)
@@ -663,7 +663,7 @@ class ConsoleUiTest {
             rule.runOnIdle { model.chat.state.value = model.chat.state.value.copy(
                 phase = ChatPhase.RUNNING, lines = listOf(ChatLine(ChatRole.USER, "检查状态")),
                 streamingReasoning = "先检查连接。") }
-            rule.onNodeWithTag("chat-reasoning-toggle").assertIsDisplayed().assertHeightIsEqualTo(28.dp)
+            rule.onNodeWithTag("chat-reasoning-toggle").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
             rule.onNodeWithTag("chat-reasoning-body").assertDoesNotExist()
             snapshot("reasoning-collapsed-compact")
             rule.onNodeWithTag("chat-reasoning-toggle").performClick()

@@ -40,7 +40,7 @@ internal object ProviderErrorSanitizer {
      * Preserves CancellationException untouched.
      */
     fun wrapProviderThrowable(error: Throwable): Throwable {
-        if (error is CancellationException || error is SafeProviderException) return error
+        if (error is CancellationException || error is SafeProviderException || error is ContextLimitException) return error
         val httpError = findHttpClientException(error)
         if (httpError != null) {
             return SafeProviderException("ProviderHttpError", httpError.statusCode)
