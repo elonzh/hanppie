@@ -1,5 +1,6 @@
 package cn.elonzh.hanppie.robot.lab
 
+import cn.elonzh.hanppie.robot.protocol.Protocol
 import cn.elonzh.hanppie.robot.protocol.hex
 import cn.elonzh.hanppie.robot.protocol.hexBytes
 import cn.elonzh.hanppie.robot.protocol.u8
@@ -70,8 +71,13 @@ class LabControllerTest {
         assertFailsWith<IllegalStateException> { controller.upload("def start():\n    pass\n", "replacement") }
         controller.stop()
         assertFalse(channel.running)
-        assertEquals(0x55, channel.commands.takeLast(2).first().payload[0].toInt())
-        assertEquals(0x42, channel.commands.last().sender)
+        val stopTail = channel.commands.takeLast(3)
+        assertEquals(listOf(0xa3, 0xb3, 0xba), stopTail.map { it.id })
+        assertEquals(0x55, stopTail[0].payload[0].toInt())
+        assertEquals(Protocol.HOST_SCRATCH_SCRIPT, stopTail[1].sender)
+        assertEquals(Protocol.HOST_HDVT_UAV, stopTail[1].receiver)
+        assertContentEquals(Protocol.playSoundTaskStopPayload(0, 0x20), stopTail[1].payload)
+        assertEquals(0x42, stopTail[2].sender)
         controller.start()
         assertFalse(channel.commands.any { it.id == 0xab })
         controller.stop()
@@ -86,6 +92,7 @@ class LabControllerTest {
         assertTrue(channel.running)
         assertTrue(controller.complete(upload.runId))
         assertFalse(channel.running)
+        assertFalse(channel.commands.any { it.id == 0x1a || it.id == 0xb3 })
         controller.upload("def start():\n    pass\n", "next")
         Unit
     }
@@ -134,6 +141,17 @@ class LabControllerTest {
         val size = channel.commands.single { it.id == 0xa1 }.payload
         val declared = (0..3).fold(0) { value, index -> value or ((size[index + 4].toInt() and 255) shl (index * 8)) }
         assertEquals(uploaded.size, declared)
+        channel.storedAudio = mapOf(1 to labAudioDigest(clip.packets))
+        controller.start()
+        controller.stop()
+        val stopSounds = channel.commands.filter { it.id == Protocol.CMD_RM_PLAY_SOUND_TASK }
+        assertEquals(2, stopSounds.size)
+        assertEquals(Protocol.HOST_SCRATCH_SCRIPT, stopSounds[0].sender)
+        assertEquals(Protocol.HOST_HDVT_UAV, stopSounds[0].receiver)
+        assertContentEquals(Protocol.playSoundTaskStopPayload(Protocol.CUSTOM_AUDIO_BASE_ID + 1, 0x20), stopSounds[0].payload)
+        assertEquals(Protocol.HOST_SCRATCH_SCRIPT, stopSounds[1].sender)
+        assertEquals(Protocol.HOST_HDVT_UAV, stopSounds[1].receiver)
+        assertContentEquals(Protocol.playSoundTaskStopPayload(0, 0x21), stopSounds[1].payload)
     }
 
     @Test fun oversizedAudioIsRejectedBeforeAnyCommand() = runBlocking {

@@ -50,6 +50,7 @@ internal fun SettingsPage(
     onAlbum: (() -> Unit)? = null,
     onWifi: (() -> Unit)? = null,
     showRobotMaintenance: Boolean = false,
+    showModelSettings: Boolean = false,
     onAddressing: (() -> Unit)? = null,
     onCalibration: (() -> Unit)? = null,
     onFirmware: (() -> Unit)? = null,
@@ -57,6 +58,7 @@ internal fun SettingsPage(
     onExtensions: (() -> Unit)? = null,
     onGuide: (() -> Unit)? = null,
     onDiagnostics: (() -> Unit)? = null,
+    onCalibrateReticle: (() -> Unit)? = null,
     connectionState: ConsoleState? = null,
     onConnectionDetails: (() -> Unit)? = null,
     compactHeader: Boolean = false,
@@ -68,12 +70,24 @@ internal fun SettingsPage(
     val settingsMessage by model.settingsMessage.collectAsState()
     val appearance = LocalAppearance.current
     var capturing by remember { mutableStateOf<ControlAction?>(null) }
-    var selectedCategory by rememberSaveable(showRobotMaintenance) { mutableStateOf<SettingsCategory?>(if (showRobotMaintenance) SettingsCategory.ROBOT else null) }
-    LaunchedEffect(showRobotMaintenance) { if (showRobotMaintenance) selectedCategory = SettingsCategory.ROBOT }
+    var selectedCategory by rememberSaveable(showRobotMaintenance, showModelSettings) {
+        mutableStateOf<SettingsCategory?>(
+            when {
+                showRobotMaintenance -> SettingsCategory.ROBOT
+                showModelSettings -> SettingsCategory.MODEL
+                else -> null
+            },
+        )
+    }
+    LaunchedEffect(showRobotMaintenance, showModelSettings) {
+        if (showRobotMaintenance) selectedCategory = SettingsCategory.ROBOT
+        else if (showModelSettings) selectedCategory = SettingsCategory.MODEL
+    }
     var calibratingReticle by remember { mutableStateOf(false) }
-    var detail by rememberSaveable(showRobotMaintenance) { mutableStateOf<SettingsDetail?>(null) }
-    LaunchedEffect(showRobotMaintenance) {
+    var detail by rememberSaveable(showRobotMaintenance, showModelSettings) { mutableStateOf<SettingsDetail?>(null) }
+    LaunchedEffect(showRobotMaintenance, showModelSettings) {
         if (showRobotMaintenance) detail = SettingsDetail.HEALTH
+        else if (showModelSettings) detail = null
     }
     var confirmDefaults by remember { mutableStateOf(false) }
     val shortcutFocus = remember { FocusRequester() }
@@ -116,6 +130,7 @@ internal fun SettingsPage(
             if (conflict != null) shortcuts = shortcuts.bind(conflict, previous)
             model.controlSettings.value = control.copy(shortcuts = shortcuts)
             model.settingsMessage.value = null
+            model.saveSettings(silent = true)
             capturing = null
             true
         }.focusable()) {
@@ -141,7 +156,6 @@ internal fun SettingsPage(
             else -> tr(Res.string.settings)
         }
         val topBarBack = if (detail != null || (!wide && activeCategory != null)) backInSettings else null
-        val showSaveInTopBar = !wide && activeCategory?.canSave == true && detail == null
 
         Column(Modifier.fillMaxSize().padding(bottom = if (shortWindow) 4.dp else if (compactHeight) 8.dp else 16.dp)) {
             if (showSingleTopBar) {
@@ -153,12 +167,7 @@ internal fun SettingsPage(
                     backLabel = tr(Res.string.back),
                     backTag = "settings-back",
                     actions = {
-                        if (showSaveInTopBar) {
-                            SettingsSaveAction(
-                                enabled = !settingsBusy && !chat.running,
-                                onClick = model::saveSettings,
-                            )
-                        } else if (connectionState != null && onConnectionDetails != null && topBarBack == null) {
+                        if (connectionState != null && onConnectionDetails != null && topBarBack == null) {
                             ConnectionStatusChip(connectionState, onClick = onConnectionDetails)
                         }
                     },
@@ -229,12 +238,6 @@ internal fun SettingsPage(
                                     Modifier.weight(1f),
                                     style = HanppieTheme.typography.subPageTitleExpanded,
                                 )
-                                if (activeCategory.canSave) {
-                                    SettingsSaveAction(
-                                        enabled = !settingsBusy && !chat.running,
-                                        onClick = model::saveSettings,
-                                    )
-                                }
                             }
                         }
                         key(activeCategory, detail) {
@@ -248,7 +251,9 @@ internal fun SettingsPage(
                                         restoreDefaultsEnabled = !settingsBusy && !chat.running,
                                     )
                                     SettingsCategory.MODEL -> ModelSettingsContent(model)
-                                    SettingsCategory.DISPLAY -> DisplaySettingsContent(model) { calibratingReticle = true }
+                                    SettingsCategory.DISPLAY -> DisplaySettingsContent(model) {
+                                        if (onCalibrateReticle != null) onCalibrateReticle() else calibratingReticle = true
+                                    }
                                     SettingsCategory.MEDIA -> MediaSettingsContent(model, { detail = SettingsDetail.CAMERA }, { detail = SettingsDetail.AUDIO })
                                     SettingsCategory.ROBOT -> RobotMaintenanceContent(model, { detail = it }, onWifi, onAddressing, onCalibration, onFirmware, onArm, onExtensions)
                                     SettingsCategory.CONTROL -> ControlSettingsContent(model) { detail = SettingsDetail.MOTION }
@@ -272,46 +277,16 @@ private enum class SettingsCategory(
     val id: String,
     val title: org.jetbrains.compose.resources.StringResource,
     val glyph: WorkbenchGlyph,
-    val canSave: Boolean = false,
 ) {
     GENERAL("general", Res.string.general_settings, WorkbenchGlyph.SETTINGS),
-    MODEL("model", Res.string.model_service, WorkbenchGlyph.CHAT, canSave = true),
-    DISPLAY("display", Res.string.display_settings, WorkbenchGlyph.CROSSHAIR, canSave = true),
-    MEDIA("media", Res.string.audio_video, WorkbenchGlyph.VIDEO, canSave = true),
+    MODEL("model", Res.string.model_service, WorkbenchGlyph.CHAT),
+    DISPLAY("display", Res.string.display_settings, WorkbenchGlyph.CROSSHAIR),
+    MEDIA("media", Res.string.audio_video, WorkbenchGlyph.VIDEO),
     ROBOT("robot", Res.string.robot_maintenance, WorkbenchGlyph.ROBOT),
-    CONTROL("control", Res.string.control, WorkbenchGlyph.CROSSHAIR, canSave = true),
-    LIGHTS("lights", Res.string.remote_led_colors, WorkbenchGlyph.RECORD, canSave = true),
-    SHORTCUTS("shortcuts", Res.string.keyboard_shortcuts, WorkbenchGlyph.CODE, canSave = true),
+    CONTROL("control", Res.string.control, WorkbenchGlyph.CROSSHAIR),
+    LIGHTS("lights", Res.string.remote_led_colors, WorkbenchGlyph.RECORD),
+    SHORTCUTS("shortcuts", Res.string.keyboard_shortcuts, WorkbenchGlyph.CODE),
     ABOUT("about", Res.string.about, WorkbenchGlyph.INFO),
-}
-
-@Composable
-private fun SettingsSaveAction(enabled: Boolean, onClick: () -> Unit) {
-    val colors = MiuixTheme.colorScheme
-    val background = if (enabled) colors.primary else colors.disabledPrimaryButton
-    val content = if (enabled) colors.onPrimary else colors.disabledOnPrimaryButton
-    Box(
-        Modifier.heightIn(min = HanppieTheme.sizes.touchTarget)
-            .testTag("settings-save")
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier.height(HanppieTheme.sizes.toolbarVisual)
-                .clip(HanppieTheme.shapes.pill)
-                .background(background)
-                .padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                tr(Res.string.save_settings),
-                style = HanppieTheme.typography.bodySecondary,
-                fontWeight = FontWeight.Medium,
-                color = content,
-                maxLines = 1,
-            )
-        }
-    }
 }
 
 @Composable

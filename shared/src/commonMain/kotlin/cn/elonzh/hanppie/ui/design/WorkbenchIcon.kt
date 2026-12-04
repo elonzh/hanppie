@@ -36,6 +36,7 @@ import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.Circle
+import com.composables.icons.lucide.ClipboardPaste
 import com.composables.icons.lucide.CodeXml
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Crosshair
@@ -81,7 +82,7 @@ internal enum class WorkbenchGlyph {
     BACK, ADD, IMPORT, EXPORT, UPLOAD, DOWNLOAD, SAVE, EDIT, DELETE, STOP, ACTIVITY, CHEVRON_RIGHT, CHEVRON_DOWN, CHEVRON_UP,
     FILE, FILE_TEXT, FOLDER, REFRESH, MORE, OPEN, VIDEO, VIDEO_OFF, SPEAKER, MUTED, CAMERA, RECORD, RECORD_STOP,
     CROSSHAIR, SEARCH, CONNECT, WIFI, ROUTER, BATTERY, SIGNAL, SIGNAL_LOW, SIGNAL_MEDIUM, SIGNAL_UNKNOWN, PACKETS, MICROPHONE, SEND, ROBOT, CODE, CHAT, SETTINGS,
-    PLAY, PAUSE, GRIP_VERTICAL, INFO, COPY, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, GUIDE, WRAP_TEXT,
+    PLAY, PAUSE, GRIP_VERTICAL, INFO, COPY, PASTE, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, GUIDE, WRAP_TEXT,
     GYROSCOPE, TRACKING, VISION, CHALLENGE, MEDIA_LIBRARY, ROBOT_ARM, RECENTER_GIMBAL, CLOSE,
 }
 
@@ -144,6 +145,7 @@ internal val WorkbenchGlyph.icon: ImageVector get() = when (this) {
     WorkbenchGlyph.GRIP_VERTICAL -> Lucide.GripVertical
     WorkbenchGlyph.INFO -> Lucide.Info
     WorkbenchGlyph.COPY -> Lucide.Copy
+    WorkbenchGlyph.PASTE -> Lucide.ClipboardPaste
     WorkbenchGlyph.ARROW_LEFT -> Lucide.ArrowLeft
     WorkbenchGlyph.ARROW_RIGHT -> Lucide.ArrowRight
     WorkbenchGlyph.ARROW_UP -> Lucide.ArrowUp

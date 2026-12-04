@@ -101,7 +101,7 @@ internal interface ConsoleController : AutoCloseable {
     var videoDiscontinuitySink: (() -> Unit)?
     var audioSink: ((ByteArray) -> Unit)?
 
-    fun saveSettings()
+    fun saveSettings(silent: Boolean = false)
     fun loadModelCatalog()
     fun testModelSettings()
     fun restoreDefaultSettings()

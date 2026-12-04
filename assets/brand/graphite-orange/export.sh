@@ -6,6 +6,7 @@ project_dir=$(CDPATH= cd -- "$asset_dir/../../.." && pwd)
 source_dir="$asset_dir/source"
 compose_dir="$project_dir/shared/src/commonMain/composeResources/drawable"
 android_dir="$project_dir/androidApp/src/main/res"
+ios_icon="$project_dir/iosApp/Sources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 desktop_dir="$project_dir/desktopApp/src/main/resources/icons"
 
 command -v ffmpeg >/dev/null
@@ -14,8 +15,22 @@ command -v iconutil >/dev/null
 
 mkdir -p "$compose_dir" "$desktop_dir"
 
+# Rebuild master full-bleed square icon (1024x1024, #DF6B38) and macOS rounded-tile icon
+# from the single transparent companion artwork with balanced ~15% optical safe margins.
+ffmpeg -loglevel error -y \
+  -f lavfi -i "color=c=0xDF6B38:s=1024x1024" \
+  -i "$source_dir/hanppie-companion-master.png" \
+  -filter_complex "[1:v]scale=780:780:force_original_aspect_ratio=decrease:flags=lanczos[fg];[0:v][fg]overlay=(W-w)/2:(H-h)/2+8,format=rgb24" \
+  -frames:v 1 "$source_dir/app-icon-master.png"
+
+# macOS Big Sur+ tile: 824x824 rounded square (r=186) centered in 1024x1024 with real transparent alpha.
+ffmpeg -loglevel error -y \
+  -i "$source_dir/app-icon-master.png" \
+  -filter_complex "scale=824:824:flags=lanczos,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(gt(hypot(max(0,max(186-X,X-(W-1-186))),max(0,max(186-Y,Y-(H-1-186)))),186),0,if(gt(hypot(max(0,max(186-X,X-(W-1-186))),max(0,max(186-Y,Y-(H-1-186)))),184.5),255*(186-hypot(max(0,max(186-X,X-(W-1-186))),max(0,max(186-Y,Y-(H-1-186)))))/1.5,255))',pad=1024:1024:100:100:color=0x00000000" \
+  -frames:v 1 "$source_dir/app-icon-macos.png"
+
 ffmpeg -loglevel error -y -i "$source_dir/hanppie-companion-master.png" \
-  -vf "scale=512:512:force_original_aspect_ratio=decrease,format=rgba" \
+  -vf "scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba" \
   "$compose_dir/hanppie_companion.png"
 
 cp "$source_dir/hanppie-mark.svg" "$compose_dir/hanppie_mark.svg"
@@ -31,20 +46,28 @@ for density_and_size in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
     --out "$android_dir/mipmap-$density/ic_launcher.png" >/dev/null
 done
 
+# Android Adaptive Icon: 108dp canvas, 72dp visible viewport (66.7%), 66dp safe circle (61.1%).
+# Scaling companion artwork (89.7% active width) to 52% yields ~46.6% of 108dp (~70% of 72dp viewport).
 for density_and_size in mdpi:108 hdpi:162 xhdpi:216 xxhdpi:324 xxxhdpi:432; do
   density=${density_and_size%%:*}
   size=${density_and_size##*:}
-  content=$((size * 78 / 100))
+  content=$((size * 52 / 100))
+  y_offset=$((size / 108))
   mkdir -p "$android_dir/mipmap-$density"
   ffmpeg -loglevel error -y -i "$source_dir/hanppie-companion-master.png" \
-    -vf "scale=$content:$content:force_original_aspect_ratio=decrease,pad=$size:$size:($size-iw)/2:($size-ih)/2:color=0x00000000,format=rgba" \
+    -vf "scale=$content:$content:force_original_aspect_ratio=decrease:flags=lanczos,pad=$size:$size:($size-iw)/2:($size-ih)/2+$y_offset:color=0x00000000,format=rgba" \
     "$android_dir/mipmap-$density/ic_launcher_foreground.png"
 done
+
+if [ -d "$(dirname -- "$ios_icon")" ]; then
+  cp "$source_dir/app-icon-master.png" "$ios_icon"
+fi
 
 sips -s format png -z 512 512 "$source_dir/app-icon-macos.png" \
   --out "$desktop_dir/hanppie.png" >/dev/null
 
-cp "$desktop_dir/hanppie.png" "$compose_dir/hanppie_app_icon.png"
+sips -s format png -z 512 512 "$source_dir/app-icon-master.png" \
+  --out "$compose_dir/hanppie_app_icon.png" >/dev/null
 
 temporary_dir=$(mktemp -d "${TMPDIR:-/tmp}/hanppie-assets.XXXXXX")
 iconset_dir="$temporary_dir/Hanppie.iconset"

@@ -192,7 +192,6 @@ class ConsoleUiTest {
             rule.onNodeWithContentDescription("Gimbal joystick").assertIsDisplayed()
             rule.onNodeWithContentDescription("Enable remote control").assertDoesNotExist()
             rule.onNodeWithContentDescription("Switch ammo").assertIsDisplayed()
-            rule.onNodeWithContentDescription("Stop video").assertIsDisplayed()
             rule.onNodeWithContentDescription("Take photo").assertIsDisplayed()
             rule.onNodeWithContentDescription("Start recording").assertIsDisplayed()
             rule.onNodeWithContentDescription("Gear 3").assertIsDisplayed()
@@ -261,7 +260,7 @@ class ConsoleUiTest {
             assertTrue(rule.onNodeWithTag("remote-gear-bar").fetchSemanticsNode().boundsInRoot.width <= 164f)
             rule.runOnIdle { model.remoteEnabled.value = true }
             rule.onNodeWithContentDescription("切换弹药").assertIsDisplayed().performClick()
-            val media = rule.onNodeWithContentDescription("关闭视频").assertIsDisplayed()
+            val media = rule.onNodeWithTag("remote-media-hud").assertIsDisplayed()
                 .fetchSemanticsNode().boundsInRoot
             val telemetry = rule.onNodeWithTag("remote-telemetry").fetchSemanticsNode().boundsInRoot
             assertTrue(telemetry.right <= media.left)
@@ -325,9 +324,14 @@ class ConsoleUiTest {
                 Box(Modifier.requiredSize(393.dp, 740.dp)) { Console(model, mutableStateOf(EditorDocument())) }
             } }
             rule.onNodeWithContentDescription("对话").performClick()
+            rule.onNodeWithTag("chat-session-index").assertIsDisplayed()
+            rule.onNodeWithTag("bottom-navigation").assertIsDisplayed()
+            rule.onNodeWithTag("new-conversation").performClick()
             rule.onNodeWithTag("chat-input").assertIsDisplayed()
+            rule.onNodeWithTag("bottom-navigation").assertDoesNotExist()
             rule.onNodeWithContentDescription("发送").assertIsNotEnabled()
             snapshot("phone-chat")
+            rule.onNodeWithTag("chat-back").performClick()
             rule.onNodeWithContentDescription("设置").performClick()
             openSettingsCategory("model")
             rule.onNodeWithText("API Key").performScrollTo().assertIsDisplayed()
@@ -993,7 +997,7 @@ log_ctrl.print_msg("Beck: Because it's Friday night!")"""
             rule.onAllNodesWithText("已发送", substring = false).assertCountEquals(2)
             rule.onNodeWithText("未上传、未启动。").assertIsDisplayed()
             rule.onNodeWithText("已取消删除，脚本库未变。").assertIsDisplayed()
-            rule.onNodeWithText("停止命令已发送；未获得机内停止确认。").assertIsDisplayed()
+            rule.onNodeWithText("已发送停止请求").assertIsDisplayed()
             rule.onNodeWithText("STOP_COMMAND_SENT", substring = false).assertDoesNotExist()
             rule.onNodeWithText(rawFailure, substring = false).assertIsDisplayed()
 
@@ -1543,12 +1547,38 @@ log_ctrl.print_msg("Beck: Because it's Friday night!")"""
             rule.onNodeWithTag("script-run-banner").assertIsDisplayed()
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             rule.onNode(
-                hasText("停止命令已发送；未获得机内停止确认。") and
+                hasText("已发送停止请求") and
                     hasAnyAncestor(hasTestTag("script-run-banner")),
                 useUnmergedTree = true,
             ).assertIsDisplayed()
             rule.onNodeWithTag("script-banner-stop").assertDoesNotExist()
+            rule.onNodeWithTag("script-banner-dismiss").assertIsDisplayed()
             snapshot("phone-agent-stop-unconfirmed-banner")
+            // Tapping close immediately dismisses an unconfirmed-stop banner without switching tabs.
+            rule.onNodeWithTag("script-banner-dismiss").performClick()
+            rule.onNodeWithTag("script-run-banner").assertDoesNotExist()
+            rule.onNodeWithTag("script-library").assertDoesNotExist()
+            // Re-entering STOP_UNCONFIRMED for a new stop shows the banner again, and onboard idle
+            // confirmation (0xa5 status=0) transitions to IDLE ("脚本已停止") and clears the banner.
+            rule.runOnIdle {
+                model.state.value = model.state.value.copy(
+                    scriptRunId = "run-2",
+                    scriptRunPhase = ScriptRunPhase.STOP_UNCONFIRMED,
+                    scriptMessage = uiText(Res.string.stop_command_sent_robot_stop_is_unconfirmed),
+                )
+            }
+            rule.waitUntil(timeoutMillis = 2_000) {
+                rule.onAllNodesWithTag("script-run-banner").fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithTag("script-run-banner").assertIsDisplayed()
+            val idlePayload = byteArrayOf(0) + "0".repeat(32).encodeToByteArray() + ByteArray(26) { 0 }
+            model.receive(DussFrame(20, 9, 2, 4, 0, 0x3f, 0xa5, idlePayload, true))
+            rule.waitUntil(timeoutMillis = 2_000) {
+                rule.onAllNodesWithTag("script-run-banner").fetchSemanticsNodes().isEmpty()
+            }
+            assertEquals(ScriptRunPhase.IDLE, model.state.value.scriptRunPhase)
+            assertEquals("脚本已停止", model.state.value.scriptStatus)
+            rule.onNodeWithTag("script-run-banner").assertDoesNotExist()
         } finally { model.close() }
     }
 

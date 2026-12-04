@@ -70,7 +70,7 @@ class MotionSettingsUiTest {
                 capture("input-top")
                 onNodeWithTag("input-axis-PITCH").performScrollTo().assertIsDisplayed()
                 capture("input-bottom")
-                onNodeWithTag("settings-save").performClick()
+                onNodeWithTag("settings-save").assertDoesNotExist()
                 waitUntil(timeoutMillis = 5_000) { !model.settingsBusy.value }
                 assertEquals(0, peer.writes, "Saving terminal preferences must not write robot settings")
 

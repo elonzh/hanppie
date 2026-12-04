@@ -257,7 +257,8 @@
     <string name="script_start_state_unknown">启动发送中断，机内状态未知</string>
     <string name="script_start_confirmation_timed_out">未收到机内 STARTED 回报，运行状态未知；请检查或停止脚本后再重试</string>
     <string name="stopping_script">正在停止…</string>
-    <string name="stop_command_sent_robot_stop_is_unconfirmed">停止命令已发送；未获得机内停止确认。</string>
+    <string name="stop_command_sent_robot_stop_is_unconfirmed">已发送停止请求</string>
+    <string name="script_stopped">脚本已停止</string>
     <string name="script_stop_state_unknown">停止发送失败，机内状态未知</string>
     <string name="completed_marker_received_but_cleanup_failed">脚本已报告结束，但 Lab 运行收尾失败</string>
     <string name="script_run_id_value">运行标识：%1$s</string>
@@ -1694,6 +1695,9 @@
     <string name="editor_wrap_lines">自动换行</string>
     <string name="script_console_expand">展开运行日志</string>
     <string name="script_console_collapse">收起运行日志</string>
+    <string name="script_code_expand">展开代码</string>
+    <string name="script_code_collapse">收起代码</string>
+    <string name="script_code_lines_value">%1$d 行</string>
     <string name="restore_defaults_summary">还原语言、外观及全部应用配置</string>
     <string name="cockpit_waiting_video">正在等待实时画面…</string>
     <string name="cockpit_video_timeout">未能收到实时画面，请检查连接后重试。</string>
@@ -1717,4 +1721,8 @@
     <string name="chat_open_error_conversation">打开来源对话</string>
     <string name="chat_preview_audio">音频 %1$s · %2$s · %3$s 毫秒</string>
     <string name="chat_configure_to_continue">设置模型后继续</string>
+    <string name="paste">粘贴</string>
+    <string name="chat_api_key_required_title">需要配置模型服务</string>
+    <string name="chat_api_key_required_summary">发送消息前，请先在「设置 → 模型服务」中填写 API Key。当前输入内容已为你保留。</string>
+    <string name="chat_open_model_settings">前往配置</string>
 </resources>

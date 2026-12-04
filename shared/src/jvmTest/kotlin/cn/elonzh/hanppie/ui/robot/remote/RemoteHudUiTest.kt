@@ -63,6 +63,17 @@ class RemoteHudUiTest {
                 assertEquals(initialGap, heading.left - signal.right)
                 assertEquals(width, telemetry.fetchSemanticsNode().boundsInRoot.width)
             }
+            for ((battery, yaw) in listOf(null to null, 5 to 0.0, 42 to -9.0, 100 to 180.0, 99 to -359.0)) {
+                rule.runOnIdle {
+                    model.state.value = model.state.value.copy(
+                        connected = battery != null,
+                        battery = battery,
+                        gimbal = yaw?.let { cn.elonzh.hanppie.robot.telemetry.GimbalTelemetry(0.0, 0.0, it, 0.0, 0) },
+                    )
+                }
+                rule.waitForIdle()
+                assertEquals(width, telemetry.fetchSemanticsNode().boundsInRoot.width)
+            }
         } finally { model.close() }
     }
 

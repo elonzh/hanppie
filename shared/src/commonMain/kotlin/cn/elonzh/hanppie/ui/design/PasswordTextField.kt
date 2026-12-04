@@ -30,6 +30,7 @@ internal fun PasswordTextField(
     enabled: Boolean = true,
     masked: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+    trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     val state = remember { TextFieldState(value) }
     val currentValue by rememberUpdatedState(value)
@@ -49,5 +50,6 @@ internal fun PasswordTextField(
         keyboardOptions = keyboardOptions,
         lineLimits = TextFieldLineLimits.SingleLine,
         outputTransformation = if (masked) PasswordMaskTransformation else null,
+        trailingIcon = trailingIcon,
     )
 }

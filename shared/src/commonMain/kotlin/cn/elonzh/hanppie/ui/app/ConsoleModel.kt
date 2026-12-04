@@ -20,6 +20,7 @@ import cn.elonzh.hanppie.agent.tools.ReadSkillTool
 import cn.elonzh.hanppie.agent.tools.RobotStatusTool
 import cn.elonzh.hanppie.agent.tools.SaveLabScriptTool
 import cn.elonzh.hanppie.agent.tools.StopLabTool
+import cn.elonzh.hanppie.resources.script_stopped
 import cn.elonzh.hanppie.resources.robot_power_task_active
 import cn.elonzh.hanppie.resources.challenge_not_ready
 import cn.elonzh.hanppie.resources.tracking_rejected
@@ -282,13 +283,18 @@ internal class ConsoleModel(
                 .distinctUntilChanged().filter { it }.collect { robotAlbum.invalidateStorage() }
         }
     }
-    override fun saveSettings() {
-        settings.save()
-        robotAudio.invalidate()
-        val current = session.load()
-        if (current != null && current.connected) {
-            scope.launch {
-                runCatching { current.setSpeakerVolume(mediaSettings.value.speakerVolume) }
+    private var lastSyncedSpeakerVolume: Int? = null
+    override fun saveSettings(silent: Boolean) {
+        settings.save(showToast = !silent)
+        val volume = mediaSettings.value.speakerVolume
+        if (!silent || lastSyncedSpeakerVolume != volume) {
+            lastSyncedSpeakerVolume = volume
+            robotAudio.invalidate()
+            val current = session.load()
+            if (current != null && current.connected) {
+                scope.launch {
+                    runCatching { current.setSpeakerVolume(volume) }
+                }
             }
         }
     }
@@ -1793,6 +1799,8 @@ internal class ConsoleModel(
             snapshot.scriptRunPhase.mayBeExecuting
         val isCompletedTransition = runId != null && scriptStatus != null && scriptStatus.isIdle &&
             snapshot.scriptRunPhase == ScriptRunPhase.RUNNING
+        val isStopConfirmedTransition = scriptStatus != null && scriptStatus.isIdle &&
+            snapshot.scriptRunPhase == ScriptRunPhase.STOP_UNCONFIRMED
 
         val newMessages = buildList {
             if (message != null) add(message.text)
@@ -1806,8 +1814,12 @@ internal class ConsoleModel(
             if (isCompletedTransition) {
                 add(tr(Res.string.script_trace_completed))
             }
+            if (isStopConfirmedTransition) {
+                add(tr(Res.string.script_stopped))
+            }
         }
 
+        val nowMillis = clock.now().toEpochMilliseconds()
         state.update { old -> old.copy(
             packets = old.packets + 1,
             labMessagePackets = old.labMessagePackets + if (labMessageFrame) 1 else 0,
@@ -1816,14 +1828,24 @@ internal class ConsoleModel(
             battery = if (motion == null) old.battery else motion.batteryPercent,
             signalQuality = signalQuality ?: old.signalQuality,
             chassisAttitude = chassisAttitude ?: old.chassisAttitude,
-            chassisReceivedAtMillis = if (chassisAttitude != null) clock.now().toEpochMilliseconds() else old.chassisReceivedAtMillis,
+            chassisReceivedAtMillis = if (chassisAttitude != null) nowMillis else old.chassisReceivedAtMillis,
             wheels = wheels ?: old.wheels,
-            wheelsReceivedAtMillis = if (wheels != null) clock.now().toEpochMilliseconds() else old.wheelsReceivedAtMillis,
+            wheelsReceivedAtMillis = if (wheels != null) nowMillis else old.wheelsReceivedAtMillis,
             gimbal = gimbal ?: old.gimbal,
-            gimbalReceivedAtMillis = if (gimbal != null) clock.now().toEpochMilliseconds() else old.gimbalReceivedAtMillis,
+            gimbalReceivedAtMillis = if (gimbal != null) nowMillis else old.gimbalReceivedAtMillis,
             scriptMessages = if (newMessages.isEmpty()) old.scriptMessages else (old.scriptMessages + newMessages).takeLast(200),
-            scriptRunPhase = if (isRunningTransition) ScriptRunPhase.RUNNING else old.scriptRunPhase,
-            scriptMessage = if (isRunningTransition) uiText(Res.string.script_running) else old.scriptMessage,
+            scriptRunId = if (isStopConfirmedTransition) null else old.scriptRunId,
+            scriptRunPhase = when {
+                isRunningTransition -> ScriptRunPhase.RUNNING
+                isStopConfirmedTransition -> ScriptRunPhase.IDLE
+                else -> old.scriptRunPhase
+            },
+            scriptMessage = when {
+                isRunningTransition -> uiText(Res.string.script_running)
+                isStopConfirmedTransition -> uiText(Res.string.script_stopped)
+                else -> old.scriptMessage
+            },
+            scriptFinishedAtEpochMillis = if (isStopConfirmedTransition) nowMillis else old.scriptFinishedAtEpochMillis,
             values = values ?: old.values,
         ) }
 

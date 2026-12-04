@@ -55,9 +55,9 @@ internal class SettingsController(
         enqueue(Command.Load)
     }
 
-    fun save() {
+    fun save(showToast: Boolean = true) {
         val snapshot = SavedSettings(model.value, control.value, media.value, display.value)
-        enqueue(Command.Save(snapshot, Res.string.settings_saved))
+        enqueue(Command.Save(snapshot, if (showToast) Res.string.settings_saved else null, silentValidation = !showToast))
     }
 
     fun restoreDefaults() {
@@ -85,20 +85,23 @@ internal class SettingsController(
                 settingsLogger.error(error) { "Could not load settings" }
                 message.value = uiText(Res.string.settings_load_failed)
             }
-            is Command.Save -> persist(command.settings, command.success)
+            is Command.Save -> persist(command.settings, command.success, command.silentValidation)
             is Command.Restore -> {
                 apply(command.runtime)
-                persist(command.persisted, Res.string.default_settings_restored)
+                persist(command.persisted, Res.string.default_settings_restored, silentValidation = false)
             }
         }
     }
 
-    private suspend fun persist(settings: SavedSettings, success: StringResource) {
+    private suspend fun persist(settings: SavedSettings, success: StringResource?, silentValidation: Boolean) {
         try {
             // Saving a blank key intentionally clears the previously stored credential.
-            if (settings.model.apiKey.isNotBlank()) settings.model.validate()
+            if (settings.model.apiKey.isNotBlank()) {
+                if (silentValidation && settings.model.validationError() != null) return
+                settings.model.validate()
+            }
             store.save(settings)
-            message.value = uiText(success)
+            if (success != null) message.value = uiText(success)
         } catch (error: Exception) {
             settingsLogger.error(error) { "Could not save settings" }
             message.value = uiText(Res.string.settings_save_failed)
@@ -120,7 +123,11 @@ internal class SettingsController(
 
     private sealed interface Command {
         data object Load : Command
-        data class Save(val settings: SavedSettings, val success: StringResource) : Command
+        data class Save(
+            val settings: SavedSettings,
+            val success: StringResource?,
+            val silentValidation: Boolean = false,
+        ) : Command
         data class Restore(val runtime: SavedSettings, val persisted: SavedSettings) : Command
     }
 }

@@ -77,7 +77,10 @@ internal class DirectoryScriptRepository(
     override suspend fun presets(): List<StoredScript> {
         syncBundledPresetsIfNeeded()
         presetsDirectory.createDirectories()
-        return ScriptBundle.list(presetsDirectory).map { it.toStoredScript() }
+        val presetOrder = bundledPresets.withIndex().associate { (index, preset) -> preset.id to index }
+        return ScriptBundle.list(presetsDirectory)
+            .map { it.toStoredScript() }
+            .sortedBy { presetOrder[it.id] ?: Int.MAX_VALUE }
     }
 
     override suspend fun insert(script: StoredScript) {

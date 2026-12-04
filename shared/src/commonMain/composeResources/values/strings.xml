@@ -257,7 +257,8 @@
     <string name="script_start_state_unknown">Start delivery was interrupted; onboard state is unknown</string>
     <string name="script_start_confirmation_timed_out">No onboard STARTED report was received; run state is unknown. Inspect or stop the script before retrying.</string>
     <string name="stopping_script">Stopping…</string>
-    <string name="stop_command_sent_robot_stop_is_unconfirmed">Stop command sent; no onboard stop confirmation was received.</string>
+    <string name="stop_command_sent_robot_stop_is_unconfirmed">Stop request sent</string>
+    <string name="script_stopped">Script stopped</string>
     <string name="script_stop_state_unknown">Stop delivery failed; onboard state is unknown</string>
     <string name="completed_marker_received_but_cleanup_failed">The script reported completion, but Lab cleanup failed</string>
     <string name="script_run_id_value">Run ID: %1$s</string>
@@ -1694,6 +1695,9 @@
     <string name="editor_wrap_lines">Word wrap</string>
     <string name="script_console_expand">Expand run log</string>
     <string name="script_console_collapse">Collapse run log</string>
+    <string name="script_code_expand">Expand code</string>
+    <string name="script_code_collapse">Collapse code</string>
+    <string name="script_code_lines_value">%1$d lines</string>
     <string name="restore_defaults_summary">Reset language, appearance, and all app preferences</string>
     <string name="cockpit_waiting_video">Waiting for live camera…</string>
     <string name="cockpit_video_timeout">Camera feed did not arrive in time. Check the robot connection or try again.</string>
@@ -1717,4 +1721,8 @@
     <string name="chat_open_error_conversation">Open source conversation</string>
     <string name="chat_preview_audio">Audio %1$s · %2$s · %3$s ms</string>
     <string name="chat_configure_to_continue">Configure model to continue</string>
+    <string name="paste">Paste</string>
+    <string name="chat_api_key_required_title">Model service required</string>
+    <string name="chat_api_key_required_summary">Add your API key in Settings → Model service before sending messages. Your draft is kept.</string>
+    <string name="chat_open_model_settings">Open model settings</string>
 </resources>

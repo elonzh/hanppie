@@ -37,8 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -74,6 +78,9 @@ import cn.elonzh.hanppie.resources.script_audio_delete_question
 import cn.elonzh.hanppie.resources.script_audio_delete_summary
 import cn.elonzh.hanppie.resources.script_audio_manage
 import cn.elonzh.hanppie.resources.script_audio_rename
+import cn.elonzh.hanppie.resources.script_code_collapse
+import cn.elonzh.hanppie.resources.script_code_expand
+import cn.elonzh.hanppie.resources.script_code_lines_value
 import cn.elonzh.hanppie.resources.script_library_reload
 import cn.elonzh.hanppie.resources.script_monitor
 import cn.elonzh.hanppie.resources.script_name
@@ -139,7 +146,10 @@ internal fun ScriptPage(
     val audioState by model.scriptAudio.state.collectAsState()
     val audioPlaybackState by model.scriptAudio.playbackState.collectAsState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     var editorOpen by rememberSaveable { mutableStateOf(document.value != EditorDocument()) }
+    var codeCollapsed by rememberSaveable { mutableStateOf(false) }
     var pendingReplacement by remember { mutableStateOf<(() -> Unit)?>(null) }
     var nameOperation by remember { mutableStateOf<NameOperation?>(null) }
     var nameDraft by remember { mutableStateOf("") }
@@ -180,6 +190,7 @@ internal fun ScriptPage(
         editorField.value = TextFieldValue(next.source, TextRange(next.source.length))
         document.value = next
         onHostError(null)
+        codeCollapsed = false
         editorOpen = true
     }
 
@@ -519,11 +530,18 @@ internal fun ScriptPage(
         Unit
     }
     val onRunAction = {
+        focus.clearFocus()
+        keyboard?.hide()
+        consoleExpanded = true
+        codeCollapsed = true
         model.runScript(
             document.value.source,
             document.value.displayName ?: "Hanppie Script",
             audioState.clips,
         )
+    }
+    val lineCount = remember(document.value.source) {
+        document.value.source.count { it == '\n' } + 1
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -533,6 +551,18 @@ internal fun ScriptPage(
         val monitorInline = showSideMonitorPane && maxHeight >= 572.dp
         val mergeActionsIntoTopBar = editorOpen && !compact && maxHeight < 480.dp
         val onMonitorAction: (() -> Unit)? = if (monitorInline) null else ({ monitorOpen = true })
+        val topBarMonitoring = (editorOpen || robotState.scriptRunPhase.active) && (!shortWindow || !editorOpen)
+        val topBarCodeCollapsed = editorOpen && codeCollapsed && topBarMonitoring
+        val toggleCodeCollapsed: () -> Unit = {
+            if (codeCollapsed) {
+                codeCollapsed = false
+            } else {
+                focus.clearFocus()
+                keyboard?.hide()
+                consoleExpanded = true
+                codeCollapsed = true
+            }
+        }
         Column(Modifier.fillMaxSize()) {
             if (!programPanelOpen && (!shortWindow || mergeActionsIntoTopBar || !editorOpen || hasProgramUi)) {
                 ScriptTopBar(
@@ -563,6 +593,7 @@ internal fun ScriptPage(
                                 onAudio = onAudioAction,
                                 onMonitor = onMonitorAction,
                                 onMore = { moreOpen = true },
+                                onCollapseCode = toggleCodeCollapsed.takeIf { topBarMonitoring && !topBarCodeCollapsed },
                                 onRun = onRunAction,
                                 onStop = model::stop,
                             )
@@ -593,6 +624,11 @@ internal fun ScriptPage(
                         modifier = Modifier.fillMaxSize())
                     return@panel
                 }
+                // Short editing windows keep the code and run/stop controls visible; the inline console
+                // returns when workspace height permits. The library keeps its console while a run is active.
+                val monitoring = (editorOpen || robotState.scriptRunPhase.active) && (!editorShort || !editorOpen)
+                val effectiveCodeCollapsed = editorOpen && codeCollapsed && monitoring
+                val showExpandedConsole = !editorOpen || consoleExpanded || effectiveCodeCollapsed
                 val editor: @Composable (Modifier) -> Unit = { editorModifier ->
                     ScriptEditor(
                         document = document,
@@ -609,6 +645,9 @@ internal fun ScriptPage(
                         compactCode = compact || maxHeight < 480.dp,
                         defaultWrap = compact,
                         showToolbar = !mergeActionsIntoTopBar,
+                        collapsed = effectiveCodeCollapsed,
+                        lineCount = lineCount,
+                        onToggleCollapsed = toggleCodeCollapsed.takeIf { monitoring },
                         onBack = navigateBack.takeIf { shortWindow && !mergeActionsIntoTopBar },
                         backLabel = tr(if (onBackToOrigin != null) Res.string.back_to_chat else Res.string.back_to_script_library),
                         onRun = onRunAction,
@@ -616,11 +655,6 @@ internal fun ScriptPage(
                         modifier = editorModifier,
                     )
                 }
-
-                // Short editing windows keep the code and run/stop controls visible; the inline console
-                // returns when workspace height permits. The library keeps its console while a run is active.
-                val monitoring = (editorOpen || robotState.scriptRunPhase.active) && (!editorShort || !editorOpen)
-                val showExpandedConsole = !editorOpen || consoleExpanded
                 val library: @Composable (Modifier) -> Unit = { libraryModifier ->
                     ScriptLibraryView(
                         state = libraryState,
@@ -641,21 +675,43 @@ internal fun ScriptPage(
                 when {
                     showSideMonitorPane -> {
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Box(Modifier.weight(1f).fillMaxHeight()) { primary(Modifier.fillMaxSize()) }
-                            if (monitoring) {
-                                Column(Modifier.width(340.dp).fillMaxHeight(),
+                            if (effectiveCodeCollapsed) {
+                                Column(Modifier.weight(1f).fillMaxHeight(),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    editor(Modifier.fillMaxWidth())
+                                    ScriptConsolePanel(robotState, Modifier.weight(1f).fillMaxWidth())
+                                }
+                                Column(Modifier.width(340.dp).fillMaxHeight()) {
                                     ScriptMonitorPanel(model, robotState, showVideo = monitorInline,
                                         modifier = Modifier.fillMaxWidth())
-                                    ScriptConsolePanel(robotState, Modifier.weight(1f).fillMaxWidth())
+                                }
+                            } else {
+                                Box(Modifier.weight(1f).fillMaxHeight()) { primary(Modifier.fillMaxSize()) }
+                                if (monitoring) {
+                                    Column(Modifier.width(340.dp).fillMaxHeight(),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        ScriptMonitorPanel(model, robotState, showVideo = monitorInline,
+                                            modifier = Modifier.fillMaxWidth())
+                                        ScriptConsolePanel(robotState, Modifier.weight(1f).fillMaxWidth())
+                                    }
                                 }
                             }
                         }
                     }
                     !compact -> {
                         // Wide but short landscape (e.g. phone landscape): give code full width when idle;
-                        // only open a compact side console when actively running/expanded.
-                        if (monitoring && showExpandedConsole) {
+                        // when collapsed on run, let the console take the full width below the expand bar.
+                        if (effectiveCodeCollapsed) {
+                            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                editor(Modifier.fillMaxWidth())
+                                ScriptConsolePanel(
+                                    state = robotState,
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    collapsed = false,
+                                    onToggleExpand = { consoleExpanded = false; codeCollapsed = false },
+                                )
+                            }
+                        } else if (monitoring && showExpandedConsole) {
                             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Box(Modifier.weight(1f).fillMaxHeight()) { primary(Modifier.fillMaxSize()) }
                                 ScriptConsolePanel(
@@ -680,24 +736,34 @@ internal fun ScriptPage(
                     }
                     else -> {
                         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val consoleHeight = (availableHeight * 0.28f).coerceIn(116.dp, 176.dp)
-                            Box(Modifier.weight(1f).fillMaxWidth()) { primary(Modifier.fillMaxSize()) }
-                            if (monitoring) {
-                                if (editorOpen && !showExpandedConsole) {
-                                    ScriptConsolePanel(
-                                        state = robotState,
-                                        collapsed = true,
-                                        onToggleExpand = { consoleExpanded = true },
-                                    )
-                                } else {
-                                    ScriptConsolePanel(
-                                        state = robotState,
-                                        modifier = (if (editorOpen) Modifier.height(consoleHeight) else Modifier.weight(
-                                            if (availableHeight < 460.dp) 1.1f else 0.85f
-                                        )).fillMaxWidth(),
-                                        collapsed = false,
-                                        onToggleExpand = if (editorOpen) ({ consoleExpanded = false }) else null,
-                                    )
+                            if (effectiveCodeCollapsed) {
+                                editor(Modifier.fillMaxWidth())
+                                ScriptConsolePanel(
+                                    state = robotState,
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    collapsed = false,
+                                    onToggleExpand = { consoleExpanded = false; codeCollapsed = false },
+                                )
+                            } else {
+                                val consoleHeight = (availableHeight * 0.28f).coerceIn(116.dp, 176.dp)
+                                Box(Modifier.weight(1f).fillMaxWidth()) { primary(Modifier.fillMaxSize()) }
+                                if (monitoring) {
+                                    if (editorOpen && !showExpandedConsole) {
+                                        ScriptConsolePanel(
+                                            state = robotState,
+                                            collapsed = true,
+                                            onToggleExpand = { consoleExpanded = true },
+                                        )
+                                    } else {
+                                        ScriptConsolePanel(
+                                            state = robotState,
+                                            modifier = (if (editorOpen) Modifier.height(consoleHeight) else Modifier.weight(
+                                                if (availableHeight < 460.dp) 1.1f else 0.85f
+                                            )).fillMaxWidth(),
+                                            collapsed = false,
+                                            onToggleExpand = if (editorOpen) ({ consoleExpanded = false }) else null,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -898,6 +964,7 @@ private fun ScriptEditorActionButtons(
     onAudio: () -> Unit,
     onMonitor: (() -> Unit)?,
     onMore: () -> Unit,
+    onCollapseCode: (() -> Unit)? = null,
     onRun: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -936,6 +1003,15 @@ private fun ScriptEditorActionButtons(
         quiet = true,
         tag = "script-more",
     )
+    onCollapseCode?.let { collapse ->
+        WorkbenchIconButton(
+            label = tr(Res.string.script_code_collapse),
+            glyph = WorkbenchGlyph.CHEVRON_UP,
+            onClick = collapse,
+            quiet = true,
+            tag = "script-code-toggle",
+        )
+    }
     if (robotState.canStop) {
         WorkbenchIconButton(
             label = tr(Res.string.stop_script),
@@ -974,6 +1050,9 @@ private fun ScriptEditor(
     compactCode: Boolean,
     defaultWrap: Boolean,
     showToolbar: Boolean,
+    collapsed: Boolean,
+    lineCount: Int,
+    onToggleCollapsed: (() -> Unit)?,
     onBack: (() -> Unit)?,
     backLabel: String,
     modifier: Modifier = Modifier,
@@ -982,7 +1061,8 @@ private fun ScriptEditor(
     val semantic = HanppieTheme.colors
     val canSave = libraryReady && !disabled && (document.value.scriptId == null || document.value.dirty)
     Column(
-        modifier.fillMaxSize()
+        modifier
+            .then(if (collapsed) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
             .clip(HanppieTheme.shapes.editor)
             .background(colors.surfaceContainer)
             .border(1.dp, colors.outline.copy(alpha = 0.22f), HanppieTheme.shapes.editor),
@@ -1033,6 +1113,15 @@ private fun ScriptEditor(
                         tag = "script-more",
                     )
                 }
+                if (!collapsed && onToggleCollapsed != null) {
+                    WorkbenchIconButton(
+                        label = tr(Res.string.script_code_collapse),
+                        glyph = WorkbenchGlyph.CHEVRON_UP,
+                        onClick = onToggleCollapsed,
+                        quiet = true,
+                        tag = "script-code-toggle",
+                    )
+                }
                 if (robotState.canStop) {
                     WorkbenchIconButton(
                         label = tr(Res.string.stop_script),
@@ -1054,20 +1143,57 @@ private fun ScriptEditor(
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(semantic.codeDivider))
         }
-        ScriptCodeEditor(
-            history = history,
-            showCursorPosition = !shortWindow,
-            compact = compactCode,
-            defaultWrap = defaultWrap,
-            field = field,
-            enabled = !disabled,
-            onChange = { updated ->
-                field.value = updated
-                document.value = document.value.copy(source = updated.text)
-            },
-            onSave = onSave,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        )
+        if (collapsed) {
+            val expandLabel = tr(Res.string.script_code_expand)
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .testTag("script-code-toggle")
+                    .then(
+                        if (onToggleCollapsed != null) {
+                            Modifier.clickable(role = Role.Button, onClick = onToggleCollapsed)
+                                .semantics { contentDescription = expandLabel }
+                        } else Modifier
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WorkbenchIcon(WorkbenchGlyph.CODE, colors.onSurfaceVariantSummary, Modifier.size(16.dp))
+                Text(
+                    expandLabel,
+                    style = HanppieTheme.typography.bodySecondary,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "·  ${tr(Res.string.script_code_lines_value, lineCount)}",
+                    modifier = Modifier.weight(1f),
+                    style = HanppieTheme.typography.caption,
+                    color = colors.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                WorkbenchIcon(WorkbenchGlyph.CHEVRON_DOWN, colors.onSurfaceVariantSummary, Modifier.size(16.dp))
+            }
+        } else {
+            ScriptCodeEditor(
+                history = history,
+                showCursorPosition = !shortWindow,
+                compact = compactCode,
+                defaultWrap = defaultWrap,
+                field = field,
+                enabled = !disabled,
+                onChange = { updated ->
+                    field.value = updated
+                    document.value = document.value.copy(source = updated.text)
+                },
+                onSave = onSave,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        }
     }
 }
 

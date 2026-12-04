@@ -7,7 +7,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.*
@@ -22,7 +22,11 @@ internal fun DisplaySettingsContent(model: ConsoleController, onCalibrate: () ->
     val display by model.displaySettings.collectAsState()
     val settingsBusy by model.settingsBusy.collectAsState()
     val connection by model.state.collectAsState()
-    fun change(value: DisplaySettings) { model.settingsMessage.value = null; model.displaySettings.value = value }
+    fun change(value: DisplaySettings) {
+        model.settingsMessage.value = null
+        model.displaySettings.value = value
+        model.saveSettings(silent = true)
+    }
     SettingsGroup(tr(Res.string.settings_group_video)) {
         SettingsDropdown(tr(Res.string.display_framing), "display-framing", display.fillVideo.toString(),
             listOf("false" to tr(Res.string.display_fit), "true" to tr(Res.string.display_fill)), !settingsBusy) {
@@ -34,11 +38,14 @@ internal fun DisplaySettingsContent(model: ConsoleController, onCalibrate: () ->
             ReticleStyle.entries.map { it.name to tr(if (it == ReticleStyle.CROSS) Res.string.display_cross else Res.string.display_round) }, !settingsBusy) {
             change(display.copy(reticle = ReticleStyle.valueOf(it)))
         }
+        SettingsDivider()
         DisplayPreference(tr(Res.string.display_angle), "display-angle", display.showGimbalAngle, !settingsBusy) { change(display.copy(showGimbalAngle = it)) }
+        SettingsDivider()
         DisplayPreference(tr(Res.string.display_arm_position), "display-arm-position", display.showArmPosition, !settingsBusy) { change(display.copy(showArmPosition = it)) }
     }
     SettingsGroup(tr(Res.string.display_device)) {
-        if (!connection.connected) Text(tr(Res.string.display_connect), Modifier.padding(16.dp), fontSize = 14.sp)
+        if (!connection.connected) Text(tr(Res.string.display_connect), Modifier.padding(16.dp), fontSize = 14.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         else SettingsNavigationRow(tr(Res.string.display_calibrate), tr(Res.string.settings_calibration_summary), "display-calibrate", onClick = onCalibrate)
     }
 }
@@ -46,9 +53,11 @@ internal fun DisplaySettingsContent(model: ConsoleController, onCalibrate: () ->
 @Composable
 private fun DisplayPreference(label: String, tag: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)
-        .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = change).padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically,
+        .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = change)
+        .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, Modifier.weight(1f).padding(start = 16.dp), fontSize = 15.sp)
-        Checkbox(if (checked) ToggleableState.On else ToggleableState.Off, null, enabled = enabled)
+        Text(label, Modifier.weight(1f), fontSize = 15.sp)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled, modifier = Modifier.clearAndSetSemantics {})
     }
 }

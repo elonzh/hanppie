@@ -20,3 +20,5 @@ internal actual fun Modifier.secondaryClick(onClick: () -> Unit): Modifier = thi
 internal actual fun DesktopListScrollbar(state: LazyListState, modifier: Modifier, interactionSource: MutableInteractionSource) = Unit
 @OptIn(ExperimentalComposeUiApi::class)
 internal actual fun plainTextClipEntry(text: String): ClipEntry = ClipEntry.withPlainText(text)
+@OptIn(ExperimentalComposeUiApi::class)
+internal actual fun ClipEntry.readPlainText(): String? = getPlainText()

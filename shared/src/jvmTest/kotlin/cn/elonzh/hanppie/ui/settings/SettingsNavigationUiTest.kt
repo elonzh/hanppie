@@ -11,7 +11,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.NativeClipboard
+import cn.elonzh.hanppie.ui.design.plainTextClipEntry
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -118,8 +124,9 @@ class SettingsNavigationUiTest {
             onNodeWithTag("settings-category-control").assertDoesNotExist()
             onNodeWithTag("model-provider-selector").performClick()
             onNodeWithTag("model-provider-DEEPSEEK").performClick()
-            onNodeWithTag("settings-save").assertIsDisplayed()
+            onNodeWithTag("settings-save").assertDoesNotExist()
             snapshot("settings-compact-model", onRoot())
+            waitUntil(timeoutMillis = 3_000) { !model.settingsBusy.value && runBlocking { store.load() }.model.provider == ModelProviderPreset.DEEPSEEK }
             onNodeWithTag("settings-back").performClick()
             onNodeWithTag("settings-category-general").performScrollTo().performClick()
             onNodeWithText("API Key").assertDoesNotExist()
@@ -127,8 +134,6 @@ class SettingsNavigationUiTest {
             onNodeWithTag("settings-back").performClick()
             onNodeWithTag("settings-category-model").performScrollTo().performClick()
             runOnIdle { assertEquals(ModelProviderPreset.DEEPSEEK, model.modelSettings.value.provider) }
-            onNodeWithTag("settings-save").performClick()
-            waitUntil(timeoutMillis = 3_000) { !model.settingsBusy.value }
             runOnIdle { assertEquals(ModelProviderPreset.DEEPSEEK, runBlocking { store.load() }.model.provider) }
         } finally { model.close() }
     }
@@ -176,8 +181,8 @@ class SettingsNavigationUiTest {
             onNodeWithTag("video-resolution-R1080P").performClick()
             onNodeWithTag("capture-storage-selector").performClick()
             onNodeWithTag("capture-storage-ROBOT_SD").performClick()
-            onNodeWithTag("settings-save").performClick()
-            waitUntil(timeoutMillis = 3_000) { !model.settingsBusy.value }
+            onNodeWithTag("settings-save").assertDoesNotExist()
+            waitUntil(timeoutMillis = 3_000) { !model.settingsBusy.value && runBlocking { store.load() }.media.captureStorage == CaptureStorage.ROBOT_SD }
             runOnIdle {
                 assertEquals(cn.elonzh.hanppie.robot.media.VideoResolution.R1080P, model.mediaSettings.value.videoResolution)
                 assertEquals(cn.elonzh.hanppie.robot.media.VideoResolution.R1080P, runBlocking { store.load() }.media.videoResolution)
@@ -201,7 +206,7 @@ class SettingsNavigationUiTest {
             snapshot("settings-landscape-dark-categories", onRoot())
             onNodeWithTag("settings-category-shortcuts").performScrollTo().performClick()
             onNodeWithTag("settings-back").assertIsDisplayed()
-            onNodeWithTag("settings-save").assertIsDisplayed()
+            onNodeWithTag("settings-save").assertDoesNotExist()
             snapshot("settings-landscape-dark-shortcuts", onRoot())
             val before = model.controlSettings.value.shortcuts
             onNode(hasText("W") and hasClickAction()).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
@@ -236,6 +241,36 @@ class SettingsNavigationUiTest {
                     .performScrollTo().assertIsDisplayed()
                 snapshot("settings-about-${language.preference}-footer", onRoot())
             }
+        } finally { model.close(); Localization.initialize("zh", null) }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun apiKeyPasteButtonPastesTrimmedClipboardTextAndSaves() = runDesktopComposeUiTest(width = 700, height = 390) {
+        Localization.initialize("zh", null)
+        val store = MemorySettingsStore()
+        val model = testConsoleModel(settingsStore = store)
+        var clip: ClipEntry? = plainTextClipEntry("  sk-pasted-12345 \n\t ")
+        val fakeClipboard = object : Clipboard {
+            override suspend fun getClipEntry(): ClipEntry? = clip
+            override suspend fun setClipEntry(clipEntry: ClipEntry?) { clip = clipEntry }
+            @Deprecated("Compose Clipboard compatibility")
+            override val nativeClipboard: NativeClipboard get() = error("unused")
+        }
+        try {
+            waitUntil(timeoutMillis = 3_000) { !model.settingsBusy.value }
+            setContent {
+                WorkbenchTheme {
+                    CompositionLocalProvider(LocalClipboard provides fakeClipboard) {
+                        SettingsPage(model, Modifier.fillMaxSize().padding(horizontal = 20.dp), showModelSettings = true)
+                    }
+                }
+            }
+            onNodeWithTag("settings-detail-model").assertIsDisplayed()
+            onNodeWithTag("model-api-key-paste").performScrollTo().assertIsDisplayed().performClick()
+            waitUntil(timeoutMillis = 3_000) {
+                !model.settingsBusy.value && runBlocking { store.load() }.model.apiKey == "sk-pasted-12345"
+            }
+            assertEquals("sk-pasted-12345", model.modelSettings.value.apiKey)
         } finally { model.close(); Localization.initialize("zh", null) }
     }
 

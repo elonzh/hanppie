@@ -21,27 +21,37 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import cn.elonzh.hanppie.ui.design.PasswordTextField
+import cn.elonzh.hanppie.ui.design.readPlainText
 import cn.elonzh.hanppie.ui.design.adjustableValue
 import cn.elonzh.hanppie.resources.Res
+import cn.elonzh.hanppie.resources.paste
 import cn.elonzh.hanppie.resources.maintenance_service_group
 import cn.elonzh.hanppie.resources.robot_camera_settings
 import cn.elonzh.hanppie.resources.robot_audio_settings
@@ -137,6 +147,7 @@ import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIconButton
 import cn.elonzh.hanppie.ui.i18n.Localization
 import cn.elonzh.hanppie.ui.i18n.tr
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -157,11 +168,19 @@ internal fun GeneralSettingsContent(
     onRestoreDefaults: (() -> Unit)? = null,
     restoreDefaultsEnabled: Boolean = true,
 ) {
-    SettingsDropdown(tr(Res.string.language), "language", Localization.choice,
-        listOf("system" to tr(Res.string.system_default)) + cn.elonzh.hanppie.ui.i18n.AppLanguage.entries.map { it.preference to it.nativeName }) { id ->
-        Localization.select(id)
+    Card(
+        Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card),
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            SettingsDropdown(tr(Res.string.language), "language", Localization.choice,
+                listOf("system" to tr(Res.string.system_default)) + cn.elonzh.hanppie.ui.i18n.AppLanguage.entries.map { it.preference to it.nativeName }) { id ->
+                Localization.select(id)
+            }
+            SettingsDivider()
+            AppearanceSetting()
+        }
     }
-    AppearanceSetting()
     DataDirectorySetting()
     if (onRestoreDefaults != null) {
         val colors = MiuixTheme.colorScheme
@@ -208,19 +227,96 @@ internal fun ModelSettingsContent(model: ConsoleController) {
     val modelTest by model.modelTestState.collectAsState()
     val chat by model.chat.state.collectAsState()
     val settingsBusy by model.settingsBusy.collectAsState()
-    SettingsDropdown(tr(Res.string.model_provider), "model-provider", config.provider.name,
-        ModelCatalog.providers.map { it.name to it.displayName }) { id ->
-        val provider = ModelProviderPreset.valueOf(id)
-        if (provider == config.provider) return@SettingsDropdown
-        model.settingsMessage.value = null
-        model.modelSettings.value = if (provider == ModelProviderPreset.CUSTOM) {
-            config.copy(provider = provider, apiKey = "")
-        } else ModelCatalog.defaults(provider)
+    val editable = !chat.running && !settingsBusy
+    var pendingTextSave by remember { mutableStateOf(false) }
+    LaunchedEffect(config.endpoint, config.apiKey, config.model, config.maxOutputTokens, pendingTextSave) {
+        if (!pendingTextSave) return@LaunchedEffect
+        delay(300)
+        pendingTextSave = false
+        model.saveSettings(silent = true)
     }
-    TextField(config.endpoint, { model.settingsMessage.value = null; model.modelSettings.value = config.withEndpoint(it) }, label = tr(Res.string.api_endpoint), modifier = Modifier.fillMaxWidth().testTag("model-endpoint"), enabled = !chat.running && !settingsBusy, singleLine = true)
-    PasswordTextField(config.apiKey, { model.settingsMessage.value = null; model.modelSettings.value = config.copy(apiKey = it) },
-        label = tr(Res.string.api_key), modifier = Modifier.fillMaxWidth().testTag("model-api-key"),
-        enabled = !chat.running && !settingsBusy)
+    DisposableEffect(model) {
+        onDispose {
+            if (pendingTextSave) {
+                pendingTextSave = false
+                model.saveSettings(silent = true)
+            }
+        }
+    }
+
+    Card(
+        Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card),
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            SettingsDropdown(tr(Res.string.model_provider), "model-provider", config.provider.name,
+                ModelCatalog.providers.map { it.name to it.displayName }, enabled = editable) { id ->
+                val provider = ModelProviderPreset.valueOf(id)
+                if (provider == config.provider) return@SettingsDropdown
+                model.settingsMessage.value = null
+                pendingTextSave = false
+                model.modelSettings.value = if (provider == ModelProviderPreset.CUSTOM) {
+                    config.copy(provider = provider, apiKey = "")
+                } else ModelCatalog.defaults(provider)
+                model.saveSettings(silent = true)
+            }
+            SettingsDivider()
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextField(
+                    config.endpoint,
+                    {
+                        model.settingsMessage.value = null
+                        model.modelSettings.value = config.withEndpoint(it)
+                        pendingTextSave = true
+                    },
+                    label = tr(Res.string.api_endpoint),
+                    modifier = Modifier.fillMaxWidth().testTag("model-endpoint"),
+                    enabled = editable,
+                    singleLine = true,
+                )
+                val clipboard = LocalClipboard.current
+                val pasteScope = rememberCoroutineScope()
+                // Use Ascii + autoCorrectEnabled=false so Android OEM ROMs (MIUI/HyperOS etc.) do not
+                // force a clipboard-blocking Secure Keyboard, while PasswordTextField keeps dot masking.
+                PasswordTextField(
+                    config.apiKey,
+                    {
+                        model.settingsMessage.value = null
+                        model.modelSettings.value = config.copy(apiKey = it)
+                        pendingTextSave = true
+                    },
+                    label = tr(Res.string.api_key),
+                    modifier = Modifier.fillMaxWidth().testTag("model-api-key"),
+                    enabled = editable,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        autoCorrectEnabled = false,
+                    ),
+                    trailingIcon = {
+                        WorkbenchIconButton(
+                            label = tr(Res.string.paste),
+                            glyph = WorkbenchGlyph.PASTE,
+                            enabled = editable,
+                            quiet = true,
+                            tag = "model-api-key-paste",
+                            onClick = {
+                                pasteScope.launch {
+                                    val pasted = clipboard.getClipEntry()?.readPlainText()
+                                        ?.replace(Regex("[\\r\\n\\s]+"), "")
+                                        ?.takeIf { it.isNotEmpty() } ?: return@launch
+                                    model.settingsMessage.value = null
+                                    pendingTextSave = false
+                                    model.modelSettings.value = model.modelSettings.value.copy(apiKey = pasted)
+                                    model.saveSettings(silent = true)
+                                }
+                            },
+                        )
+                    },
+                )
+            }
+        }
+    }
+
     val discoveredModels = modelCatalog.models.takeIf { modelCatalog.matches(config) }.orEmpty()
     val availableModels = (
         ModelCatalog.models[config.provider].orEmpty().map { it.id } +
@@ -228,32 +324,72 @@ internal fun ModelSettingsContent(model: ConsoleController) {
     ).filter(String::isNotBlank).distinct()
     var modelPickerOpen by remember { mutableStateOf(false) }
     var modelFilter by remember { mutableStateOf("") }
-    // One row for the model: the id the provider will receive, plus a picker that loads and filters
-    // the catalog instead of repeating the id in a second control.
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextField(config.model, { model.settingsMessage.value = null; model.modelSettings.value = config.copy(model = it) }, label = tr(Res.string.custom_model_id), modifier = Modifier.weight(1f).testTag("model-id"), enabled = !chat.running && !settingsBusy, singleLine = true)
-        WorkbenchIconButton(
-            label = tr(Res.string.choose_model),
-            glyph = WorkbenchGlyph.CHEVRON_RIGHT,
-            onClick = { model.settingsMessage.value = null; model.loadModelCatalog(); modelPickerOpen = true },
-            enabled = !chat.running && !settingsBusy,
-            tag = "model-picker",
-        )
-    }
-    if (modelCatalog.matches(config)) {
-        val catalogMessage = if (modelCatalog.loading) {
-            tr(Res.string.loading_model_catalog)
-        } else {
-            modelCatalog.message?.resolve()
+
+    Card(
+        Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card),
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            BasicComponent(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("model-picker"),
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                enabled = editable,
+                role = Role.Button,
+                onClick = { model.settingsMessage.value = null; model.loadModelCatalog(); modelPickerOpen = true },
+                endActions = {
+                    Text(
+                        config.model.ifBlank { "—" },
+                        Modifier.widthIn(max = 200.dp),
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    WorkbenchIcon(
+                        WorkbenchGlyph.CHEVRON_RIGHT,
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        Modifier.padding(start = 12.dp).size(18.dp),
+                    )
+                },
+            ) {
+                Text(tr(Res.string.choose_model), fontSize = 15.sp)
+            }
+            SettingsDivider()
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextField(
+                    config.model,
+                    {
+                        model.settingsMessage.value = null
+                        model.modelSettings.value = config.copy(model = it)
+                        pendingTextSave = true
+                    },
+                    label = tr(Res.string.custom_model_id),
+                    modifier = Modifier.fillMaxWidth().testTag("model-id"),
+                    enabled = editable,
+                    singleLine = true,
+                )
+                if (modelCatalog.matches(config)) {
+                    val catalogMessage = if (modelCatalog.loading) {
+                        tr(Res.string.loading_model_catalog)
+                    } else {
+                        modelCatalog.message?.resolve()
+                    }
+                    catalogMessage?.let {
+                        Text(
+                            it,
+                            Modifier.fillMaxWidth().heightIn(max = 96.dp).verticalScroll(rememberScrollState())
+                                .testTag("model-catalog-message"),
+                            fontSize = 12.sp,
+                            color = if (modelCatalog.failed) MiuixTheme.colorScheme.error
+                            else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+                ModelSummary(ModelCatalog.knownModel(config.provider, config.model))
+            }
         }
-        catalogMessage?.let {
-            Text(it, Modifier.fillMaxWidth().heightIn(max = 96.dp).verticalScroll(rememberScrollState())
-                .testTag("model-catalog-message"), fontSize = 12.sp,
-                color = if (modelCatalog.failed) MiuixTheme.colorScheme.error
-                else MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        }
     }
+
     WorkbenchDialog(
         show = modelPickerOpen,
         onDismissRequest = { modelPickerOpen = false },
@@ -274,7 +410,9 @@ internal fun ModelSettingsContent(model: ConsoleController) {
                     matching.forEach { id ->
                         ModelOption(id, selected = id == config.model) {
                             model.settingsMessage.value = null
+                            pendingTextSave = false
                             model.modelSettings.value = config.copy(model = id)
+                            model.saveSettings(silent = true)
                             modelPickerOpen = false
                         }
                     }
@@ -282,45 +420,75 @@ internal fun ModelSettingsContent(model: ConsoleController) {
             }
         }
     }
-    SettingsDropdown(tr(Res.string.thinking_depth), "thinking-depth", config.thinkingDepth.name,
-        ThinkingDepth.entries.map { depth -> depth.name to tr(depth.label) }) { id ->
-        model.settingsMessage.value = null
-        model.modelSettings.value = config.copy(thinkingDepth = ThinkingDepth.valueOf(id))
-    }
+
     var invalidBudget by remember(config.provider, config.model) { mutableStateOf(false) }
-    TextField(
-        config.maxOutputTokens?.toString().orEmpty(),
-        { value ->
-            val budget = value.toIntOrNull()
-            invalidBudget = value.isNotEmpty() && (budget == null || budget <= 0)
-            if (!invalidBudget) {
+    Card(
+        Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card),
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            SettingsDropdown(tr(Res.string.thinking_depth), "thinking-depth", config.thinkingDepth.name,
+                ThinkingDepth.entries.map { depth -> depth.name to tr(depth.label) }, enabled = editable) { id ->
                 model.settingsMessage.value = null
-                model.modelSettings.value = config.copy(maxOutputTokens = budget)
+                pendingTextSave = false
+                model.modelSettings.value = config.copy(thinkingDepth = ThinkingDepth.valueOf(id))
+                model.saveSettings(silent = true)
             }
-        },
-        label = tr(Res.string.output_budget_label),
-        modifier = Modifier.fillMaxWidth().testTag("model-output-budget"),
-        enabled = !chat.running && !settingsBusy,
-        singleLine = true,
-    )
-    if (invalidBudget) Text(tr(Res.string.invalid_output_budget), color = MiuixTheme.colorScheme.error)
-    // Model facts read as a short summary. Provider capability identifiers and per-stage test detail
-    // are diagnostics: they belong in the log, not in front of the user.
-    ModelSummary(config.model, ModelCatalog.knownModel(config.provider, config.model))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(model::testModelSettings, Modifier.heightIn(min = 48.dp).testTag("model-test"),
-            enabled = !modelTest.running && !chat.running && !settingsBusy && config.apiKey.isNotBlank()) {
+            SettingsDivider()
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextField(
+                    config.maxOutputTokens?.toString().orEmpty(),
+                    { value ->
+                        val budget = value.toIntOrNull()
+                        invalidBudget = value.isNotEmpty() && (budget == null || budget <= 0)
+                        if (!invalidBudget) {
+                            model.settingsMessage.value = null
+                            model.modelSettings.value = config.copy(maxOutputTokens = budget)
+                            pendingTextSave = true
+                        }
+                    },
+                    label = tr(Res.string.output_budget_label),
+                    modifier = Modifier.fillMaxWidth().testTag("model-output-budget"),
+                    enabled = editable,
+                    singleLine = true,
+                )
+                if (invalidBudget) Text(tr(Res.string.invalid_output_budget), fontSize = 12.sp, color = MiuixTheme.colorScheme.error)
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(
+            onClick = {
+                if (pendingTextSave) {
+                    pendingTextSave = false
+                    model.saveSettings(silent = true)
+                }
+                model.testModelSettings()
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("model-test"),
+            enabled = !modelTest.running && editable && config.apiKey.isNotBlank(),
+            colors = ButtonDefaults.buttonColorsPrimary(),
+        ) {
             Text(if (modelTest.running) tr(Res.string.testing_model_configuration) else tr(Res.string.test_model_configuration))
         }
         modelTest.message?.takeIf { modelTest.matches(config) }?.let { message ->
-            Text(
-                (if (modelTest.success == false) "✗ " else "✓ ") + message.resolve(),
-                Modifier.weight(1f).heightIn(max = 96.dp).verticalScroll(rememberScrollState())
-                    .testTag("model-test-message"),
-                fontSize = 13.sp,
-                color = if (modelTest.success == false) MiuixTheme.colorScheme.error
-                else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
+            val failed = modelTest.success == false
+            val bg = if (failed) MiuixTheme.colorScheme.errorContainer else MiuixTheme.colorScheme.secondaryContainer
+            val fg = if (failed) MiuixTheme.colorScheme.onErrorContainer else MiuixTheme.colorScheme.onSecondaryContainer
+            Box(
+                Modifier.fillMaxWidth()
+                    .background(bg, RoundedCornerShape(cn.elonzh.hanppie.ui.design.HanppieDesignTokens.ControlRadius))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    (if (failed) "✗ " else "✓ ") + message.resolve(),
+                    Modifier.fillMaxWidth().heightIn(max = 96.dp).verticalScroll(rememberScrollState())
+                        .testTag("model-test-message"),
+                    fontSize = 13.sp,
+                    color = fg,
+                )
+            }
         }
     }
 }
@@ -332,64 +500,89 @@ internal fun MediaSettingsContent(model: ConsoleController, onCamera: () -> Unit
     val chat by model.chat.state.collectAsState()
     val settingsBusy by model.settingsBusy.collectAsState()
     val enabled = !chat.running && !settingsBusy
+    var pendingVolumeSave by remember { mutableStateOf(false) }
+    LaunchedEffect(media.speakerVolume, pendingVolumeSave) {
+        if (!pendingVolumeSave) return@LaunchedEffect
+        delay(250)
+        pendingVolumeSave = false
+        model.saveSettings(silent = true)
+    }
+    DisposableEffect(model) {
+        onDispose {
+            if (pendingVolumeSave) {
+                pendingVolumeSave = false
+                model.saveSettings(silent = true)
+            }
+        }
+    }
     val changeVolume: (Float) -> Unit = { value ->
         model.settingsMessage.value = null
         model.mediaSettings.value = media.copy(speakerVolume = value.roundToInt().coerceIn(0, 100))
+        pendingVolumeSave = true
     }
 
-    SettingsDropdown(
-        label = tr(Res.string.video_resolution),
-        tag = "video-resolution",
-        selected = media.videoResolution.name,
-        values = VideoResolution.entries.map { it.name to it.label },
-    ) { id ->
-        model.settingsMessage.value = null
-        model.mediaSettings.value = media.copy(videoResolution = VideoResolution.valueOf(id))
-    }
-
-    SettingsDropdown(
-        label = tr(Res.string.capture_storage),
-        tag = "capture-storage",
-        selected = media.captureStorage.name,
-        values = listOf(
-            CaptureStorage.LOCAL.name to tr(Res.string.capture_storage_local),
-            CaptureStorage.ROBOT_SD.name to tr(Res.string.capture_storage_robot_sd),
-        ),
-    ) { id ->
-        model.settingsMessage.value = null
-        model.mediaSettings.value = media.copy(captureStorage = CaptureStorage.valueOf(id))
-    }
-
-    Text(tr(Res.string.speaker_volume), fontSize = 15.sp)
     Card(
-        modifier = Modifier.fillMaxWidth().testTag("speaker-volume-card"),
+        Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card),
         colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(tr(Res.string.speaker_volume_summary), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                Text("${media.speakerVolume}%", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Slider(
-                value = media.speakerVolume.toFloat(),
-                onValueChange = changeVolume,
-                valueRange = 0f..100f,
+        Column(Modifier.fillMaxWidth()) {
+            SettingsDropdown(
+                label = tr(Res.string.video_resolution),
+                tag = "video-resolution",
+                selected = media.videoResolution.name,
+                values = VideoResolution.entries.map { it.name to it.label },
                 enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("speaker-volume-slider")
-                    .adjustableValue(tr(Res.string.speaker_volume), media.speakerVolume.toFloat(), 0f..100f,
-                        "${media.speakerVolume}%", enabled, steps = 99, onChange = changeVolume),
-            )
+            ) { id ->
+                model.settingsMessage.value = null
+                model.mediaSettings.value = media.copy(videoResolution = VideoResolution.valueOf(id))
+                model.saveSettings(silent = true)
+            }
+            SettingsDivider()
+            SettingsDropdown(
+                label = tr(Res.string.capture_storage),
+                tag = "capture-storage",
+                selected = media.captureStorage.name,
+                values = listOf(
+                    CaptureStorage.LOCAL.name to tr(Res.string.capture_storage_local),
+                    CaptureStorage.ROBOT_SD.name to tr(Res.string.capture_storage_robot_sd),
+                ),
+                enabled = enabled,
+            ) { id ->
+                model.settingsMessage.value = null
+                model.mediaSettings.value = media.copy(captureStorage = CaptureStorage.valueOf(id))
+                model.saveSettings(silent = true)
+            }
+            SettingsDivider()
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("speaker-volume-card"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(tr(Res.string.speaker_volume), fontSize = 15.sp)
+                        Text(tr(Res.string.speaker_volume_summary), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+                    Text("${media.speakerVolume}%", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Slider(
+                    value = media.speakerVolume.toFloat(),
+                    onValueChange = changeVolume,
+                    valueRange = 0f..100f,
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("speaker-volume-slider")
+                        .adjustableValue(tr(Res.string.speaker_volume), media.speakerVolume.toFloat(), 0f..100f,
+                            "${media.speakerVolume}%", enabled, steps = 99, onChange = changeVolume),
+                )
+            }
         }
     }
     SettingsGroup(tr(Res.string.maintenance_service_group)) {
         SettingsNavigationRow(tr(Res.string.robot_camera_settings), tr(Res.string.settings_camera_summary), "settings-camera-open", onClick = onCamera)
+        SettingsDivider()
         SettingsNavigationRow(tr(Res.string.robot_audio_settings), tr(Res.string.settings_audio_summary), "settings-audio-open", onClick = onAudio)
     }
 }
@@ -398,25 +591,29 @@ internal fun MediaSettingsContent(model: ConsoleController, onCamera: () -> Unit
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LightsSettingsContent(model: ConsoleController) {
     val control by model.controlSettings.collectAsState()
-    Text(tr(Res.string.remote_led_colors_summary), fontSize = 12.sp,
+    fun updateLeds(next: RemoteLedSettings) {
+        model.settingsMessage.value = null
+        model.controlSettings.value = control.copy(remoteLeds = next)
+        model.saveSettings(silent = true)
+    }
+    Text(tr(Res.string.remote_led_colors_summary), style = HanppieTheme.typography.bodySecondary,
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        RemoteLedColorPicker(tr(Res.string.remote_led_standby), "remote-led-standby", control.remoteLeds.standby,
-            Modifier.width(340.dp)) { color ->
-            model.controlSettings.value = control.copy(remoteLeds = control.remoteLeds.copy(standby = color))
-        }
-        RemoteLedColorPicker(tr(Res.string.remote_led_active), "remote-led-active", control.remoteLeds.active,
-            Modifier.width(340.dp)) { color ->
-            model.controlSettings.value = control.copy(remoteLeds = control.remoteLeds.copy(active = color))
-        }
-        RemoteLedColorPicker(tr(Res.string.remote_led_recording), "remote-led-recording", control.remoteLeds.recording,
-            Modifier.width(340.dp)) { color ->
-            model.controlSettings.value = control.copy(remoteLeds = control.remoteLeds.copy(recording = color))
-        }
-        RemoteLedColorPicker(tr(Res.string.remote_led_talking), "remote-led-talking", control.remoteLeds.talking,
-            Modifier.width(340.dp)) { color ->
-            model.controlSettings.value = control.copy(remoteLeds = control.remoteLeds.copy(talking = color))
+    Card(
+        Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card),
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            RemoteLedColorPicker(tr(Res.string.remote_led_standby), "remote-led-standby", control.remoteLeds.standby,
+                Modifier.fillMaxWidth()) { color -> updateLeds(control.remoteLeds.copy(standby = color)) }
+            SettingsDivider()
+            RemoteLedColorPicker(tr(Res.string.remote_led_active), "remote-led-active", control.remoteLeds.active,
+                Modifier.fillMaxWidth()) { color -> updateLeds(control.remoteLeds.copy(active = color)) }
+            SettingsDivider()
+            RemoteLedColorPicker(tr(Res.string.remote_led_recording), "remote-led-recording", control.remoteLeds.recording,
+                Modifier.fillMaxWidth()) { color -> updateLeds(control.remoteLeds.copy(recording = color)) }
+            SettingsDivider()
+            RemoteLedColorPicker(tr(Res.string.remote_led_talking), "remote-led-talking", control.remoteLeds.talking,
+                Modifier.fillMaxWidth()) { color -> updateLeds(control.remoteLeds.copy(talking = color)) }
         }
     }
 }
@@ -425,25 +622,28 @@ internal fun LightsSettingsContent(model: ConsoleController) {
 @OptIn(ExperimentalLayoutApi::class)
 internal fun ShortcutsSettingsContent(model: ConsoleController, capturing: ControlAction?, onCapture: (ControlAction?) -> Unit) {
     val control by model.controlSettings.collectAsState()
-    Text(tr(Res.string.conversation_shortcuts), fontSize = 15.sp)
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ShortcutInfoRow(tr(Res.string.send), "Enter", Modifier.widthIn(min = 250.dp, max = 340.dp).weight(1f))
-        ShortcutInfoRow(tr(Res.string.insert_line_break), "Shift+Enter", Modifier.widthIn(min = 250.dp, max = 340.dp).weight(1f))
-        ShortcutInfoRow(tr(Res.string.new_chat), "⌘/Ctrl+N", Modifier.widthIn(min = 250.dp, max = 340.dp).weight(1f))
-        ShortcutInfoRow(tr(Res.string.conversations), "⌘/Ctrl+B", Modifier.widthIn(min = 250.dp, max = 340.dp).weight(1f))
-        ShortcutInfoRow(tr(Res.string.focus_message_input), "⌘/Ctrl+L", Modifier.widthIn(min = 250.dp, max = 340.dp).weight(1f))
-        ShortcutInfoRow(tr(Res.string.settings), "⌘/Ctrl+,", Modifier.widthIn(min = 250.dp, max = 340.dp).weight(1f))
-        ShortcutInfoRow(tr(Res.string.cancel_current_run), "Esc", Modifier.widthIn(min = 250.dp, max = 340.dp).weight(1f))
+    val chatShortcuts = listOf(
+        Res.string.send to "Enter",
+        Res.string.insert_line_break to "Shift+Enter",
+        Res.string.new_chat to "⌘/Ctrl+N",
+        Res.string.conversations to "⌘/Ctrl+B",
+        Res.string.focus_message_input to "⌘/Ctrl+L",
+        Res.string.settings to "⌘/Ctrl+,",
+        Res.string.cancel_current_run to "Esc",
+    )
+    SettingsGroup(tr(Res.string.conversation_shortcuts)) {
+        chatShortcuts.forEachIndexed { idx, (labelRes, binding) ->
+            if (idx > 0) SettingsDivider()
+            ShortcutInfoRow(tr(labelRes), binding, Modifier.fillMaxWidth())
+        }
     }
-    Text(tr(Res.string.control_shortcuts), fontSize = 15.sp)
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ControlAction.entries.forEach { action ->
+    SettingsGroup(tr(Res.string.control_shortcuts)) {
+        ControlAction.entries.forEachIndexed { idx, action ->
+            if (idx > 0) SettingsDivider()
             ShortcutRow(actionLabel(action), control.shortcuts[action].label, capturing == action,
-                Modifier.widthIn(min = 250.dp, max = 340.dp).weight(1f)) {
+                Modifier.fillMaxWidth()) {
                 onCapture(if (capturing == action) null else action)
-                }
+            }
         }
     }
 }
@@ -452,13 +652,24 @@ internal fun ShortcutsSettingsContent(model: ConsoleController, capturing: Contr
 internal fun RemoteLedColorPicker(label: String, tag: String, value: RobotLedColor, modifier: Modifier,
                                   onValid: (RobotLedColor) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Button({ open = true }, modifier.heightIn(min = 56.dp).testTag(tag).semantics { stateDescription = value.hex }) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(28.dp).background(rgbColor(value.hex), RoundedCornerShape(8.dp)))
-            Text(label, Modifier.weight(1f), fontSize = 14.sp)
-            Text("›", Modifier.clearAndSetSemantics {}, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        }
+    Row(
+        modifier = modifier
+            .heightIn(min = 56.dp)
+            .testTag(tag)
+            .semantics { stateDescription = value.hex }
+            .clickable(role = Role.Button) { open = true }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(rgbColor(value.hex)),
+        )
+        Text(label, Modifier.weight(1f), fontSize = 15.sp)
+        Text(value.hex.uppercase(), style = HanppieTheme.typography.codeCompact, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        WorkbenchIcon(WorkbenchGlyph.CHEVRON_RIGHT, MiuixTheme.colorScheme.onSurfaceVariantSummary, Modifier.size(18.dp))
     }
     if (open) {
         val initial = remember { rgbColor(value.hex).toHsv() }
@@ -516,25 +727,28 @@ internal fun CompactNumberField(value: Double, label: String, modifier: Modifier
 
 @Composable
 private fun ShortcutRow(label: String, binding: String, capturing: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Card(modifier, colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), fontSize = 13.sp)
-            Button(onClick, modifier = Modifier.heightIn(min = 48.dp),
-                insideMargin = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
-                colors = if (capturing) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors()) {
-                Text(if (capturing) tr(Res.string.press_a_key) else binding, fontSize = 12.sp)
-            }
+    Row(modifier.heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, Modifier.weight(1f), fontSize = 14.sp)
+        Button(onClick, modifier = Modifier.heightIn(min = 48.dp),
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+            colors = if (capturing) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors()) {
+            Text(if (capturing) tr(Res.string.press_a_key) else binding, fontSize = 12.sp)
         }
     }
 }
 
 @Composable
 private fun ShortcutInfoRow(label: String, binding: String, modifier: Modifier) {
-    Row(modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), fontSize = 13.sp)
-        Text(binding, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+    Row(modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, Modifier.weight(1f), fontSize = 14.sp)
+        Box(
+            Modifier.background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Text(binding, style = HanppieTheme.typography.codeCompact, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        }
     }
 }
 
@@ -579,20 +793,20 @@ private fun ModelOption(id: String, selected: Boolean, onSelect: () -> Unit) {
     }
 }
 
-/** The model as a user reads it: name, plain-language limits, and only meaningful capabilities. */
+/** Known model facts: plain-language limits and meaningful capabilities. */
 @Composable
-private fun ModelSummary(id: String, model: LLModel?) {
+private fun ModelSummary(model: LLModel?) {
     val facts = listOfNotNull(
         model?.contextLength?.let { length -> tr(Res.string.model_context_value, formatTokenCount(length)) },
         model?.maxOutputTokens?.let { tokens -> tr(Res.string.model_output_value, formatTokenCount(tokens)) },
     )
+    val labels = model?.capabilities.orEmpty().mapNotNull { capability -> capabilityLabel(capability.id) }.distinct()
+    if (facts.isEmpty() && labels.isEmpty()) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(id, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         if (facts.isNotEmpty()) {
             Text(facts.joinToString(" · "), fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
-        val labels = model?.capabilities.orEmpty().mapNotNull { capability -> capabilityLabel(capability.id) }.distinct()
         if (labels.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 labels.forEach { label ->

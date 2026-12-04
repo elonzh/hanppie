@@ -1,6 +1,12 @@
 package cn.elonzh.hanppie.ui.app
 
 import cn.elonzh.hanppie.ui.robot.telemetry.signalQualityLabel
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
@@ -31,6 +37,7 @@ import androidx.savedstate.serialization.SavedStateConfiguration
 import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.robot.lab.ScriptRunPhase
 import cn.elonzh.hanppie.ui.chat.ChatPage
+import cn.elonzh.hanppie.ui.chat.ChatSessionIndexPage
 import cn.elonzh.hanppie.ui.design.HanppieBrandAssets
 import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
 import cn.elonzh.hanppie.ui.design.HanppieTheme
@@ -75,11 +82,13 @@ private val workbenchNavigationConfiguration = SavedStateConfiguration {
             subclass(ScriptRoute.serializer())
             subclass(DebugRoute.serializer())
             subclass(ChatRoute.serializer())
+            subclass(ChatConversationRoute.serializer())
             subclass(SettingsRoute.serializer())
             subclass(UsageGuideRoute.serializer())
             subclass(RobotAlbumRoute.serializer())
             subclass(RobotWifiRoute.serializer())
             subclass(RobotAddressingRoute.serializer())
+            subclass(ReticleCalibrationRoute.serializer())
             subclass(RobotCalibrationRoute.serializer())
             subclass(RobotFirmwareRoute.serializer())
             subclass(RobotArmRoute.serializer())
@@ -152,6 +161,7 @@ internal fun Console(
         if (backStack.lastOrNull() != RobotWifiRoute) backStack.add(RobotWifiRoute)
     }
     var showRobotMaintenance by rememberSaveable { mutableStateOf(false) }
+    var showModelSettings by rememberSaveable { mutableStateOf(false) }
     var addressingExitRequested by remember { mutableStateOf(false) }
     fun requestAddressingExit(): Boolean {
         if (backStack.lastOrNull() != RobotAddressingRoute) return false
@@ -204,9 +214,14 @@ internal fun Console(
         model.haltRemote(); focus.clearFocus(); keyboard?.hide()
         if (backStack.lastOrNull() != RobotAddressingRoute) backStack.add(RobotAddressingRoute)
     }
+    fun openReticleCalibration() {
+        model.haltRemote(); focus.clearFocus(); keyboard?.hide()
+        if (backStack.lastOrNull() != ReticleCalibrationRoute) backStack.add(ReticleCalibrationRoute)
+    }
     fun navigate(index: Int) {
         if (requestAddressingExit() || requestCalibrationExit() || requestFirmwareExit() || requestArmExit()) return
         showRobotMaintenance = false
+        showModelSettings = false
         focus.clearFocus()
         keyboard?.hide()
         while (backStack.size > 1) backStack.removeLastOrNull()
@@ -215,6 +230,9 @@ internal fun Console(
     fun openHealth() {
         model.haltRemote()
         navigate(4); showRobotMaintenance = true
+    }
+    fun openModelSettings() {
+        navigate(4); showModelSettings = true
     }
     var chatScriptUnavailable by remember { mutableStateOf(false) }
     var pendingChatScript by remember { mutableStateOf<String?>(null) }
@@ -256,11 +274,6 @@ internal fun Console(
     fun goBack() {
         if (requestAddressingExit() || requestCalibrationExit() || requestFirmwareExit() || requestArmExit()) return
         if (backStack.lastOrNull() == RobotWifiRoute && model.robotWifi.state.value.busy) return
-        val guide = backStack.lastOrNull() as? UsageGuideRoute
-        if (guide?.topic != null) {
-            backStack[backStack.lastIndex] = if (guide.step > 0) guide.copy(step = guide.step - 1) else UsageGuideRoute()
-            return
-        }
         if (backStack.size > 1) backStack.removeLastOrNull()
         else if (backStack.lastOrNull() != RobotRoute) backStack[0] = RobotRoute
     }
@@ -335,7 +348,7 @@ internal fun Console(
         }
     }
     val systemBarDarkOverride = LocalSystemBarDarkOverride.current
-    val darkSceneBars = currentRoute == RobotRoute && cockpitActive
+    val darkSceneBars = (currentRoute == RobotRoute && cockpitActive) || currentRoute == ReticleCalibrationRoute
     DisposableEffect(systemBarDarkOverride, darkSceneBars) {
         systemBarDarkOverride?.value = if (darkSceneBars) true else null
         onDispose { systemBarDarkOverride?.value = null }
@@ -344,6 +357,22 @@ internal fun Console(
         backStack = backStack,
         modifier = Modifier.fillMaxSize(),
         onBack = ::goBack,
+        transitionSpec = {
+            if (backStack.size > 1) {
+                (slideInHorizontally(animationSpec = tween(220)) { it / 5 } + fadeIn(tween(220))) togetherWith
+                    fadeOut(tween(160))
+            } else {
+                fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+            }
+        },
+        popTransitionSpec = {
+            (slideInHorizontally(animationSpec = tween(220)) { -it / 6 } + fadeIn(tween(180))) togetherWith
+                (slideOutHorizontally(animationSpec = tween(220)) { it } + fadeOut(tween(200)))
+        },
+        predictivePopTransitionSpec = {
+            (slideInHorizontally(animationSpec = tween(220)) { -it / 6 } + fadeIn(tween(180))) togetherWith
+                (slideOutHorizontally(animationSpec = tween(220)) { it } + fadeOut(tween(200)))
+        },
         entryProvider = { key ->
             NavEntry(key) {
                 val route = key as WorkbenchRoute
@@ -357,15 +386,28 @@ internal fun Console(
                         val shortWindow = availableHeight < 480.dp
                         val compactHeader = compact || shortWindow
                         val inCockpit = route == RobotRoute && cockpitActive
-                        val showNavigation = !inCockpit && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute
-                        val isFullBleed = inCockpit
-                        val workspacePage = route == ScriptRoute || route == ChatRoute || route == RobotAlbumRoute || route == RobotWifiRoute || route == RobotAddressingRoute || route == RobotCalibrationRoute || route == RobotFirmwareRoute || route == RobotArmRoute || route == RobotExtensionRoute || route is UsageGuideRoute
+                        val showNavigation = !inCockpit &&
+                            route != ChatConversationRoute &&
+                            route != ReticleCalibrationRoute &&
+                            route != RobotAddressingRoute &&
+                            route != RobotCalibrationRoute &&
+                            route != RobotFirmwareRoute &&
+                            route != RobotArmRoute &&
+                            route != RobotExtensionRoute &&
+                            route !is UsageGuideRoute
+                        val isFullBleed = inCockpit || route == ReticleCalibrationRoute
+                        val workspacePage = route == ScriptRoute || route == ChatRoute || route == ChatConversationRoute || route == ReticleCalibrationRoute || route == RobotAlbumRoute || route == RobotWifiRoute || route == RobotAddressingRoute || route == RobotCalibrationRoute || route == RobotFirmwareRoute || route == RobotArmRoute || route == RobotExtensionRoute || route is UsageGuideRoute
                         val compressedHeight = availableHeight < 240.dp
-                        val compressedChat = route == ChatRoute && compressedHeight
+                        val compressedChat = (route == ChatRoute || route == ChatConversationRoute) && compressedHeight
+                        LaunchedEffect(route, useNavigationRail) {
+                            if (route == ChatConversationRoute && useNavigationRail && backStack.lastOrNull() == ChatConversationRoute) {
+                                backStack.removeLastOrNull()
+                            }
+                        }
                         val isConnectionGuide = route == ConnectionGuideRoute ||
                             route == DirectConnectionGuideRoute || route == RouterConnectionGuideRoute
                         val railWidth = if (shortWindow) 68.dp else 80.dp
-                        val horizontalPadding = if (inCockpit) 0.dp else if (compactHeader) HanppieDesignTokens.PagePaddingCompact
+                        val horizontalPadding = if (isFullBleed) 0.dp else if (compactHeader) HanppieDesignTokens.PagePaddingCompact
                         else HanppieDesignTokens.PagePaddingExpanded
                         val chatExpanded = (maxWidth - (if (showNavigation && useNavigationRail) railWidth else 0.dp) - horizontalPadding * 2) >= 840.dp
                         val connectionMode = connectionPreferences.robots.firstOrNull { it.ip == state.connectedAddress }?.mode
@@ -410,10 +452,10 @@ internal fun Console(
                                 Column(Modifier.weight(1f)
                                     .then(if (isFullBleed && hostBannerActive) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)) else Modifier)
                                     .then(if (showNavigation && !useNavigationRail) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)) else Modifier)
-                                    .then(if (workspacePage || inCockpit) Modifier else Modifier.widthIn(max = HanppieDesignTokens.PageMaxWidth))
+                                    .then(if (workspacePage || isFullBleed) Modifier else Modifier.widthIn(max = HanppieDesignTokens.PageMaxWidth))
                                     .fillMaxWidth()
                                     .padding(horizontal = horizontalPadding)
-                                    .padding(bottom = if (workspacePage && compressedHeight) 4.dp else if (workspacePage && shortWindow) 8.dp else if (workspacePage && compactHeader) 12.dp else if (workspacePage) 20.dp else 0.dp)) {
+                                    .padding(bottom = if (isFullBleed) 0.dp else if (workspacePage && compressedHeight) 4.dp else if (workspacePage && shortWindow) 8.dp else if (workspacePage && compactHeader) 12.dp else if (workspacePage) 20.dp else 0.dp)) {
                                     if (route == DebugRoute) {
                                         WorkbenchTopBar(
                                             title = tr(Res.string.debug),
@@ -460,13 +502,48 @@ internal fun Console(
                                                 )
                                             },
                                         )
-                                    } else if (routeTab != 1 && route != RobotRoute && route != SettingsRoute && route != RobotAlbumRoute && route != RobotWifiRoute && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute && route !is UsageGuideRoute && !isConnectionGuide) {
+                                    } else if (route == ChatConversationRoute) {
+                                        val activeSessionTitle = armChat.sessions.firstOrNull { it.id == armChat.sessionId }?.title
+                                            ?.takeIf { it.isNotBlank() } ?: tr(Res.string.chat)
+                                        WorkbenchTopBar(
+                                            title = activeSessionTitle,
+                                            compact = compactHeader,
+                                            dense = compressedChat,
+                                            onBack = ::goBack,
+                                            backLabel = tr(Res.string.back),
+                                            backTag = "chat-back",
+                                            actions = {
+                                                WorkbenchIconButton(
+                                                    label = tr(Res.string.new_chat),
+                                                    glyph = WorkbenchGlyph.ADD,
+                                                    onClick = { focus.clearFocus(); keyboard?.hide(); model.chat.newSession() },
+                                                    enabled = armChat.canBrowseSessions,
+                                                    quiet = true,
+                                                    tag = "chat-new-session",
+                                                )
+                                                ConnectionStatusChip(state, connectionMode = connectionMode) { connectionDetails = true }
+                                            },
+                                        )
+                                    } else if (routeTab != 1 && route != RobotRoute && route != SettingsRoute && route != ReticleCalibrationRoute && route != RobotAlbumRoute && route != RobotWifiRoute && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute && route !is UsageGuideRoute && !isConnectionGuide) {
                                         WorkbenchTopBar(
                                             title = if (routeTab == 0) tr(Res.string.my_robot) else tr(workbenchDestinations.first { it.route.topLevelIndex == routeTab }.title),
                                             compact = compactHeader,
                                             dense = compressedChat,
                                             actions = {
-                                                if (route == ChatRoute && !chatExpanded) {
+                                                if (route == ChatRoute && !useNavigationRail) {
+                                                    WorkbenchIconButton(
+                                                        label = tr(Res.string.new_chat),
+                                                        glyph = WorkbenchGlyph.ADD,
+                                                        onClick = {
+                                                            focus.clearFocus(); keyboard?.hide()
+                                                            model.chat.newSession()
+                                                            if (backStack.lastOrNull() != ChatConversationRoute) backStack.add(ChatConversationRoute)
+                                                        },
+                                                        enabled = armChat.canBrowseSessions,
+                                                        quiet = true,
+                                                        tag = "new-conversation",
+                                                    )
+                                                } else if (route == ChatRoute && !chatExpanded) {
                                                     WorkbenchIconButton(
                                                         label = tr(Res.string.conversations),
                                                         glyph = WorkbenchGlyph.CHAT,
@@ -479,22 +556,57 @@ internal fun Console(
                                             },
                                         )
                                     }
-                                    if (route == ChatRoute && chatScriptUnavailable) {
+                                    if ((route == ChatRoute || route == ChatConversationRoute) && chatScriptUnavailable) {
                                         Text(tr(Res.string.chat_script_unavailable), Modifier.padding(vertical = 8.dp),
                                             color = MiuixTheme.colorScheme.error, style = HanppieTheme.typography.bodySecondary)
                                     }
                                     when (route) {
-                                        ChatRoute -> ChatPage(model, Modifier.weight(1f),
+                                        ChatRoute -> if (!useNavigationRail) {
+                                            ChatSessionIndexPage(
+                                                model = model,
+                                                onOpenSession = { id ->
+                                                    focus.clearFocus(); keyboard?.hide()
+                                                    model.chat.openSession(id)
+                                                    if (backStack.lastOrNull() != ChatConversationRoute) backStack.add(ChatConversationRoute)
+                                                },
+                                                onNewSession = {
+                                                    focus.clearFocus(); keyboard?.hide()
+                                                    model.chat.newSession()
+                                                    if (backStack.lastOrNull() != ChatConversationRoute) backStack.add(ChatConversationRoute)
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        } else {
+                                            ChatPage(model, Modifier.weight(1f),
+                                                onOpenScript = { scriptId ->
+                                                    if (document.value.busy) return@ChatPage
+                                                    if (document.value.dirty) pendingChatScript = scriptId else openChatScript(scriptId)
+                                                }, onSettings = ::openModelSettings, historyOpenState = chatHistoryOpen)
+                                        }
+                                        ChatConversationRoute -> ChatPage(model, Modifier.weight(1f),
                                             onOpenScript = { scriptId ->
                                                 if (document.value.busy) return@ChatPage
                                                 if (document.value.dirty) pendingChatScript = scriptId else openChatScript(scriptId)
-                                            }, onSettings = { navigate(4) }, historyOpenState = chatHistoryOpen)
+                                            }, onSettings = ::openModelSettings, historyOpenState = chatHistoryOpen)
                                         SettingsRoute -> SettingsPage(model, Modifier.weight(1f), onAlbum = ::openAlbum, onWifi = ::openWifi,
-                                            showRobotMaintenance = showRobotMaintenance, onAddressing = ::openAddressing, onCalibration = ::openCalibration, onFirmware = ::openFirmware, onArm = ::openArm, onExtensions = ::openExtensions, onGuide = ::openGuide, onDiagnostics = ::openDiagnostics,
+                                            showRobotMaintenance = showRobotMaintenance, showModelSettings = showModelSettings,
+                                            onAddressing = ::openAddressing, onCalibration = ::openCalibration, onFirmware = ::openFirmware, onArm = ::openArm, onExtensions = ::openExtensions, onGuide = ::openGuide, onDiagnostics = ::openDiagnostics,
+                                            onCalibrateReticle = ::openReticleCalibration,
                                             connectionState = state, onConnectionDetails = { connectionDetails = true }, compactHeader = compactHeader)
+                                        ReticleCalibrationRoute -> cn.elonzh.hanppie.ui.robot.display.ReticleCalibrationPage(model, Modifier.weight(1f), ::goBack)
                                         is UsageGuideRoute -> UsageGuidePage(route.topic, route.step, Modifier.weight(1f),
                                             onBack = ::goBack,
-                                            onSelect = { topic -> backStack[backStack.lastIndex] = UsageGuideRoute(topic) },
+                                            onSelect = { topic ->
+                                                if (topic == null) {
+                                                    if (backStack.size > 1 && backStack[backStack.lastIndex - 1] == UsageGuideRoute()) {
+                                                        backStack.removeLastOrNull()
+                                                    } else {
+                                                        backStack[backStack.lastIndex] = UsageGuideRoute()
+                                                    }
+                                                } else {
+                                                    backStack.add(UsageGuideRoute(topic))
+                                                }
+                                            },
                                             onStep = { step -> backStack[backStack.lastIndex] = route.copy(step = step) },
                                             onOpen = { target -> when (target) {
                                                 GuideDestination.CONNECTION -> backStack.add(ConnectionGuideRoute)
@@ -539,7 +651,7 @@ internal fun Console(
                                         ScriptRoute -> ScriptPage(model, document, compact, onImport, onExport,
                                             currentOnHostError, onConnectionDetails = { connectionDetails = true },
                                             onImportAudio = onImportAudio,
-                                            onBackToOrigin = if (backStack.size > 1 && backStack[backStack.lastIndex - 1] == ChatRoute)
+                                            onBackToOrigin = if (backStack.size > 1 && backStack[backStack.lastIndex - 1] in listOf(ChatRoute, ChatConversationRoute))
                                                 ::goBack else null)
                                         DebugRoute -> DebugPage(model, state, diagnosticTab, { diagnosticTab = it }, compact,
                                             Modifier.weight(1f), onRobotFileUpload, onRobotFileDownload, onRobotFileOpen)
@@ -580,7 +692,7 @@ internal fun Console(
                                     }
                                 }
                                 if (routeTab != 1 && !inCockpit) ScriptRunBanner(state, compact = shortWindow, onOpen = { navigate(1) }, onStop = model::stop)
-                                if (showNavigation && !useNavigationRail) Box(
+                                if (showNavigation && !useNavigationRail && imeBottom == 0.dp) Box(
                                     Modifier.fillMaxWidth()
                                         .background(HanppieTheme.colors.navContainer)
                                         .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime).only(WindowInsetsSides.Bottom))
@@ -706,10 +818,13 @@ private fun WorkbenchNavRailItem(
 @Composable
 private fun ScriptRunBanner(state: ConsoleState, compact: Boolean = false, onOpen: () -> Unit, onStop: () -> Unit) {
     var now by remember { mutableStateOf(kotlin.time.Clock.System.now().toEpochMilliseconds()) }
+    var dismissedKey by rememberSaveable { mutableStateOf<String?>(null) }
     val active = state.scriptRunPhase.active
-    // A delivered stop command with no onboard confirmation stays in front of the user until the next run.
+    // A delivered stop command with no onboard confirmation stays visible until confirmed idle or dismissed.
     val unconfirmedStop = state.scriptRunPhase == ScriptRunPhase.STOP_UNCONFIRMED
-    val recentTerminal = state.scriptFinishedAtEpochMillis?.let { now - it < 8_000 } == true
+    val recentTerminal = (state.scriptRunPhase == ScriptRunPhase.COMPLETED || state.scriptRunPhase == ScriptRunPhase.FAILED) &&
+        state.scriptFinishedAtEpochMillis?.let { now - it < 8_000 } == true
+    val bannerKey = "${state.scriptRunId}:${state.scriptRunPhase}:${state.scriptFinishedAtEpochMillis}"
     LaunchedEffect(active, state.scriptFinishedAtEpochMillis) {
         while (active || state.scriptFinishedAtEpochMillis?.let { now - it < 8_000 } == true) {
             delay(1_000)
@@ -717,31 +832,45 @@ private fun ScriptRunBanner(state: ConsoleState, compact: Boolean = false, onOpe
         }
     }
     if (!active && !recentTerminal && !unconfirmedStop) return
+    if (!state.canStop && dismissedKey == bannerKey) return
     val elapsed = state.scriptStartedAtEpochMillis?.let { ((now - it).coerceAtLeast(0) / 1_000) }
     val elapsedText = elapsed?.let { "${it / 60}:${(it % 60).toString().padStart(2, '0')}" }
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 6.dp)
-        .testTag("script-run-banner").clickable(role = Role.Button, onClick = onOpen),
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 6.dp),
         colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainerHigh),
         insideMargin = PaddingValues(0.dp)) {
         Column {
             if (state.scriptRunPhase.progressing) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 10.dp),
+            Row(Modifier.fillMaxWidth().padding(end = if (compact) 4.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).background(scriptRunColor(state.scriptRunPhase), RoundedCornerShape(50)))
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(state.scriptTitle ?: tr(Res.string.script), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    val summaryParts = if (compact) {
-                        listOfNotNull(state.scriptStatus, elapsedText, state.scriptMessages.lastOrNull())
-                    } else listOfNotNull(state.scriptStatus, elapsedText)
-                    Text(summaryParts.joinToString(" · "), fontSize = 11.sp,
-                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    if (!compact) state.scriptMessages.lastOrNull()?.let {
-                        Text(it, fontSize = 11.sp, maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                Row(
+                    Modifier.weight(1f)
+                        .testTag("script-run-banner")
+                        .clickable(role = Role.Button, onClick = onOpen)
+                        .padding(
+                            start = if (compact) 12.dp else 14.dp,
+                            end = 8.dp,
+                            top = if (compact) 6.dp else 10.dp,
+                            bottom = if (compact) 6.dp else 10.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(8.dp).background(scriptRunColor(state.scriptRunPhase), RoundedCornerShape(50)))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(state.scriptTitle ?: tr(Res.string.script), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        val lastMessage = state.scriptMessages.lastOrNull()?.takeIf { it != state.scriptStatus }
+                        val summaryParts = if (compact) {
+                            listOfNotNull(state.scriptStatus, elapsedText, lastMessage)
+                        } else listOfNotNull(state.scriptStatus, elapsedText)
+                        Text(summaryParts.joinToString(" · "), fontSize = 11.sp,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        if (!compact) lastMessage?.let {
+                            Text(it, fontSize = 11.sp, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        }
                     }
                 }
                 if (state.canStop) {
@@ -751,6 +880,14 @@ private fun ScriptRunBanner(state: ConsoleState, compact: Boolean = false, onOpe
                         onClick = onStop,
                         danger = true,
                         tag = "script-banner-stop",
+                    )
+                } else {
+                    WorkbenchIconButton(
+                        label = tr(Res.string.close),
+                        glyph = WorkbenchGlyph.CLOSE,
+                        onClick = { dismissedKey = bannerKey },
+                        quiet = true,
+                        tag = "script-banner-dismiss",
                     )
                 }
             }

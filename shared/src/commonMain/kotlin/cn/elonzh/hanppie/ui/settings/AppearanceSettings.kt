@@ -27,12 +27,9 @@ internal fun NightMode.label(): String = tr(when (this) {
 internal fun AppearanceSetting() {
     val controller = LocalAppearance.current
     val settings = controller.settings
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(tr(Res.string.appearance), fontSize = 18.sp)
-        SettingsDropdown(tr(Res.string.night_mode), "night-mode", settings.nightMode.name,
-            NightMode.entries.map { it.name to it.label() }) { value ->
-            controller.update(settings.copy(nightMode = NightMode.valueOf(value)))
-        }
+    SettingsDropdown(tr(Res.string.night_mode), "night-mode", settings.nightMode.name,
+        NightMode.entries.map { it.name to it.label() }) { value ->
+        controller.update(settings.copy(nightMode = NightMode.valueOf(value)))
     }
 }
 

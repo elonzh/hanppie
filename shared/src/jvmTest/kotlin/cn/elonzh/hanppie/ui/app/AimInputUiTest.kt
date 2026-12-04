@@ -151,8 +151,8 @@ class AimInputUiTest {
                 onNodeWithTag("aim-gyro-sensitivity").performSemanticsAction(SemanticsActions.SetProgress) { it(25f) }
                 onNodeWithTag("aim-gyro-direction-selector").performScrollTo().performClick()
                 onNodeWithTag("aim-gyro-direction-true").performClick()
-                onNodeWithTag("settings-save").performClick()
-                waitUntil(timeoutMillis = 5000) { !model.settingsBusy.value }
+                onNodeWithTag("settings-save").assertDoesNotExist()
+                waitUntil(timeoutMillis = 5000) { !model.settingsBusy.value && runBlocking { store.load() }.control.aimInput == AimInputSettings(gyroSensitivity = 25, gyroInvertY = true) }
                 assertEquals(AimInputSettings(gyroSensitivity = 25, gyroInvertY = true), runBlocking { store.load() }.control.aimInput)
                 onNodeWithTag("aim-gyro-direction-selector").performScrollTo()
                 capture("settings-gyro")

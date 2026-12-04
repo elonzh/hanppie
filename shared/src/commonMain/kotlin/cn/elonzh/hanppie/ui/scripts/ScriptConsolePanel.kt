@@ -120,9 +120,13 @@ internal fun ScriptConsolePanel(
         }
         return
     }
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (lines.lastIndex).coerceAtLeast(0))
+    var previousLineCount by remember { mutableStateOf(lines.size) }
     LaunchedEffect(lines.size) {
-        if (lines.isNotEmpty()) listState.animateScrollToItem(lines.lastIndex)
+        if (lines.size > previousLineCount && lines.isNotEmpty()) {
+            listState.animateScrollToItem(lines.lastIndex)
+        }
+        previousLineCount = lines.size
     }
     BoxWithConstraints(modifier) {
         // Short landscape windows keep compact spacing around the status and log.

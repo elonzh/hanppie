@@ -178,6 +178,7 @@ class ScriptLibraryTest {
             )
             val presets = repo.presets()
             assertEquals(12, presets.size)
+            assertEquals("friday-disco", presets.first().id)
             assertEquals(12, presets.map { it.id }.distinct().size)
             presets.forEach {
                 assertTrue(Regex("(?m)^def start\\(\\):$").containsMatchIn(it.source), it.id)

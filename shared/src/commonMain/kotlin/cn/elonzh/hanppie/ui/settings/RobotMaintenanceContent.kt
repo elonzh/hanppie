@@ -26,24 +26,50 @@ internal fun RobotMaintenanceContent(model: ConsoleController, select: (Settings
     SettingsGroup(tr(Res.string.maintenance_files_network)) {
         SettingsNavigationRow(tr(Res.string.camera_storage), tr(Res.string.maintenance_storage_summary),
             "settings-maintenance-storage") { select(SettingsDetail.STORAGE) }
-        onWifi?.let { SettingsNavigationRow(tr(Res.string.robot_wifi), tr(Res.string.maintenance_wifi_summary), "settings-wifi-open", onClick = it) }
-        if (sdr.visible) SettingsNavigationRow(tr(Res.string.sdr_title), tr(Res.string.maintenance_sdr_summary),
-            "settings-maintenance-sdr") { select(SettingsDetail.SDR) }
+        onWifi?.let {
+            SettingsDivider()
+            SettingsNavigationRow(tr(Res.string.robot_wifi), tr(Res.string.maintenance_wifi_summary), "settings-wifi-open", onClick = it)
+        }
+        if (sdr.visible) {
+            SettingsDivider()
+            SettingsNavigationRow(tr(Res.string.sdr_title), tr(Res.string.maintenance_sdr_summary),
+                "settings-maintenance-sdr") { select(SettingsDetail.SDR) }
+        }
     }
     if (onAddressing != null || onCalibration != null || onFirmware != null) SettingsGroup(tr(Res.string.maintenance_service_group)) {
         val addressing by model.robotAddressing.state.collectAsState()
         val calibration by model.robotCalibration.state.collectAsState()
         val firmware by model.robotFirmware.state.collectAsState()
-        onAddressing?.let { SettingsNavigationRow(tr(if (addressing.blocksControl) Res.string.addressing_continue else Res.string.addressing_title),
-            tr(Res.string.maintenance_addressing_summary), "settings-addressing-open", onClick = it) }
-        onCalibration?.let { SettingsNavigationRow(tr(if (calibration.blocksControl) Res.string.calibration_continue else Res.string.calibration_title),
-            tr(Res.string.maintenance_calibration_summary), "settings-calibration-open", onClick = it) }
-        onFirmware?.let { SettingsNavigationRow(tr(if (firmware.blocksControl) Res.string.firmware_continue else Res.string.firmware_title),
-            tr(Res.string.maintenance_firmware_summary), "settings-firmware-open", onClick = it) }
+        var added = false
+        onAddressing?.let {
+            SettingsNavigationRow(tr(if (addressing.blocksControl) Res.string.addressing_continue else Res.string.addressing_title),
+                tr(Res.string.maintenance_addressing_summary), "settings-addressing-open", onClick = it)
+            added = true
+        }
+        onCalibration?.let {
+            if (added) SettingsDivider()
+            SettingsNavigationRow(tr(if (calibration.blocksControl) Res.string.calibration_continue else Res.string.calibration_title),
+                tr(Res.string.maintenance_calibration_summary), "settings-calibration-open", onClick = it)
+            added = true
+        }
+        onFirmware?.let {
+            if (added) SettingsDivider()
+            SettingsNavigationRow(tr(if (firmware.blocksControl) Res.string.firmware_continue else Res.string.firmware_title),
+                tr(Res.string.maintenance_firmware_summary), "settings-firmware-open", onClick = it)
+        }
     }
     SettingsGroup(tr(Res.string.maintenance_accessories_group)) {
-        onArm?.let { SettingsNavigationRow(tr(Res.string.arm_title), tr(Res.string.maintenance_arm_summary), "settings-arm-open", onClick = it) }
-        onExtensions?.let { SettingsNavigationRow(tr(Res.string.extensions_title), tr(Res.string.maintenance_extensions_summary), "settings-extensions-open", onClick = it) }
+        var added = false
+        onArm?.let {
+            SettingsNavigationRow(tr(Res.string.arm_title), tr(Res.string.maintenance_arm_summary), "settings-arm-open", onClick = it)
+            added = true
+        }
+        onExtensions?.let {
+            if (added) SettingsDivider()
+            SettingsNavigationRow(tr(Res.string.extensions_title), tr(Res.string.maintenance_extensions_summary), "settings-extensions-open", onClick = it)
+            added = true
+        }
+        if (added) SettingsDivider()
         SettingsNavigationRow(tr(Res.string.display_external_lights), tr(Res.string.display_external_lights_summary),
             "settings-maintenance-lighting") { select(SettingsDetail.LIGHTING) }
     }

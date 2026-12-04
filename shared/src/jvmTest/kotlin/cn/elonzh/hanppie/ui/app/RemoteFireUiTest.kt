@@ -137,7 +137,7 @@ class RemoteFireUiTest {
 
             assertEquals(1, session.labStopCount.get())
             assertEquals(ScriptRunPhase.STOP_UNCONFIRMED, model.state.value.scriptRunPhase)
-            assertEquals("停止命令已发送；未获得机内停止确认。", model.state.value.scriptStatus)
+            assertEquals("已发送停止请求", model.state.value.scriptStatus)
             assertNull(model.state.value.scriptFinishedAtEpochMillis)
             assertTrue(model.state.value.canRun("def start():\n    pass\n"), "A delivered stop command must not block the next run")
             assertFalse(model.state.value.canStop)

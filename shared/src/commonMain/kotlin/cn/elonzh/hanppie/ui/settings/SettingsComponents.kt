@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.clip
+import cn.elonzh.hanppie.ui.design.HanppieTheme
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import top.yukonga.miuix.kmp.basic.Card
@@ -25,13 +27,26 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 /** A named set of related settings. Rows share one surface rather than looking like actions. */
 @Composable
 internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.padding(horizontal = 4.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer)) {
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, Modifier.padding(horizontal = 4.dp), style = HanppieTheme.typography.caption,
+            fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        Card(
+            Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card),
+            colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+        ) {
             Column(Modifier.fillMaxWidth(), content = content)
         }
     }
+}
+
+@Composable
+internal fun SettingsDivider(horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp) {
+    Box(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = horizontalPadding)
+            .height(1.dp)
+            .background(MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.45f)),
+    )
 }
 
 @Composable

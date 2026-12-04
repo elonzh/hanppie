@@ -195,6 +195,118 @@ class UiReviewRegressionTest {
     }
 
     @Test
+    fun runningScriptAutoCollapsesCodeEditorAndAllowsReExpandingInPortrait() = runDesktopComposeUiTest(width = 390, height = 780) {
+        Localization.initialize("zh", "zh")
+        val model = testConsoleModel()
+        model.state.value = model.state.value.copy(
+            connected = true,
+            scriptTitle = "周五狂欢舞",
+            scriptMessages = listOf("Beck Martin: Ready!", "启动自带干冰烟雾机: 噗——", ">>> Techno Beat Drop! <<<"),
+        )
+        val doc = mutableStateOf(EditorDocument(
+            scriptId = "friday",
+            title = "周五狂欢舞",
+            source = "def start():\n    log_ctrl.print_msg('Ready!')\n    time.sleep(1)\n",
+        ))
+        fun savePng(name: String) {
+            val bitmap = onRoot().captureToImage()
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.readPixels(pixels)
+            val image = BufferedImage(bitmap.width, bitmap.height, BufferedImage.TYPE_INT_ARGB)
+            image.setRGB(0, 0, bitmap.width, bitmap.height, pixels, 0, bitmap.width)
+            val file = File("build/reports/ui/$name.png")
+            file.parentFile.mkdirs()
+            ImageIO.write(image, "png", file)
+        }
+        try {
+            setContent {
+                TestWorkbenchTheme {
+                    ScriptPage(model, doc, compact = true, onImport = {}, onExport = {}, onHostError = {})
+                }
+            }
+            waitForIdle()
+            onNodeWithTag("script-editor").assertIsDisplayed()
+            onNodeWithTag("script-run").performClick()
+            waitForIdle()
+            // Running collapses the code body and expands the log panel into the freed space.
+            onNodeWithTag("script-editor").assertDoesNotExist()
+            onNodeWithTag("script-code-toggle").assertIsDisplayed()
+            onNodeWithTag("script-run-log").assertIsDisplayed()
+            val collapsedConsoleHeight = onNodeWithTag("script-console").fetchSemanticsNode().boundsInRoot.height
+            assertTrue(collapsedConsoleHeight > 450f, "Expected expanded log console > 450px, got $collapsedConsoleHeight")
+            savePng("script-run-code-collapsed-portrait")
+
+            // Tapping the collapsed code bar expands the code editor again while keeping logs visible.
+            onNodeWithTag("script-code-toggle").performClick()
+            waitForIdle()
+            onNodeWithTag("script-editor").assertIsDisplayed()
+            onNodeWithTag("script-run-log").assertIsDisplayed()
+            val normalConsoleHeight = onNodeWithTag("script-console").fetchSemanticsNode().boundsInRoot.height
+            assertTrue(collapsedConsoleHeight > normalConsoleHeight * 2f,
+                "Collapsed-code log ($collapsedConsoleHeight) should be >2x taller than split log ($normalConsoleHeight)")
+            savePng("script-run-code-expanded-portrait")
+
+            // User can collapse the code editor again manually, and collapsing the console restores the editor.
+            onNodeWithTag("script-code-toggle").performClick()
+            waitForIdle()
+            onNodeWithTag("script-editor").assertDoesNotExist()
+            onNodeWithTag("script-console-collapse").performClick()
+            waitForIdle()
+            onNodeWithTag("script-editor").assertIsDisplayed()
+            onNodeWithTag("script-run-log").assertDoesNotExist()
+        } finally {
+            model.close()
+            Localization.initialize("zh", null)
+        }
+    }
+
+    @Test
+    fun runningScriptAutoCollapsesCodeEditorAndExpandsLogInDesktop() = runDesktopComposeUiTest(width = 1280, height = 720) {
+        Localization.initialize("zh", "zh")
+        val model = testConsoleModel()
+        model.state.value = model.state.value.copy(
+            connected = true,
+            scriptTitle = "周五狂欢舞",
+            scriptMessages = listOf("Beck Martin: Ready!", ">>> Techno Beat Drop! <<<"),
+        )
+        val doc = mutableStateOf(EditorDocument(
+            scriptId = "friday",
+            title = "周五狂欢舞",
+            source = "def start():\n    log_ctrl.print_msg('Ready!')\n",
+        ))
+        try {
+            setContent {
+                TestWorkbenchTheme {
+                    ScriptPage(model, doc, compact = false, onImport = {}, onExport = {}, onHostError = {})
+                }
+            }
+            waitForIdle()
+            onNodeWithTag("script-editor").assertIsDisplayed()
+            val sideConsoleWidth = onNodeWithTag("script-console").fetchSemanticsNode().boundsInRoot.width
+            onNodeWithTag("script-run").performClick()
+            waitForIdle()
+            onNodeWithTag("script-editor").assertDoesNotExist()
+            val expandedConsoleWidth = onNodeWithTag("script-console").fetchSemanticsNode().boundsInRoot.width
+            assertTrue(expandedConsoleWidth > sideConsoleWidth * 1.8f,
+                "Desktop expanded log ($expandedConsoleWidth) should be much wider than side pane ($sideConsoleWidth)")
+            val bitmap = onRoot().captureToImage()
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.readPixels(pixels)
+            val image = BufferedImage(bitmap.width, bitmap.height, BufferedImage.TYPE_INT_ARGB)
+            image.setRGB(0, 0, bitmap.width, bitmap.height, pixels, 0, bitmap.width)
+            val file = File("build/reports/ui/script-run-code-collapsed-desktop.png")
+            file.parentFile.mkdirs()
+            ImageIO.write(image, "png", file)
+            onNodeWithTag("script-code-toggle").performClick()
+            waitForIdle()
+            onNodeWithTag("script-editor").assertIsDisplayed()
+        } finally {
+            model.close()
+            Localization.initialize("zh", null)
+        }
+    }
+
+    @Test
     fun narrowAlbumTopBarBackReturnsFromDetailToListBeforeLeavingPage() = runDesktopComposeUiTest(width = 390, height = 800) {
         Localization.initialize("en", "en")
         val dir = Files.createTempDirectory("hanppie-album-back").toFile()

@@ -40,6 +40,7 @@ class LabController internal constructor(private val session: LabChannel,
     private var digest: ByteArray? = null
     private var runId: String? = null
     private var audioDigests = emptyMap<Int, String>()
+    private var soundStopTaskId = 0x20
     @Volatile private var modeToken = Any()
     private val stopFence = AtomicLong(0L)
     private var uploadedStopFence = -1L
@@ -192,7 +193,7 @@ class LabController internal constructor(private val session: LabChannel,
         mutex.withLock {
             check(session.connected) { "机器人未连接，无法发送停止命令" }
             session.withLabAccess(this) {
-                finishLocked(stopMetadata = program?.metadata(Protocol.SCRIPT_CTRL_STOP))
+                finishLocked(stopMetadata = program?.metadata(Protocol.SCRIPT_CTRL_STOP), stopAudio = true)
             }
             log("停止命令已发送")
         }
@@ -222,7 +223,7 @@ class LabController internal constructor(private val session: LabChannel,
                 else -> return@withLock false
             }
             session.withLabAccess(this) {
-                finishLocked(stopMetadata = metadata)
+                finishLocked(stopMetadata = metadata, stopAudio = true)
             }
             log("停止命令已发送")
             true
@@ -240,14 +241,42 @@ class LabController internal constructor(private val session: LabChannel,
         true
     }
 
-    private suspend fun finishLocked(stopMetadata: ByteArray?) {
+    private suspend fun finishLocked(stopMetadata: ByteArray?, stopAudio: Boolean = false) {
         session.setLabRun(null)
         stopMetadata?.let {
             session.send(Protocol.HOST_SCRATCH_SYS, Protocol.ATTR_NEED_ACK, Protocol.CMDSET_RM, Protocol.CMD_RM_SCRIPT_CTRL, it); delay(52)
         }
+        if (stopAudio) {
+            // Live S1 hardware verification proved hdvt_uav tracks audio playback ownership by DUSS
+            // sender ID: Lab scripts play custom audio via dji_scratch (HOST_SCRATCH_SCRIPT = 0xc9),
+            // so HOST_MOBILE (0x02) stop frames cannot stop it. Sending the official 0x3f/0xb3 stop
+            // payload (byte1=0x04, exact sound_id, play_ctrl=0, incrementing task_id) with
+            // sender=HOST_SCRATCH_SCRIPT silences the active custom audio slot immediately.
+            for (slot in audioDigests.keys.sorted()) {
+                session.send(
+                    Protocol.HOST_HDVT_UAV, Protocol.ATTR_NEED_ACK, Protocol.CMDSET_RM,
+                    Protocol.CMD_RM_PLAY_SOUND_TASK,
+                    Protocol.playSoundTaskStopPayload(Protocol.CUSTOM_AUDIO_BASE_ID + slot, nextSoundStopTaskId()),
+                    sender = Protocol.HOST_SCRATCH_SCRIPT,
+                )
+                delay(20)
+            }
+            session.send(
+                Protocol.HOST_HDVT_UAV, Protocol.ATTR_NEED_ACK, Protocol.CMDSET_RM,
+                Protocol.CMD_RM_PLAY_SOUND_TASK,
+                Protocol.playSoundTaskStopPayload(0, nextSoundStopTaskId()),
+                sender = Protocol.HOST_SCRATCH_SCRIPT,
+            )
+        }
         session.send(Protocol.HOST_SCRATCH_SCRIPT, Protocol.ATTR_ACK, Protocol.CMDSET_RM, Protocol.CMD_RM_CUSTOM_UI_ATTRIBUTE_SET, byteArrayOf(0), sender = Protocol.HOST_SCRATCH_CLIENT)
         startRequested = false
         session.labMode()
+    }
+
+    private fun nextSoundStopTaskId(): Int {
+        val current = soundStopTaskId
+        soundStopTaskId = if (current >= 0xff) 0x20 else current + 1
+        return current
     }
 
     private suspend fun checkCurrent(token: Any) {

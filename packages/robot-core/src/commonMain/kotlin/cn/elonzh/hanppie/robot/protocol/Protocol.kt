@@ -101,6 +101,7 @@ object Protocol {
     const val CMD_RM_GAMECTRL_CMD = 0x0a
     const val CMD_RM_MODULE_STATUS_PUSH = 0x12
     const val CMD_RM_WORK_MODE_SET = 0x19
+    const val CMD_RM_PLAY_SOUND = 0x1a
     const val CMD_RM_SET_SPEAKER_VOLUME = 0x1b
     const val CMD_RM_GET_SPEAKER_VOLUME = 0x1c
     const val CMD_RM_AUDIO_TO_APP = 0x1d
@@ -146,6 +147,20 @@ object Protocol {
     const val MODE_LAB = "020302"
     const val MODE_REMOTE = "0b0300"
     const val MODE_EXIT_PREF = "010300"
+
+    // Official RoboMaster App ActionPlaySound / RecordAudioPanel.StopSoundFile(soundId) stop frame
+    // (HDVT_UAV, cmdset 0x3f, cmdid 0xb3):
+    // [task_id:u8][0x04 (freq=1<<2 | task_ctrl=0)][sound_id:u32 LE][play_ctrl:u8=0 Stop][interval:u16 LE=0][times:u8=0]
+    const val CUSTOM_AUDIO_BASE_ID = 0x10010
+    fun playSoundTaskStopPayload(soundId: Int = 0, taskId: Int = 6): ByteArray = byteArrayOf(
+        (taskId and 0xff).toByte(),
+        0x04,
+        (soundId and 0xff).toByte(),
+        ((soundId ushr 8) and 0xff).toByte(),
+        ((soundId ushr 16) and 0xff).toByte(),
+        ((soundId ushr 24) and 0xff).toByte(),
+        0, 0, 0, 0,
+    )
 
     // SCRIPT_CTRL markers (cmd 0xa3)
     const val SCRIPT_CTRL_METADATA_FULL = 0x21

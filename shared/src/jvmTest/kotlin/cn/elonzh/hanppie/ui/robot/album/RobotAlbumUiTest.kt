@@ -237,7 +237,26 @@ class RobotAlbumUiTest {
         } finally { model.close() }
     }
 
-
+    @Test fun horizontalSwipeSwitchesBetweenRobotSdAndLocalMedia() {
+        Localization.initialize("zh", null)
+        val root = Files.createTempDirectory("hanppie-album-swipe").toFile()
+        val service = AlbumFixture()
+        val localFile = File(root, "sd-1000-101-00000000-0000-0000-0000-000000000000.jpg").apply { writeBytes(service.photo) }
+        val model = testConsoleModel(albumDirectory = { PlatformFile(root) })
+        model.mediaSettings.value = model.mediaSettings.value.copy(captureStorage = CaptureStorage.ROBOT_SD)
+        model.robotAlbum.attach(service)
+        try {
+            rule.setContent { TestWorkbenchTheme { RobotAlbumPage(model, onBack = {}) } }
+            rule.waitUntil(3_000) { rule.onAllNodesWithTag("album-entry-1").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag("album-entry-1").assertIsDisplayed()
+            rule.onNodeWithTag("album-pager").performTouchInput { swipeLeft() }
+            rule.waitUntil(3_000) { rule.onAllNodesWithText(localFile.name).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText(localFile.name).assertIsDisplayed()
+            rule.onNodeWithTag("album-pager").performTouchInput { swipeRight() }
+            rule.waitUntil(3_000) { rule.onAllNodesWithTag("album-entry-1").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag("album-entry-1").assertIsDisplayed()
+        } finally { model.close(); root.deleteRecursively() }
+    }
 }
 
 @OptIn(ExperimentalTestApi::class)
@@ -247,6 +266,53 @@ class RobotAlbumLayoutTest {
     @Test fun desktopLandscape() = layout(1280, 720)
     @Test fun chineseLargeText() = layout(844, 390, "zh", 1.4f)
     @Test fun englishLargeText() = layout(844, 390, "en", 1.4f)
+
+    @Test fun emptyRemoteRetryShowsOnlyCenteredLoadingAndCompactErrorUi() = runDesktopComposeUiTest(width = 390, height = 780) {
+        Localization.initialize("zh", "zh")
+        val root = Files.createTempDirectory("hanppie-album-error-loading").toFile()
+        val model = testConsoleModel(albumDirectory = { PlatformFile(root) })
+        model.mediaSettings.value = model.mediaSettings.value.copy(captureStorage = CaptureStorage.ROBOT_SD)
+        val service = AlbumFixture().apply { listError = true }
+        model.robotAlbum.attach(service)
+        val retryGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val refreshGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        try {
+            setContent { TestWorkbenchTheme { RobotAlbumPage(model, Modifier.fillMaxSize().padding(16.dp), onBack = {}) } }
+            waitUntil(timeoutMillis = 3_000) { onAllNodesWithTag("album-remote-retry").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithTag("album-remote-retry").assertIsDisplayed()
+            onNodeWithTag("album-center-loading").assertDoesNotExist()
+            onNodeWithTag("album-refresh-loading").assertDoesNotExist()
+            snapshot("album-remote-error-portrait", onRoot())
+
+            service.listError = false
+            service.listGate = retryGate
+            onNodeWithTag("album-remote-retry").performClick()
+            waitUntil(timeoutMillis = 3_000) { onAllNodesWithTag("album-center-loading").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithTag("album-center-loading").assertIsDisplayed()
+            onNodeWithTag("album-refresh-loading").assertDoesNotExist()
+            snapshot("album-remote-loading-portrait", onRoot())
+
+            retryGate.complete(Unit)
+            waitUntil(timeoutMillis = 3_000) { onAllNodesWithTag("album-entry-1").fetchSemanticsNodes().isNotEmpty() }
+
+            service.listGate = refreshGate
+            onNodeWithTag("album-refresh").performClick()
+            waitUntil(timeoutMillis = 3_000) { onAllNodesWithTag("album-refresh-loading").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithTag("album-refresh-loading").assertIsDisplayed()
+            onNodeWithTag("album-center-loading").assertDoesNotExist()
+            val topLoadingBounds = onNodeWithTag("album-refresh-loading").fetchSemanticsNode().boundsInRoot
+            assertTrue(topLoadingBounds.width <= 24f && topLoadingBounds.height <= 24f,
+                "Top bar refresh spinner should be compact (<= 24px), got ${topLoadingBounds.width}x${topLoadingBounds.height}")
+            refreshGate.complete(Unit)
+            waitUntil(timeoutMillis = 3_000) { !model.robotAlbum.state.value.busy }
+        } finally {
+            retryGate.complete(Unit)
+            refreshGate.complete(Unit)
+            model.close()
+            root.deleteRecursively()
+            Localization.initialize("zh", null)
+        }
+    }
 
     private fun layout(width: Int, height: Int, language: String = "zh", fontScale: Float = 1f) =
         runDesktopComposeUiTest(width = width, height = height) {

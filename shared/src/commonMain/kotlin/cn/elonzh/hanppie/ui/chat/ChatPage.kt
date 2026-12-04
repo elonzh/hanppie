@@ -3,6 +3,7 @@ package cn.elonzh.hanppie.ui.chat
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
@@ -11,19 +12,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -41,9 +51,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,6 +67,8 @@ import cn.elonzh.hanppie.ui.design.WorkbenchDialog
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.design.WorkbenchIconButton
+import cn.elonzh.hanppie.ui.i18n.DateTimeStyle
+import cn.elonzh.hanppie.ui.i18n.formatLocalDateTime
 import cn.elonzh.hanppie.ui.i18n.tr
 import kotlinx.serialization.json.*
 import top.yukonga.miuix.kmp.basic.*
@@ -76,12 +86,12 @@ internal fun ChatPage(
 ) {
     val state by model.chat.state.collectAsState()
     val config by model.modelSettings.collectAsState()
-    var composerValue by remember(state.sessionId) { mutableStateOf(TextFieldValue(state.draft)) }
+    val composerState = remember(state.sessionId) { TextFieldState(state.draft) }
     LaunchedEffect(state.sessionId, state.draft) {
         // Collection can lag a local edit; never replace it with an older collected draft.
         val draft = model.chat.state.value.draft
-        if (composerValue.text != draft) {
-            composerValue = TextFieldValue(draft, TextRange(draft.length))
+        if (composerState.text.toString() != draft) {
+            composerState.setTextAndPlaceCursorAtEnd(draft)
         }
     }
     val focus = LocalFocusManager.current
@@ -96,6 +106,7 @@ internal fun ChatPage(
     var renameTarget by remember { mutableStateOf<AgentSession?>(null) }
     var renameTitle by rememberSaveable { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<AgentSession?>(null) }
+    var apiKeyRequiredPrompt by remember { mutableStateOf(false) }
     fun sendDraft(): Boolean {
         val current = model.chat.state.value
         val message = current.draft
@@ -103,7 +114,7 @@ internal fun ChatPage(
             if (config.apiKey.isBlank()) {
                 focus.clearFocus()
                 keyboard?.hide()
-                onSettings()
+                apiKeyRequiredPrompt = true
                 return true
             } else {
                 return model.chat.send(message, config, current.sessionId, current.draftGeneration)
@@ -204,6 +215,28 @@ internal fun ChatPage(
         }
     }
 
+    WorkbenchDialog(
+        show = apiKeyRequiredPrompt,
+        onDismissRequest = { apiKeyRequiredPrompt = false },
+        title = tr(Res.string.chat_api_key_required_title),
+        summary = tr(Res.string.chat_api_key_required_summary),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ apiKeyRequiredPrompt = false }, Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(tr(Res.string.cancel))
+            }
+            Button(
+                onClick = {
+                    apiKeyRequiredPrompt = false
+                    onSettings()
+                },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("chat-configure-model"),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                Text(tr(Res.string.chat_open_model_settings))
+            }
+        }
+    }
     renameTarget?.let { conversation ->
         WorkbenchDialog(show = true, onDismissRequest = { renameTarget = null }, title = tr(Res.string.rename_conversation)) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -427,31 +460,263 @@ internal fun ChatPage(
                 }
             }
         }
-        val overLimit = composerValue.text.length > MAX_CHAT_INPUT_LENGTH
+        val composerText = composerState.text.toString()
+        val overLimit = composerText.length > MAX_CHAT_INPUT_LENGTH
         if (overLimit) Text(tr(Res.string.message_too_long), Modifier.testTag("chat-input-limit"),
             color = MiuixTheme.colorScheme.error, fontSize = 12.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             if (inlineHistoryButton) ComposerIcon(tr(Res.string.conversations), WorkbenchGlyph.CHAT,
                 enabled = state.canBrowseSessions) { focus.clearFocus(); keyboard?.hide(); historyOpen = true }
-            TextField(composerValue, { value ->
-                composerValue = value
-                model.chat.updateDraft(value.text)
-            }, Modifier.weight(1f).focusRequester(composerFocus).testTag("chat-input")
-                .onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && event.key == Key.Enter &&
-                        !event.isShiftPressed && composerValue.composition == null) {
-                        if (model.chat.state.value.viewingActiveRun || overLimit) true else sendDraft()
-                    } else false
+            ChatComposer(
+                state = composerState,
+                onTextChanged = model.chat::updateDraft,
+                placeholder = tr(Res.string.message),
+                maxLines = if (shortWindow) 1 else 4,
+                overLimit = overLimit,
+                focusRequester = composerFocus,
+                actionLabel = if (state.viewingActiveRun) tr(Res.string.cancel) else tr(Res.string.send),
+                actionGlyph = if (state.viewingActiveRun) WorkbenchGlyph.STOP else WorkbenchGlyph.SEND,
+                actionEnabled = state.viewingActiveRun || (state.canSend && composerText.isNotBlank() && !overLimit),
+                onEnterSubmit = {
+                    if (model.chat.state.value.viewingActiveRun || overLimit) true else sendDraft()
                 },
-                label = tr(Res.string.message), maxLines = if (shortWindow) 1 else 4)
-
-            ComposerIcon(if (state.viewingActiveRun) tr(Res.string.cancel) else tr(Res.string.send),
-                if (state.viewingActiveRun) WorkbenchGlyph.STOP else WorkbenchGlyph.SEND,
-                enabled = state.viewingActiveRun || (state.canSend && composerValue.text.isNotBlank() && !overLimit),
-                primary = true, onClick = { primaryAction() })
+                onPrimaryAction = { primaryAction() },
+                modifier = Modifier.weight(1f),
+            )
         }
         Spacer(Modifier.height(4.dp))
         }
+        }
+    }
+}
+
+/** Narrow portrait entry page showing conversations above the bottom navigation bar; selecting one enters full-screen chat. */
+@Composable
+internal fun ChatSessionIndexPage(
+    model: ConsoleController,
+    onOpenSession: (String) -> Unit,
+    onNewSession: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by model.chat.state.collectAsState()
+    var renameTarget by remember { mutableStateOf<AgentSession?>(null) }
+    var renameTitle by rememberSaveable { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<AgentSession?>(null) }
+
+    renameTarget?.let { conversation ->
+        WorkbenchDialog(show = true, onDismissRequest = { renameTarget = null }, title = tr(Res.string.rename_conversation)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextField(renameTitle, { renameTitle = it.take(80) }, label = tr(Res.string.conversation_title), singleLine = true)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ renameTarget = null }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr(Res.string.cancel)) }
+                    Button({ model.chat.renameSession(conversation.id, renameTitle); renameTarget = null },
+                        Modifier.weight(1f).heightIn(min = 48.dp), enabled = renameTitle.isNotBlank(),
+                        colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr(Res.string.save)) }
+                }
+            }
+        }
+    }
+    deleteTarget?.let { conversation ->
+        WorkbenchDialog(
+            show = true,
+            onDismissRequest = { deleteTarget = null },
+            title = tr(Res.string.delete_conversation),
+            summary = tr(Res.string.delete_conversation_warning, conversation.title),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ deleteTarget = null }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr(Res.string.cancel)) }
+                Button(
+                    onClick = { model.chat.deleteSession(conversation.id); deleteTarget = null },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("chat-delete-confirm"),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) { Text(tr(Res.string.delete)) }
+            }
+        }
+    }
+
+    val colors = MiuixTheme.colorScheme
+    Column(modifier.fillMaxSize().testTag("chat-session-index")) {
+        if (state.sessions.isEmpty()) {
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                androidx.compose.foundation.Image(
+                    org.jetbrains.compose.resources.painterResource(HanppieBrandAssets.avatar),
+                    null,
+                    Modifier.size(88.dp),
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    tr(Res.string.what_would_you_like_to_do),
+                    style = cn.elonzh.hanppie.ui.design.HanppieTheme.typography.subPageTitleCompact,
+                    color = colors.onSurface,
+                )
+                Spacer(Modifier.height(20.dp))
+                Button(
+                    onClick = onNewSession,
+                    enabled = state.canBrowseSessions,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("chat-index-start"),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text(tr(Res.string.new_chat))
+                }
+            }
+        } else {
+            LazyColumn(
+                Modifier.fillMaxSize().testTag("conversation-list"),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(state.sessions, key = { it.id }) { item ->
+                    val isActiveRun = item.id == state.activeRunSessionId && state.running
+                    val isCurrent = item.id == state.sessionId
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)),
+                        colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable(enabled = state.canBrowseSessions, role = Role.Button) {
+                                    onOpenSession(item.id)
+                                }
+                                .semantics { this.selected = isCurrent }
+                                .heightIn(min = 60.dp)
+                                .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    item.title,
+                                    style = cn.elonzh.hanppie.ui.design.HanppieTheme.typography.cardTitle,
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val createdText = formatLocalDateTime(item.createdAtEpochMillis, DateTimeStyle.SHORT)
+                                Text(
+                                    if (isActiveRun) {
+                                        "$createdText · ${tr(if (state.approval != null) Res.string.awaiting_approval else Res.string.agent_is_thinking)}"
+                                    } else createdText,
+                                    style = cn.elonzh.hanppie.ui.design.HanppieTheme.typography.caption,
+                                    color = if (isActiveRun) colors.primary else colors.onSurfaceVariantSummary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            ConversationActions(
+                                onRename = { renameTitle = item.title; renameTarget = item },
+                                onDelete = { deleteTarget = item },
+                                enabled = state.canBrowseSessions,
+                                canDelete = item.id != state.activeRunSessionId,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatComposer(
+    state: TextFieldState,
+    onTextChanged: (String) -> Unit,
+    placeholder: String,
+    maxLines: Int,
+    overLimit: Boolean,
+    focusRequester: FocusRequester,
+    actionLabel: String,
+    actionGlyph: WorkbenchGlyph,
+    actionEnabled: Boolean,
+    onEnterSubmit: () -> Boolean,
+    onPrimaryAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MiuixTheme.colorScheme
+    val currentOnTextChanged by rememberUpdatedState(onTextChanged)
+    var focused by remember { mutableStateOf(false) }
+    val borderColor = when {
+        overLimit -> colors.error
+        focused -> colors.primary.copy(alpha = 0.65f)
+        else -> colors.outline.copy(alpha = 0.30f)
+    }
+    val shape = RoundedCornerShape(26.dp)
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(colors.surfaceContainer)
+            .border(1.dp, borderColor, shape)
+            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val textStyle = cn.elonzh.hanppie.ui.design.HanppieTheme.typography.body.copy(
+            fontSize = 15.sp,
+            lineHeight = 22.sp,
+            color = colors.onSurface,
+        )
+        BasicTextField(
+            state = state,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .focusRequester(focusRequester)
+                .onFocusChanged { focused = it.isFocused }
+                .testTag("chat-input")
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Enter &&
+                        !event.isShiftPressed && state.composition == null
+                    ) {
+                        onEnterSubmit()
+                    } else false
+                },
+            textStyle = textStyle,
+            lineLimits = if (maxLines <= 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(1, maxLines),
+            inputTransformation = InputTransformation {
+                currentOnTextChanged(asCharSequence().toString())
+            },
+            cursorBrush = SolidColor(colors.primary),
+            decorator = { innerTextField ->
+                Box(
+                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (state.text.isEmpty()) {
+                        Text(
+                            placeholder,
+                            style = textStyle,
+                            color = colors.onSurfaceVariantSummary.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    innerTextField()
+                }
+            },
+        )
+        val buttonBg = if (actionEnabled) colors.primary else colors.surfaceContainerHighest
+        val buttonInk = if (actionEnabled) colors.onPrimary else colors.onSurfaceVariantSummary.copy(alpha = 0.45f)
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .then(if (actionEnabled) Modifier.clickable(role = Role.Button, onClick = onPrimaryAction) else Modifier)
+                .semantics {
+                    contentDescription = actionLabel
+                    role = Role.Button
+                    if (!actionEnabled) disabled()
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(CircleShape).background(buttonBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                WorkbenchIcon(actionGlyph, buttonInk, Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -517,9 +782,17 @@ private fun ConversationRow(
         RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .semantics { this.selected = selected }
         .padding(start = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        // One line per conversation: the title is the whole row and long titles are ellipsized.
-        Text(item.title, Modifier.weight(1f).padding(end = 4.dp), maxLines = 1,
-            overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Column(Modifier.weight(1f).padding(end = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(item.title, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(
+                formatLocalDateTime(item.createdAtEpochMillis, DateTimeStyle.SHORT),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = cn.elonzh.hanppie.ui.design.HanppieTheme.typography.caption,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
         ConversationActions(onRename, onDelete, enabled, canDelete)
     }
 }

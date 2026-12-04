@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.*
@@ -34,6 +36,19 @@ internal fun HeadingIndicator(relativeYaw: Double?, modifier: Modifier = Modifie
     val angle = degrees?.let { if (it > 0) "+$it°" else "$it°" } ?: "—"
     val description = if (degrees == null) tr(Res.string.chassis_gimbal_angle_unknown)
         else tr(Res.string.chassis_heading_camera_value, angle)
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val angleStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1.copy(
+        fontSize = 12.sp,
+        fontFeatureSettings = "tnum",
+    )
+    val fixedTextWidth = androidx.compose.runtime.remember(angleStyle, density) {
+        val maxPx = maxOf(
+            textMeasurer.measure("+360°", style = angleStyle, maxLines = 1).size.width,
+            textMeasurer.measure("-360°", style = angleStyle, maxLines = 1).size.width,
+        )
+        with(density) { maxPx.toDp() } + 2.dp
+    }
     Row(modifier.semantics { contentDescription = description }, verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Canvas(Modifier.size(20.dp)) {
@@ -63,12 +78,12 @@ internal fun HeadingIndicator(relativeYaw: Double?, modifier: Modifier = Modifie
         }
         Text(
             angle,
-            style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1.copy(
-                fontSize = 12.sp,
-                fontFeatureSettings = "tnum",
-            ),
+            modifier = Modifier.width(fixedTextWidth),
+            style = angleStyle,
+            textAlign = TextAlign.Center,
             color = HanppieDesignTokens.RemoteHudContent,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }

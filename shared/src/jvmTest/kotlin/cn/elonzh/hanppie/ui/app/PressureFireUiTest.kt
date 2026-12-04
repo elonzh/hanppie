@@ -84,8 +84,8 @@ class PressureFireUiTest {
                 (1..4).forEach { onNodeWithTag("pressure-fire-sensitivity-$it").assertExists() }
                 onNodeWithTag("pressure-fire-sensitivity-5").assertDoesNotExist()
                 onNodeWithTag("pressure-fire-sensitivity-4").performClick()
-                onNodeWithTag("settings-save").performClick()
-                waitUntil(timeoutMillis = 5_000) { !model.settingsBusy.value }
+                onNodeWithTag("settings-save").assertDoesNotExist()
+                waitUntil(timeoutMillis = 5_000) { !model.settingsBusy.value && runBlocking { store.load() }.control.pressureFireSensitivity == 4 }
                 assertTrue(runBlocking { store.load() }.control.pressureFire)
                 assertEquals(4, runBlocking { store.load() }.control.pressureFireSensitivity)
                 onNodeWithTag("pressure-fire-help").performScrollTo().assertIsDisplayed(); capture("settings-on")

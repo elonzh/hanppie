@@ -24,6 +24,9 @@ internal data object DebugRoute : WorkbenchRoute { override val topLevelIndex = 
 internal data object ChatRoute : WorkbenchRoute { override val topLevelIndex = 3 }
 
 @Serializable
+internal data object ChatConversationRoute : WorkbenchRoute { override val topLevelIndex = 3 }
+
+@Serializable
 internal data object SettingsRoute : WorkbenchRoute { override val topLevelIndex = 4 }
 
 @Serializable
@@ -52,6 +55,9 @@ internal data object RobotCalibrationRoute : WorkbenchRoute { override val topLe
 
 @Serializable
 internal data object RobotAddressingRoute : WorkbenchRoute { override val topLevelIndex = 4 }
+
+@Serializable
+internal data object ReticleCalibrationRoute : WorkbenchRoute { override val topLevelIndex = 4 }
 
 @Serializable
 internal data object ConnectionGuideRoute : WorkbenchRoute { override val topLevelIndex = 0 }

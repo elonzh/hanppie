@@ -18,7 +18,9 @@ import cn.elonzh.hanppie.agent.runtime.*
 import cn.elonzh.hanppie.agent.tools.ExecuteLabPythonTool
 import cn.elonzh.hanppie.ui.scripts.StoredScript
 import cn.elonzh.hanppie.resources.*
+import cn.elonzh.hanppie.ui.app.Console
 import cn.elonzh.hanppie.ui.app.testConsoleModel
+import cn.elonzh.hanppie.ui.scripts.EditorDocument
 import cn.elonzh.hanppie.ui.design.TestWorkbenchTheme
 import cn.elonzh.hanppie.ui.i18n.*
 import cn.elonzh.hanppie.ui.settings.*
@@ -250,6 +252,64 @@ class ChatPresentationUiTest {
             onNodeWithTag("chat-error-jump").assertDoesNotExist()
             onNodeWithTag("chat-error").assertTextEquals(tr(Res.string.reply_stream_interrupted))
         } finally { model.close() }
+    }
+
+    @Test fun sendingWithoutApiKeyPromptsAndOpensModelSettings() = runDesktopComposeUiTest(width = 1080, height = 700) {
+        Localization.initialize("zh", "zh")
+        val model = testConsoleModel()
+        try {
+            waitUntil(timeoutMillis = 5_000) { model.chat.state.value.ready && !model.settingsBusy.value }
+            setContent { TestWorkbenchTheme { Console(model, remember { mutableStateOf(EditorDocument()) }) } }
+            onNodeWithContentDescription(tr(Res.string.chat)).performClick()
+            onNodeWithTag("chat-input").performTextReplacement("帮我跳个舞")
+            onNodeWithContentDescription(tr(Res.string.send)).performClick()
+            // Must show a clear prompt instead of silently jumping to Settings, and preserve the draft.
+            onNodeWithText(tr(Res.string.chat_api_key_required_title)).assertIsDisplayed()
+            onNodeWithTag("settings-detail-model").assertDoesNotExist()
+            assertEquals("帮我跳个舞", model.chat.state.value.draft)
+            onNodeWithText(tr(Res.string.cancel)).performClick()
+            onNodeWithText(tr(Res.string.chat_api_key_required_title)).assertDoesNotExist()
+            assertEquals("帮我跳个舞", model.chat.state.value.draft)
+            // Confirming navigates directly into Model Service settings.
+            onNodeWithContentDescription(tr(Res.string.send)).performClick()
+            onNodeWithTag("chat-configure-model").performClick()
+            onNodeWithTag("settings-detail-model").assertIsDisplayed()
+            // Returning to Chat and triggering again must still land on Model Service even after visiting another category.
+            onNodeWithTag("settings-category-general").performClick()
+            onNodeWithTag("settings-detail-general").assertIsDisplayed()
+            onNodeWithContentDescription(tr(Res.string.chat)).performClick()
+            onNodeWithContentDescription(tr(Res.string.send)).performClick()
+            onNodeWithTag("chat-configure-model").performClick()
+            onNodeWithTag("settings-detail-model").assertIsDisplayed()
+        } finally { model.close(); Localization.initialize("zh", null) }
+    }
+
+    @Test fun narrowConversationListShowsCreationTimeWithoutLeadingIcon() = runDesktopComposeUiTest(width = 390, height = 780) {
+        Localization.initialize("zh", "zh")
+        val history = TestSessionHistory()
+        val first = runBlocking { history.create("帮我写一个周五狂欢舞脚本") }
+        val second = runBlocking { history.create("排查云台回中偏航") }
+        val model = testConsoleModel(sessionHistory = history)
+        try {
+            waitUntil(timeoutMillis = 5_000) { model.chat.state.value.ready }
+            setContent { TestWorkbenchTheme { Console(model, remember { mutableStateOf(EditorDocument()) }) } }
+            onNodeWithContentDescription(tr(Res.string.chat)).performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("chat-session-index").fetchSemanticsNodes().isNotEmpty() }
+            val firstTime = formatLocalDateTime(first.createdAtEpochMillis, DateTimeStyle.SHORT)
+            val secondTime = formatLocalDateTime(second.createdAtEpochMillis, DateTimeStyle.SHORT)
+            onNodeWithText(first.title).assertIsDisplayed()
+            onNodeWithText(second.title).assertIsDisplayed()
+            onAllNodesWithText(firstTime).onFirst().assertIsDisplayed()
+            onAllNodesWithText(secondTime).onFirst().assertIsDisplayed()
+            val bitmap = onRoot().captureToImage()
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.readPixels(pixels)
+            val image = BufferedImage(bitmap.width, bitmap.height, BufferedImage.TYPE_INT_ARGB)
+            image.setRGB(0, 0, bitmap.width, bitmap.height, pixels, 0, bitmap.width)
+            val path = File("build/reports/ui/phone-portrait-chat-list.png")
+            path.parentFile.mkdirs()
+            ImageIO.write(image, "png", path)
+        } finally { model.close(); Localization.initialize("zh", null) }
     }
 
     @Test fun smallChinesePortrait() = paste(320, 680, "zh", 1.4f, true)

@@ -737,6 +737,13 @@ internal fun RemotePage(
                 val visualHeight = HanppieDesignTokens.RemoteHudVisualHeight
                 val lowBattery = connected.connected && connected.battery?.let { it <= 20 } == true
                 val batteryInk = if (lowBattery) HanppieDesignTokens.RemoteHudDanger else HanppieDesignTokens.RemoteHudContent
+                val hudDensity = LocalDensity.current
+                val hudTextMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+                val batteryStyle = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp, fontFeatureSettings = "tnum")
+                val fixedBatteryWidth = remember(batteryStyle, hudDensity) {
+                    val maxPx = hudTextMeasurer.measure("100%", style = batteryStyle, maxLines = 1).size.width
+                    with(hudDensity) { maxPx.toDp() } + 2.dp
+                }
                 Row(
                     Modifier.heightIn(min = HanppieDesignTokens.TouchTarget)
                         .drawBehind {
@@ -767,9 +774,12 @@ internal fun RemotePage(
                         BatteryIcon(connected.battery, batteryInk, Modifier.size(19.dp))
                         Text(
                             if (connected.connected) "${connected.battery ?: "—"}%" else "—",
+                            modifier = Modifier.width(fixedBatteryWidth),
                             maxLines = 1,
+                            softWrap = false,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             color = batteryInk,
-                            style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+                            style = batteryStyle,
                         )
                     }
                     Box(Modifier.width(1.dp).height(12.dp).background(Color.White.copy(alpha = 0.16f)))

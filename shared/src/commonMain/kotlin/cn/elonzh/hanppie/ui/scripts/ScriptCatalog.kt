@@ -28,6 +28,14 @@ internal data class BundledPreset(
 )
 
 internal val bundledPresets = listOf(
+    BundledPreset(
+        "friday-disco",
+        files = listOf(
+            "manifest.json",
+            "script.py",
+            "audio/0_friday_night.opus",
+        ),
+    ),
     BundledPreset("music-sprinkler"),
     BundledPreset("space-launch"),
     BundledPreset("firefly-garden"),
@@ -39,14 +47,6 @@ internal val bundledPresets = listOf(
     BundledPreset("traffic-officer"),
     BundledPreset("bomb-squad"),
     BundledPreset("curious-sentry"),
-    BundledPreset(
-        "friday-disco",
-        files = listOf(
-            "manifest.json",
-            "script.py",
-            "audio/0_friday_night.opus",
-        ),
-    ),
 )
 
 private val presetJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
