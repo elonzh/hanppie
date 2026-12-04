@@ -21,31 +21,36 @@ class H264RecordingTest {
         assertTrue(byteArrayOf(0, 0, 1, 0x65).hasNalType(5))
     }
 
-    @Test fun nonIdrIntraFramesAreRecognizedAsSyncSamples() {
+    @Test fun nonIdrAndGdrStartFramesAreRecognizedAsSyncSamples() {
         // NAL type 1 (0x41), first_mb_in_slice=0 ('1'), slice_type=2 ('011') -> 0xB0
         val iSlice2 = byteArrayOf(0, 0, 0, 1, 0x41, 0xB0.toByte(), 0x00)
         // NAL type 1 (0x41), first_mb_in_slice=0 ('1'), slice_type=7 ('0001000') -> 0x88
         val iSlice7 = byteArrayOf(0, 0, 1, 0x41, 0x88.toByte(), 0x00)
         // Multi-slice non-IDR I-frame (second slice has first_mb_in_slice=1 '010', slice_type=2 '011' -> 010_011_00 = 0x4C)
         val multiSliceI = iSlice2 + byteArrayOf(0, 0, 0, 1, 0x41, 0x4C, 0x00)
+        // RoboMaster S1 GDR wave start: leading I-slice followed by trailing P-slice (IPPPP)
+        val pSliceTrailing = byteArrayOf(0, 0, 0, 1, 0x21, 0x00, 0x25, 0x8C.toByte(), 0x08)
+        val gdrStart = iSlice2 + pSliceTrailing
 
         assertTrue(iSlice2.isIntraFrame())
         assertTrue(iSlice7.isIntraFrame())
         assertTrue(multiSliceI.isIntraFrame())
+        assertTrue(gdrStart.isIntraFrame())
     }
 
-    @Test fun interAndMixedFramesAreNotRecognizedAsIntraFrames() {
+    @Test fun interAndMidGdrFramesAreNotRecognizedAsSyncSamples() {
         // NAL type 1, first_mb_in_slice=0 ('1'), slice_type=0 ('1') -> 0xC0 (P-slice)
         val pSlice0 = byteArrayOf(0, 0, 0, 1, 0x41, 0xC0.toByte(), 0x00)
         // NAL type 1, first_mb_in_slice=0 ('1'), slice_type=5 ('00110') -> 0x98 (all-P slice)
         val pSlice5 = byteArrayOf(0, 0, 0, 1, 0x41, 0x98.toByte(), 0x00)
-        val iSlice2 = byteArrayOf(0, 0, 0, 1, 0x41, 0xB0.toByte(), 0x00)
-        val mixed = iSlice2 + pSlice0
+        // Mid-GDR frame (PIPPP): leading P-slice followed by trailing I-slice
+        val iSliceTrailing = byteArrayOf(0, 0, 0, 1, 0x41, 0x4C, 0x00)
+        val midGdr = pSlice0 + iSliceTrailing
         val audOnly = byteArrayOf(0, 0, 0, 1, 0x09, 0x10)
 
         assertFalse(pSlice0.isIntraFrame())
         assertFalse(pSlice5.isIntraFrame())
-        assertFalse(mixed.isIntraFrame())
+        assertFalse(midGdr.isIntraFrame())
         assertFalse(audOnly.isIntraFrame())
     }
 

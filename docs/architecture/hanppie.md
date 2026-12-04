@@ -851,7 +851,7 @@ SDK。
 - **视频流**：相机视频流采用 H.264 格式，分辨率通过 DUSS `0x02/0x18` 在 720p 与 1080p 间切换。`AppSession`
   使用 512 包有界离环通道承接 UDP channel 2 的 H.264 分片突发；仅在下游阻塞导致溢出时清空积压并触发显式
   `onVideoDiscontinuity`，不在码流中间静默丢包拼接。Android 端（`MediaCodec`）与 iOS 端（VideoToolbox）共用
-  `H264FrameAssembler` 完成 Annex-B 分包、参数集变更跟踪及启动/断流后的 IDR 关键帧门控；桌面端通过 FFmpeg
+  `H264FrameAssembler` 完成 Annex-B 分包、参数集变更跟踪及启动/断流后的关键帧（IDR、全 I/SI 帧或 GDR 渐进刷新首 I-slice 帧）门控；桌面端通过 FFmpeg
   软解为 BGRA 帧并由 `DecodedFrameHealth` 在错误或断流后隐藏损坏参考帧直至干净 I 帧恢复；
 - **音频下行**：机身麦克风音频通过 DUSS `0x3F/0x1E` 请求，S1 返回 Opus 编码流（DUSS `0x3F/0x1D`），解码为
   48 kHz 单声道 PCM 后输出至系统音频；

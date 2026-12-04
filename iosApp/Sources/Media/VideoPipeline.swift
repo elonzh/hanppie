@@ -62,7 +62,7 @@ final class VideoPipeline {
             }
             index += 1
         }
-        var avc = Data(), key = false
+        var avc = Data(), hasIdr = false, firstSliceIntra: Bool?
         for (offset, start) in starts.enumerated() {
             let end = offset + 1 < starts.count ? starts[offset + 1].0 : array.count
             guard start.1 < end else { continue }
@@ -71,11 +71,17 @@ final class VideoPipeline {
             if type == 7 { if sps != nal { resetDecoder(); sps = nal } }
             else if type == 8 { if pps != nal { resetDecoder(); pps = nal } }
             else if (1...5).contains(type) {
-                key = key || type == 5
+                if type == 5 {
+                    hasIdr = true
+                } else if firstSliceIntra == nil {
+                    let sliceType = Self.readSliceType(nal)
+                    firstSliceIntra = sliceType == 2 || sliceType == 4 || sliceType == 7 || sliceType == 9
+                }
                 var length = UInt32(nal.count).bigEndian
                 withUnsafeBytes(of: &length) { avc.append(contentsOf: $0) }; avc.append(nal)
             }
         }
+        let key = hasIdr || (firstSliceIntra == true)
         guard !avc.isEmpty, let sps, let pps else { return }
         if waitingForKey && !key { return }
         waitingForKey = false
@@ -298,4 +304,47 @@ final class VideoPipeline {
         if recordingRequested || writer != nil { finishRecording { _, _ in } }
     } }
     deinit { resetDecoder() }
+
+    /// Reads slice_type (second ue(v) field of slice_header) after stripping H.264 emulation-prevention bytes.
+    private static func readSliceType(_ nal: Data) -> Int? {
+        guard nal.count > 1 else { return nil }
+        var rbsp = [UInt8]()
+        rbsp.reserveCapacity(min(16, nal.count - 1))
+        var zeros = 0
+        for byte in nal.dropFirst() {
+            if rbsp.count >= 16 { break }
+            if zeros >= 2 && byte == 0x03 {
+                zeros = 0
+                continue
+            }
+            rbsp.append(byte)
+            zeros = byte == 0 ? zeros + 1 : 0
+        }
+        var bitOffset = 0
+        func readBit() -> Int? {
+            let byteIndex = bitOffset >> 3
+            guard byteIndex < rbsp.count else { return nil }
+            let shift = 7 - (bitOffset & 7)
+            bitOffset += 1
+            return Int((rbsp[byteIndex] >> shift) & 1)
+        }
+        func readUe() -> Int? {
+            var leadingZeros = 0
+            while true {
+                guard let bit = readBit() else { return nil }
+                if bit == 1 { break }
+                leadingZeros += 1
+                if leadingZeros > 24 { return nil }
+            }
+            if leadingZeros == 0 { return 0 }
+            var value = 1
+            for _ in 0..<leadingZeros {
+                guard let bit = readBit() else { return nil }
+                value = (value << 1) | bit
+            }
+            return value - 1
+        }
+        guard readUe() != nil else { return nil } // first_mb_in_slice
+        return readUe() // slice_type
+    }
 }

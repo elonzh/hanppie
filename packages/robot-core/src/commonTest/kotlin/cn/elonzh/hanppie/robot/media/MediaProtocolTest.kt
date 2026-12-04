@@ -73,6 +73,48 @@ class MediaProtocolTest {
     }
 
     @Test
+    fun frameAssemblerOpensAndRecoversOnGdrAndNonIdrIntraFrames() {
+        val assembler = H264FrameAssembler()
+        val sps = "00000001274d6029da01".hexBytes()
+        val pps = "00000001280206e04720".hexBytes()
+        // NAL type 1, first_mb_in_slice=0 ('1'), slice_type=0 ('1') -> 0xC0 (P-slice)
+        val pSlice0 = "0000000121c08000".hexBytes()
+        // NAL type 1, first_mb_in_slice=1200, slice_type=0 (trailing P-slice as emitted by RoboMaster S1)
+        val pSlice1 = "000000012100258c0808".hexBytes()
+        // NAL type 1, first_mb_in_slice=0 ('1'), slice_type=2 ('011') -> 0xB0 (leading I-slice)
+        val iSlice0 = "0000000121b02058".hexBytes()
+        // NAL type 1, first_mb_in_slice=1 ('010'), slice_type=2 ('011') -> 0x4C (trailing I-slice)
+        val iSlice1 = "00000001214c00".hexBytes()
+        val aud = "000000010910".hexBytes()
+
+        val pFrame = pSlice0 + pSlice1 + aud
+        // RoboMaster S1 GDR refresh wave: IPPPP starts recovery, PIPPP is mid-wave (must NOT open recovery).
+        val gdrStart = iSlice0 + pSlice1 + aud
+        val gdrMid = pSlice0 + iSlice1 + aud
+
+        // Inter-frames and mid-GDR frames before GDR wave start must be suppressed.
+        assertTrue(assembler.accept(pFrame + sps + pps + pFrame + gdrMid).isEmpty())
+
+        // GDR wave start (leading I-slice) opens decoding, followed by mid-GDR and normal P-frames.
+        val initial = assembler.accept(gdrStart + gdrMid + pFrame + aud)
+        assertEquals(3, initial.size)
+        assertTrue(initial[0].keyFrame)
+        assertTrue(initial[0].configChanged)
+        assertContentEquals(sps + pps + aud + iSlice0 + pSlice1, initial[0].withParameterSets())
+        assertFalse(initial[1].keyFrame)
+        assertFalse(initial[1].configChanged)
+        assertFalse(initial[2].keyFrame)
+
+        // Discontinuity recovery ignores mid-GDR frames and resumes cleanly on the next GDR wave start.
+        assembler.reset()
+        val recovered = assembler.accept(pFrame + gdrMid + gdrStart + aud)
+        assertEquals(1, recovered.size)
+        assertTrue(recovered[0].keyFrame)
+        assertFalse(recovered[0].configChanged)
+        assertContentEquals(sps + pps + aud + iSlice0 + pSlice1, recovered[0].withParameterSets())
+    }
+
+    @Test
     fun videoResolutionsMapToExpectedDimensionsAndPayloads() {
         assertEquals("0403000000", VideoResolution.R720P.payloadHex)
         assertEquals(1280, VideoResolution.R720P.width)

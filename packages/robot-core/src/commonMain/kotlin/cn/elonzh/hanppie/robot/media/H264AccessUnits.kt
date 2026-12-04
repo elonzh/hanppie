@@ -43,7 +43,10 @@ class H264VideoFrame(
     }
 }
 
-/** Assembles raw UDP Annex-B chunks and suppresses inter-frames until a clean IDR after start or discontinuity. */
+/**
+ * Assembles raw UDP Annex-B chunks and suppresses inter-frames until a clean recovery point
+ * (IDR, full intra frame, or the leading I-slice frame of a GDR refresh wave) after start or discontinuity.
+ */
 class H264FrameAssembler {
     private val parser = AnnexB()
     private val units = H264AccessUnits()
@@ -68,6 +71,20 @@ class H264FrameAssembler {
             val offset = if (nal.size > 2 && nal[2] == 1.toByte()) 3 else 4
             if (nal.size <= offset) continue
             val type = nal[offset].toInt() and 31
+            // units.accept(nal) flushes the access unit that ended before nal, so evaluate it against the active parameter sets first.
+            val frame = units.accept(nal)
+            if (frame != null) {
+                val activeSps = sps
+                val activePps = pps
+                if (activeSps != null && activePps != null) {
+                    val keyFrame = isAnnexBRecoveryFrame(frame)
+                    if (!waitingForKeyFrame || keyFrame) {
+                        waitingForKeyFrame = false
+                        add(H264VideoFrame(frame, activeSps, activePps, keyFrame, configChanged))
+                        configChanged = false
+                    }
+                }
+            }
             if (type == 7 && !sps.contentEquals(nal)) {
                 sps = nal
                 pps = null
@@ -78,31 +95,107 @@ class H264FrameAssembler {
                 configChanged = true
                 waitingForKeyFrame = true
             }
-            val frame = units.accept(nal) ?: continue
-            val activeSps = sps ?: continue
-            val activePps = pps ?: continue
-            val keyFrame = containsAnnexBNalType(frame, 5)
-            if (waitingForKeyFrame) {
-                if (!keyFrame) continue
-                waitingForKeyFrame = false
-            }
-            add(H264VideoFrame(frame, activeSps, activePps, keyFrame, configChanged))
-            configChanged = false
         }
     }
 }
 
-internal fun containsAnnexBNalType(bytes: ByteArray, expected: Int): Boolean {
-    var index = 0
-    while (index + 3 < bytes.size) {
-        val start = when {
-            bytes[index] == 0.toByte() && bytes[index + 1] == 0.toByte() && bytes[index + 2] == 1.toByte() -> index + 3
-            index + 4 < bytes.size && bytes[index] == 0.toByte() && bytes[index + 1] == 0.toByte() &&
-                bytes[index + 2] == 0.toByte() && bytes[index + 3] == 1.toByte() -> index + 4
-            else -> { index++; continue }
-        }
-        if ((bytes[start].toInt() and 31) == expected) return true
-        index = start + 1
+/** True when the Annex-B byte stream contains a NAL unit of the given type. */
+fun containsAnnexBNalType(bytes: ByteArray, expected: Int): Boolean {
+    forEachAnnexBNalUnit(bytes) { header, _ ->
+        if ((bytes[header].toInt() and 31) == expected) return true
     }
     return false
+}
+
+/**
+ * True when an Annex-B access unit starts a clean decode/recovery point:
+ * - an IDR picture (NAL type 5),
+ * - a non-IDR full intra picture (NAL type 1..4 with I/SI slices), or
+ * - the start frame of a rolling Gradual Decoder Refresh (GDR) wave whose leading slice is I/SI
+ *   (e.g. RoboMaster S1's 5-frame IPPPP -> PIPPP -> PPIPP -> PPPIP -> PPPPI refresh cycle).
+ *
+ * Mid-GDR frames (PIPPP..PPPPI) and pure inter-frames (PPP) have a non-intra leading slice and return false.
+ */
+fun isAnnexBRecoveryFrame(bytes: ByteArray): Boolean {
+    var firstSliceIntra: Boolean? = null
+    forEachAnnexBNalUnit(bytes) { header, end ->
+        when (bytes[header].toInt() and 31) {
+            5 -> return true
+            in 1..4 -> {
+                if (firstSliceIntra == null) {
+                    val sliceType = readH264SliceType(bytes, header + 1, end)
+                    firstSliceIntra = sliceType == 2 || sliceType == 4 || sliceType == 7 || sliceType == 9
+                }
+            }
+        }
+    }
+    return firstSliceIntra == true
+}
+
+private inline fun forEachAnnexBNalUnit(bytes: ByteArray, action: (header: Int, end: Int) -> Unit) {
+    var index = 0
+    var currentHeader = -1
+    while (index + 2 < bytes.size) {
+        val startCodeLen = when {
+            bytes[index] == 0.toByte() && bytes[index + 1] == 0.toByte() && bytes[index + 2] == 1.toByte() -> 3
+            index + 3 < bytes.size && bytes[index] == 0.toByte() && bytes[index + 1] == 0.toByte() &&
+                bytes[index + 2] == 0.toByte() && bytes[index + 3] == 1.toByte() -> 4
+            else -> 0
+        }
+        if (startCodeLen > 0) {
+            if (currentHeader in 0 until index) action(currentHeader, index)
+            currentHeader = index + startCodeLen
+            index = currentHeader
+        } else index++
+    }
+    if (currentHeader in 0 until bytes.size) action(currentHeader, bytes.size)
+}
+
+/** Reads slice_type (second ue(v) field of slice_header) after stripping H.264 emulation-prevention bytes. */
+private fun readH264SliceType(bytes: ByteArray, start: Int, end: Int): Int? {
+    if (start >= end) return null
+    val rbsp = ByteArray(minOf(16, end - start))
+    var count = 0
+    var zeros = 0
+    var i = start
+    while (i < end && count < rbsp.size) {
+        val b = bytes[i++]
+        if (zeros >= 2 && b == 3.toByte()) {
+            zeros = 0
+            continue
+        }
+        rbsp[count++] = b
+        zeros = if (b == 0.toByte()) zeros + 1 else 0
+    }
+    val reader = H264BitReader(rbsp, count)
+    reader.readUe() ?: return null // first_mb_in_slice
+    return reader.readUe() // slice_type
+}
+
+private class H264BitReader(private val bytes: ByteArray, private val length: Int) {
+    private var bitOffset = 0
+
+    private fun readBit(): Int? {
+        val byteIndex = bitOffset ushr 3
+        if (byteIndex >= length) return null
+        val shift = 7 - (bitOffset and 7)
+        bitOffset++
+        return (bytes[byteIndex].toInt() ushr shift) and 1
+    }
+
+    fun readUe(): Int? {
+        var leadingZeros = 0
+        while (true) {
+            val bit = readBit() ?: return null
+            if (bit == 1) break
+            if (++leadingZeros > 24) return null
+        }
+        if (leadingZeros == 0) return 0
+        var value = 1
+        repeat(leadingZeros) {
+            val bit = readBit() ?: return null
+            value = (value shl 1) or bit
+        }
+        return value - 1
+    }
 }
