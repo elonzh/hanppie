@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (e.g. v1.0.0)'
+        description: 'Existing release tag (e.g. v1.1.0)'
         required: true
         type: string
       draft:
@@ -25,26 +25,66 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}-${{ inputs.tag_name }}
+  group: release-${{ inputs.tag_name || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   validate:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag_name || github.ref }}
+          ref: ${{ inputs.tag_name && format('refs/tags/{0}', inputs.tag_name) || github.ref }}
+          fetch-depth: 0
           lfs: true
-      - name: Validate version and changelog
+      - name: Resolve release tag and validate metadata
+        id: resolve
+        shell: bash
         env:
           TAG: ${{ inputs.tag_name || github.ref_name }}
-        run: scripts/release/notes.sh "$TAG"
+        run: |
+          git rev-parse --verify --quiet "refs/tags/$TAG^{commit}" >/dev/null || {
+            echo "Release tag refs/tags/$TAG does not exist" >&2
+            exit 1
+          }
+          sha=$(git rev-parse "refs/tags/$TAG^{commit}")
+          git checkout --detach "$sha"
+          scripts/release/notes.sh "$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  verify-python:
+    name: Verify Python 3.10 package
+    runs-on: ubuntu-latest
+    needs: validate
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          lfs: true
+      - uses: astral-sh/setup-uv@v10.0.1
+        with:
+          version: "0.12.9"
+          python-version: "3.10"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run ty check --python-version 3.10 src/hanppie tests
+      - run: uv run pytest
+      - run: uv build
+      - name: Verify built wheel imports in isolated environment
+        run: uv run --isolated --no-project --with dist/*.whl python -c "import hanppie, robomaster.robot"
+
   ios:
     needs: validate
     uses: ./.github/workflows/ios.yml
     with:
-      ref: ${{ inputs.tag_name || github.ref }}
+      ref: ${{ needs.validate.outputs.sha }}
+
   build-android:
     name: Build Android APK
     runs-on: ubuntu-latest
@@ -52,20 +92,43 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag_name || github.ref }}
+          ref: ${{ needs.validate.outputs.sha }}
           lfs: true
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '25'
           cache: gradle
+      - name: Prepare release signing keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_ALIAS:-}" ]]; then
+            echo "Missing required Android release signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS)" >&2
+            exit 1
+          fi
+          keystore_path="$RUNNER_TEMP/hanppie-release.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore_path"
+          chmod 600 "$keystore_path"
+          echo "HANPPIE_ANDROID_KEYSTORE_PATH=$keystore_path" >> "$GITHUB_ENV"
+          echo "HANPPIE_ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "HANPPIE_ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "HANPPIE_ANDROID_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
       - name: Build Android Release APK
         run: ./gradlew :androidApp:assembleRelease :androidApp:lintRelease
-      - name: Prepare Android artifact
+      - name: Prepare and inspect Android artifact
         shell: bash
         run: |
           mkdir -p dist
           cp androidApp/build/outputs/apk/release/androidApp-release.apk dist/Hanppie-android.apk
+          apksigner_bin=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [[ -n "$apksigner_bin" ]]; then
+            "$apksigner_bin" verify --print-certs dist/Hanppie-android.apk
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: hanppie-android
@@ -79,7 +142,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag_name || github.ref }}
+          ref: ${{ needs.validate.outputs.sha }}
           lfs: true
       - uses: actions/setup-python@v6
         with:
@@ -109,7 +172,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag_name || github.ref }}
+          ref: ${{ needs.validate.outputs.sha }}
           lfs: true
       - uses: actions/setup-java@v4
         with:
@@ -126,12 +189,16 @@ jobs:
           } else {
             Write-Host "WiX Toolset not found in Program Files, installing via Chocolatey..."
             choco install wixtoolset -y
+            $wixDir = Get-ChildItem -Path "C:\Program Files (x86)" -Filter "WiX Toolset*" -Directory | Select-Object -First 1
+            if ($wixDir) {
+              "$($wixDir.FullName)\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
           }
       - name: Verify WiX in PATH
         shell: pwsh
         run: |
-          Get-Command candle -ErrorAction SilentlyContinue
-          Get-Command light -ErrorAction SilentlyContinue
+          Get-Command candle -ErrorAction Stop
+          Get-Command light -ErrorAction Stop
       - name: Package Windows MSI
         shell: bash
         run: ./gradlew :desktopApp:packageMsi
@@ -158,51 +225,56 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [build-android, build-macos, build-windows, ios]
+    needs: [validate, verify-python, build-android, build-macos, build-windows, ios]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag_name || github.ref }}
+          ref: ${{ needs.validate.outputs.sha }}
+          fetch-depth: 0
           lfs: true
-      - name: Download all build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: release-assets
-          pattern: hanppie-android
-          merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          pattern: hanppie-macos
+          name: hanppie-android
           path: release-assets
-          merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          pattern: hanppie-windows
+          name: hanppie-macos
           path: release-assets
-          merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          pattern: hanppie-ios
+          name: hanppie-windows
           path: release-assets
-          merge-multiple: true
-      - name: Determine Release Tag
-        id: release_tag
+      - uses: actions/download-artifact@v4
+        with:
+          name: hanppie-ios
+          path: release-assets
+      - name: Verify release assets, tag, and checksums
         shell: bash
         env:
-          TAG: ${{ inputs.tag_name || github.ref_name }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          EXPECTED_SHA: ${{ needs.validate.outputs.sha }}
         run: |
+          actual_sha=$(git rev-parse "refs/tags/$TAG^{commit}")
+          [[ "$actual_sha" == "$EXPECTED_SHA" ]] || { echo "Tag $TAG moved from $EXPECTED_SHA to $actual_sha" >&2; exit 1; }
           scripts/release/notes.sh "$TAG"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          (cd release-assets && sha256sum ./* > SHA256SUMS.txt)
+          for asset in Hanppie-android.apk Hanppie-macos.dmg Hanppie-windows.msi Hanppie-ios-unsigned.xcarchive.zip; do
+            [[ -s "release-assets/$asset" ]] || { echo "Missing or empty release asset: $asset" >&2; exit 1; }
+          done
+          (cd release-assets && sha256sum Hanppie-android.apk Hanppie-macos.dmg Hanppie-windows.msi Hanppie-ios-unsigned.xcarchive.zip > SHA256SUMS.txt)
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.release_tag.outputs.tag }}
-          name: Release ${{ steps.release_tag.outputs.tag }}
+          tag_name: ${{ needs.validate.outputs.tag }}
+          name: Release ${{ needs.validate.outputs.tag }}
           draft: ${{ github.event.inputs.draft || false }}
           prerelease: ${{ github.event.inputs.prerelease || false }}
           body_path: release-notes.md
           fail_on_unmatched_files: true
-          target_commitish: ${{ github.sha }}
-          files: release-assets/*
+          target_commitish: ${{ needs.validate.outputs.sha }}
+          files: |
+            release-assets/Hanppie-android.apk
+            release-assets/Hanppie-macos.dmg
+            release-assets/Hanppie-windows.msi
+            release-assets/Hanppie-ios-unsigned.xcarchive.zip
+            release-assets/SHA256SUMS.txt

@@ -19,8 +19,8 @@ Download the package for your platform from [GitHub Releases](https://github.com
 
 | Platform | Installation |
 | --- | --- |
-| macOS | Open the DMG and drag Hanppie into Applications; the release package targets Apple Silicon (arm64) |
-| Windows | Run the x64 MSI installer |
+| macOS | Open the DMG and drag Hanppie into Applications; Apple Silicon (arm64) build with bundled FFmpeg (`v1.0.0` required external FFmpeg) |
+| Windows | Run the x64 MSI installer with bundled FFmpeg (`v1.0.0` required external FFmpeg) |
 | Android | Install the APK; Android 8.0 or later is required |
 | iPhone / iPad | iOS 18.5 or later; source and an unsigned archive are available. Sign and install with Xcode, following the [development guide](docs/guides/development.md#ios) (Chinese) |
 
@@ -51,7 +51,7 @@ The official RoboMaster app is not required. Manual IPv4/AppID entry is availabl
 | SDR configuration | SDR controls appear in Settings → Robot maintenance after the current connection reports SDR mode and valid configuration. Query settings, confirm automatic/manual selection, and adjust band, bandwidth and frequency in manual mode as supported. Reconnect there to verify an unconfirmed change. See [pending hardware checks](docs/records/official-app/implementation.md#n03-验证入口与设备待验) (Chinese) |
 | Robot status | Open the alert count on Home or in the cockpit, or Settings → Robot maintenance → Robot status, for battery, warnings, model, activation and main firmware. Expand Component status and versions to see each component together. Distance and driving time appear when reported. See [capabilities and validation](./docs/architecture/hanppie.md#110-当前能力矩阵) (Chinese). |
 | Power and programming sleep | In Settings → Robot maintenance → Power and standby, automatically read programming sleep settings and confirm a timeout or disable them. Separately confirm standby, wake, restart or shutdown. Actions other than wake end the session; check the robot before reconnecting. Opening the editor does not switch robot modes. See [C14 and pending hardware checks](docs/records/official-app/implementation.md#h03-验证入口与设备待验) (Chinese) |
-| Onboard SD capture | Select SD capture at the top left of the cockpit to take photos or start/stop onboard recording. The entry shows onboard recording time; existing local capture controls remain separate. See [pending hardware checks](docs/records/official-app/implementation.md#a05-验证入口与设备待验) (Chinese) |
+| Capture and storage target | Cockpit photo and recording controls share one set of buttons and shortcuts; choose Local device or Robot SD card in Settings → Audio &amp; video. SD card status and formatting live in Settings → Robot maintenance → Onboard SD card. See [pending hardware checks](docs/records/official-app/implementation.md#a05-验证入口与设备待验) (Chinese) |
 | Media library | Open Media library from the app navigation. Files show their names and creation times. Local media works offline: preview photos, play recordings with audio in the app, export or delete files. Desktop captures appear automatically. Onboard SD card shows photo and video previews with camera creation times; download recordings to play them. See [pending hardware checks](docs/records/official-app/implementation.md#a06-验证入口与设备待验) (Chinese) |
 | Onboard audio | In Settings → Media → Onboard audio, read the robot volume, apply a volume and verify it, or change the robot voice language independently of the app language. See the [pending hardware checks](docs/records/official-app/implementation.md#a01-验证入口与设备待验) (Chinese) |
 | Microphone and playback | In Settings → Media → Onboard audio → Robot microphone and playback, query the microphone setting, view recent playback status or request feedback suppression. Hold the cockpit talk control to record a short clip; releasing uploads it for playback. See [pending hardware checks](docs/records/official-app/implementation.md#a08-验证入口与设备待验) (Chinese) |

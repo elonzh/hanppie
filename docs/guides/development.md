@@ -13,7 +13,7 @@ git lfs pull
 ```
 
 - Kotlin 客户端需要 JDK 25；仓库自带 Gradle Wrapper。
-- Android SDK 安装 API 37 与 Build Tools 36.1.0，在不提交的 `local.properties` 中设置 `sdk.dir`。
+- Android SDK 安装 `platforms;android-37.1` 与 Build Tools 36.1.0，在不提交的 `local.properties` 中设置 `sdk.dir`。
 - iOS 需要 macOS、完整 Xcode 与 Git LFS。
 - Python 工具链使用 Python 3.10 与 [uv](https://docs.astral.sh/uv/)；[Task](https://taskfile.dev/) 提供快捷命令。
 
@@ -48,7 +48,7 @@ adb -s <设备ID> install -r androidApp/build/outputs/apk/debug/androidApp-debug
 
 ## iOS
 
-打开 `iosApp/Hanppie.xcodeproj`，选择 `Hanppie` scheme 和目标设备。设置自己的 Apple Team、Bundle ID，以及包含 multicast 能力的描述文件后运行。最低 iOS 18.5，使用横屏布局。
+打开 `iosApp/Hanppie.xcodeproj`，选择 `Hanppie` scheme 和目标设备。设置自己的 Apple Team、Bundle ID，以及包含 multicast 能力的描述文件后运行。最低 iOS 18.5；常规工作台支持竖屏与横屏，操控驾驶舱锁定横屏全屏。
 
 生成未签名归档：
 
@@ -96,10 +96,9 @@ finally:
 
 | 范围 | 命令 |
 | --- | --- |
-| Python 格式与静态检查 | `task lint` |
+| Python 格式、lint 与类型检查 | `task lint` |
 | Python 离线测试 | `task test` |
 | Kotlin 协议与共享界面 | `task kotlin:test` |
-| 桌面 GPU 场景 | `task scene:test`，需要图形桌面 |
 | Android 构建与 lint | `task android:check` |
 | Android UI | `task android:test`，需要已连接的设备或模拟器 |
 | iOS 原生与 UI | `scripts/release/ios-tests.sh`，需要 iOS 18.5+ 模拟器运行时 |

@@ -62,8 +62,8 @@ tasks.withType<JavaExec>().configureEach {
     )
 }
 
-// Compose copies app resources without their Unix executable bits. Fix the application image,
-// then build every installer from that verified image (including Linux and Windows).
+// Compose copies app resources without their Unix executable bits. Verify the application image
+// before Compose's installer tasks package it into DMG, MSI, or DEB distributions.
 tasks.withType<AbstractJPackageTask>().configureEach {
     if (targetFormat == TargetFormat.AppImage) {
         doLast {
@@ -84,12 +84,5 @@ tasks.withType<AbstractJPackageTask>().configureEach {
                 if (process.isAlive) process.destroyForcibly().waitFor()
             }
         }
-    } else {
-        val imageTaskName = if (name.startsWith("packageRelease")) "createReleaseDistributable" else "createDistributable"
-        val imageTask = tasks.named<AbstractJPackageTask>(imageTaskName)
-        dependsOn(imageTask)
-        appImage.set(imageTask.flatMap { it.destinationDir }.map {
-            if (System.getProperty("os.name").startsWith("Mac")) it else it.dir("Hanppie")
-        })
     }
 }

@@ -1,6 +1,9 @@
 name: CI
 
 on:
+  push:
+    branches:
+      - master
   pull_request:
   workflow_dispatch:
 
@@ -72,11 +75,14 @@ jobs:
           lfs: true
       - uses: astral-sh/setup-uv@v10.0.1
         with:
-          version: "0.12.6"
+          version: "0.12.9"
           python-version: "3.10"
           enable-cache: true
       - run: uv sync --locked
       - run: uv run ruff format --check .
       - run: uv run ruff check .
+      - run: uv run ty check --python-version 3.10 src/hanppie tests
       - run: uv run pytest
       - run: uv build
+      - name: Verify built wheel imports in isolated environment
+        run: uv run --isolated --no-project --with dist/*.whl python -c "import hanppie, robomaster.robot"

@@ -596,7 +596,7 @@ SDK `EscSubject` 的 `<hhhhhhhhIIIIBBBB`：四项有符号 RPM、四项编码器
 
 **内部调试控制路径：** `ViewChassis.sendSpeedAndFollow` 用两个不同 key 选择速度和跟随处理。`DJIRobomasterChassisControlProcessor::OnTimerTicked` 的速度分支构造 `3f:21` 的三个 float、共 12 字节载荷，与当前 Kotlin 底盘速度路径相互印证；跟随分支构造 `3f:22` 的 `(x,y,0)` float 载荷，并调用 `SendGimbalYaw`。这只证明该客户端存在上述发送路径，未确认其在当前 S1 固件上的完整模式前置条件、参考系和失联行为。Hanppie 没有启用这个原生跟随分支。**代码**
 
-可复现的输入指纹、反汇编地址和本次验证记录见 [macOS App 静态分析记录](../reference/official-app/static-analysis.md)。本地提取对象索引位于 `.hanppie/app-analysis/2026-09-08/report.md`；原始分析材料仍保留在该目录，首页使用的转换模型及来源说明见 [展示素材](../../assets/robot-scene/README.md)。
+可复现的输入指纹、反汇编地址和本次验证记录见 [macOS App 静态分析记录](../reference/official-app/static-analysis.md)。本地提取对象索引位于 `.hanppie/app-analysis/2026-09-08/report.md`；历史 3D 展示阶段验证见[首页验证记录](../records/ui/home-scene-validation-2026-09-22.md)。
 
 #### 官方 App 本地界面语言
 
@@ -642,7 +642,7 @@ Hanppie 采用显式单页启用、Escape 释放和原有速度控制，保留�
 
 `Element.S1/S1_Fire.StateTouch.Execute` 遍历当前触点，任一触点满足严格条件 `touch.pressure > 7 - sensitivity` 即保持发射；空触点归零。`Set3DTouchSetting` 隐藏左右发射按钮，对应普通触摸回调在压力模式返回；按压状态仍汇入同一个 `Controller.SendFire`，没有专属压力射击设备命令。原 SafeMode 策略仍属 C01，不由新输入处理。该行为不等于长按，也不能把默认压力 1 当作达到阈值。**固定版代码**
 
-当前 Compose UI 1.12.1 的 `ComposeSceneMediator.ios.kt` 直接保留 `UITouch.force`，UIKit 通过 [`forceTouchCapability`](https://developer.apple.com/documentation/uikit/uitraitcollection/forcetouchcapability) 查询能力；SDK 的 `UITouch.h` 将 [`force`](https://developer.apple.com/documentation/uikit/uitouch/force) 的 1 定义为普通触摸力度。Hanppie 按已恢复阈值消费此原始值，不按最大压力再次归一化；当前共享准入与停止策略见[应用实现](hanppie.md#134-遥控操纵镜头坐标系与安全联动)，原生事件、实际力度与官方触感对照未验。来源哈希、完整 Slider 读取和最小四个 DLL 的可重现脚本保存在忽略目录 `.hanppie/validation/2026-10-24-official-gap/I01-pressure/`；分析工具 `TypeTreeGeneratorAPI 0.0.10` 仅安装于已有私有分析虚拟环境，没有加入产品依赖。**依赖源码 / SDK / 未验边界**
+调查时使用的 Compose UI 1.12.1 中 `ComposeSceneMediator.ios.kt` 直接保留 `UITouch.force`，UIKit 通过 [`forceTouchCapability`](https://developer.apple.com/documentation/uikit/uitraitcollection/forcetouchcapability) 查询能力；SDK 的 `UITouch.h` 将 [`force`](https://developer.apple.com/documentation/uikit/uitouch/force) 的 1 定义为普通触摸力度。Hanppie 按已恢复阈值消费此原始值，不按最大压力再次归一化；当前共享准入与停止策略见[应用实现](hanppie.md#134-遥控操纵镜头坐标系与安全联动)，原生事件、实际力度与官方触感对照未验。来源哈希、完整 Slider 读取和最小四个 DLL 的可重现脚本保存在忽略目录 `.hanppie/validation/2026-10-24-official-gap/I01-pressure/`；分析工具 `TypeTreeGeneratorAPI 0.0.10` 仅安装于已有私有分析虚拟环境，没有加入产品依赖。**依赖源码 / SDK / 未验边界**
 
 同包 `COMMON/HandheldVibrate.CreateVibrate` 只打印调试信息和读取控制器/振动偏好，四个等级没有执行系统振动。这只限定固定 macOS 实现；不能用它推断移动平台。**固定 macOS 边界**
 

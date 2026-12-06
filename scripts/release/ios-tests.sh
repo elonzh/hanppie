@@ -2,9 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p build/ios-tests
+xcodebuild -version
+xcrun --sdk iphonesimulator --show-sdk-version
 # Keep the installed runtime; downloading one here would hide missing runner setup.
 runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("isAvailable") and x["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-") and tuple(map(int,x["version"].split("."))) >= (18,5)]; assert r,"An iOS 18.5+ simulator runtime is required"; print(max(r,key=lambda x:tuple(map(int,x["version"].split("."))))["identifier"])')
+echo "Using iOS simulator runtime: $runtime"
 core_tested=false
+for device in 'iPhone 16' 'iPad Pro 11-inch (M4)'; do
+  xcrun simctl list devicetypes -j | DEVICE="$device" python3 -c 'import json,os,sys; assert any(x["name"]==os.environ["DEVICE"] for x in json.load(sys.stdin)["devicetypes"]), f"Missing simulator device type: {os.environ[\"DEVICE\"]}"'
+done
 cleanup() {
   local result=$?
   if [[ "$result" != 0 && "${CI:-}" == true ]]; then

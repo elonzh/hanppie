@@ -16,10 +16,23 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
+    signingConfigs {
+        val keystorePath = System.getenv("HANPPIE_ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("HANPPIE_ANDROID_KEYSTORE_PASSWORD")
+                    ?: error("HANPPIE_ANDROID_KEYSTORE_PASSWORD must be set with HANPPIE_ANDROID_KEYSTORE_PATH")
+                keyAlias = System.getenv("HANPPIE_ANDROID_KEY_ALIAS")
+                    ?: error("HANPPIE_ANDROID_KEY_ALIAS must be set with HANPPIE_ANDROID_KEYSTORE_PATH")
+                keyPassword = System.getenv("HANPPIE_ANDROID_KEY_PASSWORD") ?: storePassword
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {

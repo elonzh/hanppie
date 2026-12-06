@@ -20,10 +20,11 @@ tasks:
       - uv run ruff check --fix .
 
   lint:
-    desc: Check formatting and lint rules without changing files
+    desc: Check formatting, lint rules, and static types without changing files
     cmds:
       - uv run ruff format --check .
       - uv run ruff check .
+      - uv run ty check --python-version 3.10 src/hanppie tests
 
   test:
     desc: Run the offline test suite with coverage
