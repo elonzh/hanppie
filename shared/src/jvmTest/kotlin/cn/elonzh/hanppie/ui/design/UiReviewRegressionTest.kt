@@ -549,4 +549,59 @@ class UiReviewRegressionTest {
             model.close()
         }
     }
+
+    @Test
+    fun homeGuideIconSitsLeftOfConnectionStatusAndModeIconStaysConsistentAcrossPages() = runDesktopComposeUiTest(width = 1040, height = 700) {
+        Localization.initialize("zh", "zh")
+        val model = testConsoleModel()
+        val directPrefs = cn.elonzh.hanppie.ui.settings.ConnectionPreferences(
+            appId = "12345678",
+            robots = listOf(
+                cn.elonzh.hanppie.ui.settings.RememberedRobot(
+                    ip = "192.168.2.1",
+                    appId = "12345678",
+                    mode = cn.elonzh.hanppie.ui.settings.ConnectionMode.DIRECT,
+                ),
+            ),
+        )
+        try {
+            setContent { TestWorkbenchTheme { Console(model, mutableStateOf(EditorDocument())) } }
+            waitForIdle()
+            runOnIdle {
+                model.connectionPreferences.value = directPrefs
+                model.state.value = model.state.value.copy(
+                    connected = true,
+                    connectedAddress = "192.168.2.1",
+                    battery = 82,
+                )
+            }
+            waitUntil(timeoutMillis = 3_000) {
+                onAllNodesWithTag("connection-mode-icon", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            val guideBounds = onNodeWithTag("home-user-guide").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val statusBounds = onNodeWithTag("connection-status").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(
+                guideBounds.right <= statusBounds.left + 1f,
+                "Home guide icon ($guideBounds) must sit to the left of connection status ($statusBounds)",
+            )
+            onNodeWithTag("connection-mode-icon", useUnmergedTree = true).assertIsDisplayed()
+
+            // Verify consistent connection mode icon on Script, Chat, Media Library, Settings, and Diagnostics.
+            for (nav in listOf("navigate-1", "navigate-3", "navigate-5", "navigate-4")) {
+                onNodeWithTag(nav).performClick()
+                waitForIdle()
+                onNodeWithTag("connection-status").assertIsDisplayed()
+                onNodeWithTag("connection-mode-icon", useUnmergedTree = true).assertIsDisplayed()
+            }
+
+            onNodeWithTag("settings-category-about").performScrollTo().performClick()
+            onNodeWithTag("about-diagnostics").assertIsDisplayed().performClick()
+            waitForIdle()
+            onNodeWithTag("connection-status").assertIsDisplayed()
+            onNodeWithTag("connection-mode-icon", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            model.close()
+            Localization.initialize("zh", null)
+        }
+    }
 }

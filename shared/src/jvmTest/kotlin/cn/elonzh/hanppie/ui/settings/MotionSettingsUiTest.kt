@@ -58,8 +58,7 @@ class MotionSettingsUiTest {
                 }
                 onNodeWithTag("settings-category-control").performScrollTo().performClick()
 
-                onNodeWithTag("input-profile-selector").performScrollTo().performClick()
-                onNodeWithTag("input-profile-${language == "en"}").performClick()
+                onNodeWithTag("input-profile-${language == "en"}").performScrollTo().performClick()
                 onNodeWithTag("input-response-selector").performClick()
                 onNodeWithTag("input-response-CUSTOM").performClick()
                 onNodeWithTag("input-axis-FORWARD").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(68f) }

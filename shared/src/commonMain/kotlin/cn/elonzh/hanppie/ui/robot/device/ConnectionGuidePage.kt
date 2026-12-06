@@ -128,7 +128,7 @@ private fun ConnectionModeCard(mode: ConnectionGuideMode, modifier: Modifier, on
     val direct = mode == ConnectionGuideMode.DIRECT
     Card(
         modifier
-            .heightIn(min = 156.dp)
+            .heightIn(min = 96.dp)
             .testTag(if (direct) "direct-mode" else "router-mode")
             .clickable(role = Role.Button) { onSelect(mode) },
         insideMargin = PaddingValues(0.dp),
@@ -176,54 +176,27 @@ private fun ConnectionSteps(
     val direct = mode == ConnectionGuideMode.DIRECT
     val colors = MiuixTheme.colorScheme
     Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Card(
-            Modifier.fillMaxWidth(),
-            insideMargin = PaddingValues(20.dp),
-            colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Box(
-                    Modifier.size(52.dp).background(colors.primary.copy(alpha = .14f), RoundedCornerShape(17.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    WorkbenchIcon(if (direct) WorkbenchGlyph.WIFI else WorkbenchGlyph.ROUTER, colors.primary)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(tr(if (direct) Res.string.direct_mode else Res.string.router_mode), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        tr(if (direct) Res.string.direct_mode_description else Res.string.router_mode_description),
-                        fontSize = 13.sp,
-                        color = colors.onSurfaceVariantSummary,
-                    )
-                }
-            }
-        }
         if (direct) {
             Card(
                 Modifier.fillMaxWidth(),
                 insideMargin = PaddingValues(20.dp),
                 colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     ConnectionStep(1, tr(Res.string.switch_to_direct_mode), tr(Res.string.switch_to_direct_mode_detail))
                     ConnectionStep(2, tr(Res.string.connect_robot_wifi), tr(Res.string.connect_robot_wifi_detail))
                     ConnectionStep(3, tr(Res.string.return_to_hanppie), tr(Res.string.return_to_hanppie_detail))
                 }
             }
-        } else {
-            RouterProvisioningCard(compact, routerSsid, routerPassword, appId, onPairRouter, onCancelPair, busy, pairError)
-        }
-        Card(
-            Modifier.fillMaxWidth(),
-            insideMargin = PaddingValues(18.dp),
-            colors = CardDefaults.defaultColors(color = colors.surfaceContainerHigh),
-        ) {
             Text(
-                tr(if (direct) Res.string.direct_mode_help else Res.string.router_mode_help),
+                tr(Res.string.direct_mode_help),
+                modifier = Modifier.padding(horizontal = 4.dp),
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
                 color = colors.onSurfaceVariantSummary,
             )
+        } else {
+            RouterProvisioningCard(compact, routerSsid, routerPassword, appId, onPairRouter, onCancelPair, busy, pairError)
         }
         if (onOpenWifiSettings != null) {
             Button(
@@ -358,7 +331,6 @@ private fun RouterProvisioningCard(
                     }
                 }
             }
-            ConnectionStep(4, tr(Res.string.join_the_same_network), tr(Res.string.join_the_same_network_detail))
         }
     }
 }

@@ -119,7 +119,7 @@ class CameraSettingsLayoutTest {
                 }
                 onNodeWithTag("camera-anti-flicker-selector").performScrollTo().assertIsDisplayed()
                 onNodeWithTag("camera-settings-refresh").performScrollTo().assertIsDisplayed()
-                onNodeWithTag("camera-sync-clock").assertIsDisplayed()
+                onNodeWithTag("camera-sync-clock").performScrollTo().assertIsDisplayed()
                 assertTrue(onNodeWithTag("camera-sync-clock").fetchSemanticsNode().boundsInRoot.height >= 48)
                 val image = onNodeWithTag("camera-settings-layout").captureToImage()
                 val pixels = IntArray(image.width * image.height); image.readPixels(pixels)

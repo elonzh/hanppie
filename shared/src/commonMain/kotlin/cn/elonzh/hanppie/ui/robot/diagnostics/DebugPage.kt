@@ -21,10 +21,9 @@ import cn.elonzh.hanppie.ui.design.DesktopListScrollbar
 import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
+import cn.elonzh.hanppie.ui.design.WorkbenchSegmentedTabs
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.robot.files.RobotFilesPage
-import top.yukonga.miuix.kmp.basic.TabRow
-import top.yukonga.miuix.kmp.basic.TabRowDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -43,24 +42,18 @@ internal fun DebugPage(
     onRobotFileOpen: ((RobotFileEntry) -> Unit)? = null,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TabRow(
+        WorkbenchSegmentedTabs(
             tabs = listOf(
                 tr(Res.string.logs),
                 tr(Res.string.telemetry),
                 tr(Res.string.packets_2),
                 tr(Res.string.ftp_files_tab),
             ),
-            selectedTabIndex = selectedTab,
-            onTabSelected = onTabSelected,
-            modifier = Modifier.fillMaxWidth().testTag("debug-tabs"),
-            minWidth = if (compact) 72.dp else 96.dp,
-            maxWidth = if (compact) 108.dp else 144.dp,
-            height = HanppieDesignTokens.TouchTarget,
-            itemSpacing = 4.dp,
-            colors = TabRowDefaults.tabRowColors(
-                selectedBackgroundColor = MiuixTheme.colorScheme.primaryVariant,
-                selectedContentColor = MiuixTheme.colorScheme.onPrimaryVariant,
-            ),
+            selectedIndex = selectedTab,
+            onSelect = onTabSelected,
+            modifier = Modifier.testTag("debug-tabs"),
+            minTabWidth = if (compact) 76.dp else 96.dp,
+            maxWidth = 520.dp,
         )
 
         if (selectedTab == RobotFilesDebugTab) {

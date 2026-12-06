@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,15 +25,22 @@ import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.settings.ConnectionMode
+import cn.elonzh.hanppie.ui.settings.ConnectionPreferences
 import org.jetbrains.compose.resources.painterResource
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+internal val LocalConnectionMode = compositionLocalOf { ConnectionMode.UNKNOWN }
+
+internal fun ConnectionPreferences.modeFor(address: String?): ConnectionMode =
+    if (address == null) ConnectionMode.UNKNOWN
+    else robots.firstOrNull { it.ip == address }?.mode ?: ConnectionMode.UNKNOWN
 
 @Composable
 internal fun ConnectionStatusChip(
     state: ConsoleState,
     contentColor: Color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-    connectionMode: ConnectionMode = ConnectionMode.UNKNOWN,
+    connectionMode: ConnectionMode = LocalConnectionMode.current,
     onClick: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -73,7 +81,7 @@ internal fun ConnectionStatusChip(
                         ConnectionMode.ROUTER -> Res.drawable.official_connection_router
                         ConnectionMode.DIRECT -> Res.drawable.official_connection_direct
                         ConnectionMode.UNKNOWN -> Res.drawable.official_connection_generic
-                    }), null, Modifier.size(15.dp), colorFilter = ColorFilter.tint(contentColor))
+                    }), null, Modifier.size(15.dp).testTag("connection-mode-icon"), colorFilter = ColorFilter.tint(contentColor))
                 }
                 state.battery?.let { battery ->
                     BatteryIcon(battery, contentColor, Modifier.size(16.dp))

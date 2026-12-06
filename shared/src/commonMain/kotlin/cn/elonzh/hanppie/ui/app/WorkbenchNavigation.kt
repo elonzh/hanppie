@@ -30,16 +30,12 @@ internal data object ChatConversationRoute : WorkbenchRoute { override val topLe
 internal data object SettingsRoute : WorkbenchRoute { override val topLevelIndex = 4 }
 
 @Serializable
-internal data class UsageGuideRoute(val topic: cn.elonzh.hanppie.ui.guide.GuideTopic? = null, val step: Int = 0) : WorkbenchRoute {
+internal data class UsageGuideRoute(val topic: cn.elonzh.hanppie.ui.guide.GuideTopic? = null) : WorkbenchRoute {
     override val topLevelIndex = 4
 }
 
 @Serializable
 internal data object RobotAlbumRoute : WorkbenchRoute { override val topLevelIndex = 5 }
-
-@Serializable
-internal data object RobotWifiRoute : WorkbenchRoute { override val topLevelIndex = 4 }
-
 
 @Serializable
 internal data object RobotExtensionRoute : WorkbenchRoute { override val topLevelIndex = 4 }

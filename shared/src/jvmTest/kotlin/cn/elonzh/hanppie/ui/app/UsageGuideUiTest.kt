@@ -6,7 +6,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.ui.design.TestWorkbenchTheme
 import cn.elonzh.hanppie.ui.guide.*
 import cn.elonzh.hanppie.ui.i18n.Localization
@@ -30,17 +29,17 @@ class UsageGuideUiTest {
     @Test fun destinationActionsUseExistingRoutesWithoutStartingControl() = runDesktopComposeUiTest(width = 1024, height = 768) {
         Localization.initialize("zh", "zh")
         val model = testConsoleModel()
-        data class DestinationCase(val topic: GuideTopic, val step: Int, val target: String, val page: String, val back: String?)
+        data class DestinationCase(val topic: GuideTopic, val target: String, val page: String, val back: String?)
         val destinations = listOf(
-            DestinationCase(GuideTopic.FIRST_CONNECTION, 0, "CONNECTION", "connection-guide-page", "connection-guide-back"),
-            DestinationCase(GuideTopic.FIRST_CONNECTION, 1, "HEALTH", "settings-detail-robot", null),
-            DestinationCase(GuideTopic.DRIVING, 2, "ROBOT", "device-page", null),
-            DestinationCase(GuideTopic.MEDIA, 1, "ALBUM", "robot-album-page", "album-back"),
-            DestinationCase(GuideTopic.PYTHON, 2, "SCRIPTS", "script-library", null),
-            DestinationCase(GuideTopic.ACCESSORIES, 0, "ARM", "arm-page", "arm-back"),
-            DestinationCase(GuideTopic.MAINTENANCE, 2, "ADDRESSING", "robot-addressing-page", "addressing-back"),
-            DestinationCase(GuideTopic.MAINTENANCE, 3, "CALIBRATION", "robot-calibration-page", "calibration-back"),
-            DestinationCase(GuideTopic.MAINTENANCE, 4, "FIRMWARE", "robot-firmware-page", "firmware-back"),
+            DestinationCase(GuideTopic.CONNECTION, "CONNECTION", "connection-guide-page", "connection-guide-back"),
+            DestinationCase(GuideTopic.DRIVING, "ROBOT", "device-page", null),
+            DestinationCase(GuideTopic.MEDIA, "ALBUM", "robot-album-page", "album-back"),
+            DestinationCase(GuideTopic.SCRIPTS, "SCRIPTS", "script-library", null),
+            DestinationCase(GuideTopic.MAINTENANCE, "HEALTH", "settings-detail-robot", null),
+            DestinationCase(GuideTopic.MAINTENANCE, "ADDRESSING", "robot-addressing-page", "addressing-back"),
+            DestinationCase(GuideTopic.MAINTENANCE, "CALIBRATION", "robot-calibration-page", "calibration-back"),
+            DestinationCase(GuideTopic.MAINTENANCE, "FIRMWARE", "robot-firmware-page", "firmware-back"),
+            DestinationCase(GuideTopic.MAINTENANCE, "ARM", "arm-page", "arm-back"),
         )
         try {
             waitUntil(timeoutMillis = 5_000) { !model.settingsBusy.value }
@@ -48,17 +47,17 @@ class UsageGuideUiTest {
             for (destination in destinations) {
                 onNodeWithTag("home-user-guide").performClick()
                 onNodeWithTag("usage-guide-topic-${destination.topic.name}").performScrollTo().performClick()
-                repeat(destination.step) { onNodeWithTag("usage-guide-next").performClick() }
                 onNodeWithTag("usage-guide-open-${destination.target}").performScrollTo().performClick()
                 onNodeWithTag(destination.page).assertIsDisplayed()
                 assertFalse(model.remoteEnabled.value)
                 assertFalse(model.state.value.connected)
                 if (destination.back != null) {
                     onNodeWithTag(destination.back).performClick()
-                    onNodeWithTag("usage-guide-progress").assertTextEquals(tr(Res.string.guide_progress, destination.step + 1, destination.topic.steps.size))
+                    onNodeWithTag("usage-guide-page").assertIsDisplayed()
                     onNodeWithTag("usage-guide-back").performClick()
-                    onNodeWithTag("usage-guide-back").performClick()
-                } else if (destination.target != "ROBOT") onNodeWithTag("navigate-0").performClick()
+                } else if (destination.target != "ROBOT") {
+                    onNodeWithTag("navigate-0").performClick()
+                }
                 onNodeWithTag("home-user-guide").assertIsDisplayed()
             }
         } finally { model.close(); Localization.initialize("zh", null) }
@@ -71,6 +70,7 @@ class UsageGuideUiTest {
             val document = mutableStateOf(EditorDocument(source = "print('retained draft')"))
             val appearance = AppearanceController(AppearanceSettings(if (dark) NightMode.DARK else NightMode.LIGHT))
             val prefix = "guides-$width-$height-$language-$scale-${if (dark) "dark" else "light"}"
+            val wide = width - 32 >= 720 * scale
             fun capture(name: String) {
                 waitForIdle()
                 val image = onRoot().captureToImage()
@@ -78,22 +78,6 @@ class UsageGuideUiTest {
                 val bitmap = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
                 bitmap.setRGB(0, 0, image.width, image.height, pixels, 0, image.width)
                 val file = File("build/reports/ui/$prefix-$name.png"); file.parentFile.mkdirs(); ImageIO.write(bitmap, "png", file)
-            }
-            fun step(topic: GuideTopic, index: Int) {
-                waitForIdle()
-                onNodeWithTag("usage-guide-progress").assertTextEquals(tr(Res.string.guide_progress, index + 1, topic.steps.size))
-                onNodeWithTag("usage-guide-step-title").assertTextEquals(tr(topic.steps[index].title))
-                onNodeWithTag("usage-guide-step-text").assertTextEquals(tr(topic.steps[index].body))
-                onNodeWithTag("usage-guide-next").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-                onNodeWithTag("usage-guide-previous").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-            }
-            fun inspectDestination(target: GuideDestination, captureName: String) {
-                if (width == 844 && language == "zh" && scale == 1f) onNodeWithTag("usage-guide-more").assertDoesNotExist()
-                val overflows = onAllNodesWithTag("usage-guide-more").fetchSemanticsNodes().isNotEmpty()
-                if (overflows) onNodeWithTag("usage-guide-more").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
-                val action = onNodeWithTag("usage-guide-open-${target.name}").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-                assertTrue(action.fetchSemanticsNode().boundsInRoot.height >= 52f, "Destination must retain its full visible target")
-                if (overflows) capture("$captureName-scrolled")
             }
             try {
                 waitUntil(timeoutMillis = 5_000) { !model.settingsBusy.value }
@@ -107,33 +91,22 @@ class UsageGuideUiTest {
                 onNodeWithTag("usage-guide-page").assertIsDisplayed(); capture("index")
                 for (topic in GuideTopic.entries) {
                     onNodeWithTag("usage-guide-topic-${topic.name}").performScrollTo().performClick()
-                    step(topic, 0); onNodeWithTag("usage-guide-previous").assertIsNotEnabled()
-                    for (index in topic.steps.indices) {
-                        if (index > 0) onNodeWithTag("usage-guide-next").performClick()
-                        step(topic, index)
-                        if (topic == GuideTopic.FIRST_CONNECTION && index == 0) {
-                            capture("first-step")
-                            inspectDestination(GuideDestination.CONNECTION, "first-step")
-                            onNodeWithTag("usage-guide-open-CONNECTION").performScrollTo().performClick()
-                            onNodeWithTag("connection-guide-page").assertIsDisplayed(); capture("connection-handoff")
-                            onNodeWithTag("connection-guide-back").performClick(); step(topic, index)
-                        }
-                        if (topic == GuideTopic.ACCESSORIES) {
-                            capture("arm")
-                            inspectDestination(GuideDestination.ARM, "arm")
-                        }
-                        if ((topic == GuideTopic.DRIVING || topic == GuideTopic.TRACKING || topic == GuideTopic.MAINTENANCE) && index == topic.steps.lastIndex) {
-                            capture(topic.name.lowercase())
-                            inspectDestination(topic.steps[index].destination!!, topic.name.lowercase())
+                    topic.sections.forEachIndexed { idx, section ->
+                        onNodeWithTag("usage-guide-section-title-$idx").performScrollTo().assertTextEquals(tr(section.title))
+                        onNodeWithTag("usage-guide-section-body-$idx").performScrollTo().assertTextEquals(tr(section.body))
+                        section.destination?.let { target ->
+                            onNodeWithTag("usage-guide-open-${target.name}").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                         }
                     }
-                    if (topic.steps.size > 1) {
-                        onNodeWithTag("usage-guide-restart").assertIsDisplayed().performClick(); step(topic, 0)
-                        onNodeWithTag("usage-guide-next").performClick(); step(topic, 1)
-                        onNodeWithTag("usage-guide-previous").performClick(); step(topic, 0)
-                    } else onNodeWithTag("usage-guide-restart").assertDoesNotExist()
-                    onNodeWithTag("usage-guide-back").performClick()
-                    onNodeWithTag("usage-guide-progress").assertDoesNotExist()
+                    if (topic == GuideTopic.CONNECTION) {
+                        capture("connection")
+                        onNodeWithTag("usage-guide-open-CONNECTION").performScrollTo().performClick()
+                        onNodeWithTag("connection-guide-page").assertIsDisplayed(); capture("connection-handoff")
+                        onNodeWithTag("connection-guide-back").performClick()
+                        onNodeWithTag("usage-guide-page").assertIsDisplayed()
+                    }
+                    if (topic == GuideTopic.MAINTENANCE) capture("maintenance")
+                    if (!wide) onNodeWithTag("usage-guide-back").performClick()
                 }
                 onNodeWithTag("usage-guide-back").performClick()
                 onNodeWithTag("home-user-guide").assertIsDisplayed()
@@ -141,7 +114,7 @@ class UsageGuideUiTest {
                 onNodeWithTag("settings-category-about").performScrollTo().performClick()
                 onNodeWithTag("about-user-guide").assertIsDisplayed(); capture("about-entry")
                 onNodeWithTag("about-user-guide").performClick()
-                onNodeWithTag("usage-guide-topic-FIRST_CONNECTION").assertIsDisplayed()
+                onNodeWithTag("usage-guide-topic-CONNECTION").assertIsDisplayed()
                 onNodeWithTag("usage-guide-back").performClick()
                 onNodeWithTag("about-user-guide").assertIsDisplayed()
                 assertEquals("print('retained draft')", document.value.source)

@@ -52,7 +52,9 @@ import cn.elonzh.hanppie.ui.design.readPlainText
 import cn.elonzh.hanppie.ui.design.adjustableValue
 import cn.elonzh.hanppie.resources.Res
 import cn.elonzh.hanppie.resources.paste
+import cn.elonzh.hanppie.resources.camera_storage
 import cn.elonzh.hanppie.resources.maintenance_service_group
+import cn.elonzh.hanppie.resources.maintenance_storage_summary
 import cn.elonzh.hanppie.resources.robot_camera_settings
 import cn.elonzh.hanppie.resources.robot_audio_settings
 import cn.elonzh.hanppie.resources.settings_camera_summary
@@ -165,6 +167,7 @@ import kotlin.math.roundToInt
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun GeneralSettingsContent(
+    model: ConsoleController? = null,
     onRestoreDefaults: (() -> Unit)? = null,
     restoreDefaultsEnabled: Boolean = true,
 ) {
@@ -180,6 +183,9 @@ internal fun GeneralSettingsContent(
             SettingsDivider()
             AppearanceSetting()
         }
+    }
+    if (model != null) {
+        cn.elonzh.hanppie.ui.robot.device.RobotPowerPolicySection(model)
     }
     DataDirectorySetting()
     if (onRestoreDefaults != null) {
@@ -495,7 +501,12 @@ internal fun ModelSettingsContent(model: ConsoleController) {
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun MediaSettingsContent(model: ConsoleController, onCamera: () -> Unit, onAudio: () -> Unit) {
+internal fun MediaSettingsContent(
+    model: ConsoleController,
+    onStorage: () -> Unit,
+    onCamera: () -> Unit,
+    onAudio: () -> Unit,
+) {
     val media by model.mediaSettings.collectAsState()
     val chat by model.chat.state.collectAsState()
     val settingsBusy by model.settingsBusy.collectAsState()
@@ -581,6 +592,8 @@ internal fun MediaSettingsContent(model: ConsoleController, onCamera: () -> Unit
         }
     }
     SettingsGroup(tr(Res.string.maintenance_service_group)) {
+        SettingsNavigationRow(tr(Res.string.camera_storage), tr(Res.string.maintenance_storage_summary), "settings-media-storage", onClick = onStorage)
+        SettingsDivider()
         SettingsNavigationRow(tr(Res.string.robot_camera_settings), tr(Res.string.settings_camera_summary), "settings-camera-open", onClick = onCamera)
         SettingsDivider()
         SettingsNavigationRow(tr(Res.string.robot_audio_settings), tr(Res.string.settings_audio_summary), "settings-audio-open", onClick = onAudio)
@@ -616,6 +629,7 @@ internal fun LightsSettingsContent(model: ConsoleController) {
                 Modifier.fillMaxWidth()) { color -> updateLeds(control.remoteLeds.copy(talking = color)) }
         }
     }
+    ExternalLightingContent(model)
 }
 
 @Composable

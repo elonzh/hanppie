@@ -1111,7 +1111,7 @@ log_ctrl.print_msg("Beck: Because it's Friday night!")"""
     @Test fun connectionFailureDetailsDoNotOccupyThePageHeader() {
         val model = testConsoleModel()
         try {
-            val failure = "机器人未确认 App 会话，请检查网络或关闭其他控制器"
+            val failure = "机器人未响应，请检查连接或重试"
             model.state.value = model.state.value.lost(failure)
             rule.setContent { WorkbenchTheme {
                 Box(Modifier.requiredSize(1040.dp, 740.dp)) {
@@ -1119,7 +1119,7 @@ log_ctrl.print_msg("Beck: Because it's Friday night!")"""
                 }
             } }
             rule.onNodeWithTag("connection-status").assertTextContains("未连接")
-            rule.onNodeWithText(failure, substring = false).assertDoesNotExist()
+            rule.onNodeWithText(failure, substring = false).assertIsDisplayed()
 
             rule.onNodeWithContentDescription("对话").performClick()
             rule.onNodeWithTag("connection-status").assertTextContains("未连接")

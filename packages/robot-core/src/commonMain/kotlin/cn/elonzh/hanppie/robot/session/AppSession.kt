@@ -779,7 +779,7 @@ class AppSession(private val target: RobotTarget,
                     } catch (_: RobotReceiveTimeout) { /* keep the bounded pairing window open */ }
                 }
             }
-            error("等待机器人扫描配网二维码超时，请重试")
+            error("扫码配网超时，请重试")
         }
 
         /** Completes router pairing after the App session is live, matching the official App sequence. */
@@ -838,7 +838,7 @@ class AppSession(private val target: RobotTarget,
                     } else envelope.session = ((incomingSession + 1) and 65535).coerceAtLeast(1)
                 } catch (_: RobotReceiveTimeout) { /* retry preconnect only */ }
             }
-            check(acknowledged) { "机器人未确认 App 会话，请检查网络或关闭其他控制端" }
+            check(acknowledged) { "机器人未响应，请检查连接或重试" }
             udp.soTimeout = 5
             // Fence activation against concurrent close() so connect() never publishes active into a cancelled scope (R4-CORE P1-12).
             startCallbackDispatchers()
@@ -850,7 +850,7 @@ class AppSession(private val target: RobotTarget,
             receiver = receiverScope.launch { receiveLoop() }
             for (command in connectionSetup) {
                 coroutineContext.ensureActive()
-                check(connected && !closed.load()) { "初始化期间连接中断" }
+                check(connected && !closed.load()) { "连接中断，请重试" }
                 if (command.control) sendNeutral() else send(command.receiver, Protocol.ATTR_NEED_ACK, command.set,
                     command.id, command.payload.hexBytes(), flags = command.flags.hexBytes())
                 delay(if (command.control) 20 else 6)
@@ -1307,7 +1307,7 @@ class AppSession(private val target: RobotTarget,
                     }
                 } catch (_: RobotReceiveTimeout) { /* control ticker */ }
                 val now = robotNanoTime()
-                check(now - lastReceivedNanos < 5_000_000_000) { "5 秒未收到机器人数据，连接已失效" }
+                check(now - lastReceivedNanos < 5_000_000_000) { "连接超时，已断开" }
                 if (now >= nextControl) { sendNeutral(); nextControl = now + 20_000_000 }
                 if (now >= nextKeepalive && !labRunning) {
                     send(Protocol.HOST_HDVT_UAV, Protocol.ATTR_NO_ACK, Protocol.CMDSET_RM, Protocol.CMD_RM_SPECIAL_CONTROL, mode.hexBytes())

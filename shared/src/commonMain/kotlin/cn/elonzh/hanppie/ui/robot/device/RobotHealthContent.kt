@@ -1,8 +1,12 @@
 package cn.elonzh.hanppie.ui.robot.device
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -10,9 +14,11 @@ import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.robot.product.RobotComponent
 import cn.elonzh.hanppie.ui.app.ConsoleController
+import cn.elonzh.hanppie.ui.design.*
 import cn.elonzh.hanppie.ui.i18n.tr
-import kotlinx.coroutines.flow.map
+import cn.elonzh.hanppie.ui.settings.SettingsDivider
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -48,40 +54,148 @@ internal fun robotModuleName(id: Int): String {
 }
 
 @Composable
-internal fun RobotHealthContent(model: ConsoleController, showTitle: Boolean = true) {
+internal fun RobotHealthContent(
+    model: ConsoleController,
+    showTitle: Boolean = true,
+    onOpenWifiSettings: (() -> Unit)? = null,
+) {
     val connected by remember(model) { model.state.map { it.connected }.distinctUntilChanged() }
         .collectAsState(initial = model.state.value.connected)
     val health by model.robotHealth.state.collectAsState()
+    val colors = MiuixTheme.colorScheme
     var allMessages by remember(connected) { mutableStateOf(false) }
+
     if (showTitle) Text(tr(Res.string.health_title), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+
     Column(Modifier.fillMaxWidth().testTag("robot-health"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (!connected) Text(tr(Res.string.health_disconnected), Modifier.testTag("health-status"), fontSize = 15.sp)
-        else {
-            val modules = health.modules
-            val alerts = health.issues.count { it.severity >= 2 }
-            Text(tr(when { modules == null -> Res.string.health_waiting
-                modules.isEmpty() -> Res.string.health_empty_modules
-                alerts > 0 -> Res.string.health_alerts; else -> Res.string.health_no_alerts }, alerts),
-                Modifier.testTag("health-status"), fontSize = 15.sp,
-                color = if (alerts > 0) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurface)
-            health.battery?.let { battery ->
-                Text(tr(Res.string.health_battery_percent, battery.percent?.toString() ?: "—"), Modifier.testTag("health-battery"), fontSize = 15.sp)
-            }
-            if (modules != null) {
-                health.issues.filter { allMessages || it.severity >= 2 }.forEach { issue ->
-                    Column(Modifier.fillMaxWidth().testTag("health-issue-${issue.hexCode}"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("${robotModuleName(issue.affectedDeviceId)} · ${tr(when (issue.severity) {
-                            3 -> Res.string.health_error; 2 -> Res.string.health_warning; 1 -> Res.string.health_prompt; else -> Res.string.health_information
-                        })}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(tr(robotIssueMessage(issue)), fontSize = 14.sp)
+        // Overview status card.
+        Card(
+            Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card),
+            colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!connected) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).background(colors.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WorkbenchIcon(WorkbenchGlyph.CONNECT, colors.onSurfaceVariantSummary, Modifier.size(20.dp))
+                        }
+                        Text(
+                            tr(Res.string.health_disconnected),
+                            Modifier.testTag("health-status"),
+                            style = HanppieTheme.typography.body,
+                            color = colors.onSurfaceVariantSummary,
+                        )
+                    }
+                } else {
+                    val modules = health.modules
+                    val alerts = health.issues.count { it.severity >= 2 }
+                    val statusText = tr(
+                        when {
+                            modules == null -> Res.string.health_waiting
+                            modules.isEmpty() -> Res.string.health_empty_modules
+                            alerts > 0 -> Res.string.health_alerts
+                            else -> Res.string.health_no_alerts
+                        },
+                        alerts,
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).background(
+                                if (alerts > 0) colors.errorContainer else colors.primaryVariant,
+                            ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WorkbenchIcon(
+                                if (alerts > 0) WorkbenchGlyph.INFO else WorkbenchGlyph.ROBOT,
+                                if (alerts > 0) colors.onErrorContainer else colors.onPrimaryVariant,
+                                Modifier.size(20.dp),
+                            )
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                statusText,
+                                Modifier.testTag("health-status"),
+                                style = HanppieTheme.typography.sectionTitle,
+                                color = if (alerts > 0) colors.error else colors.onSurface,
+                            )
+                            health.battery?.let { battery ->
+                                Text(
+                                    tr(Res.string.health_battery_percent, battery.percent?.toString() ?: "—"),
+                                    Modifier.testTag("health-battery"),
+                                    style = HanppieTheme.typography.bodySecondary,
+                                    color = colors.onSurfaceVariantSummary,
+                                )
+                            }
+                        }
+                    }
+
+                    if (modules != null) {
+                        val visibleIssues = health.issues.filter { allMessages || it.severity >= 2 }
+                        if (visibleIssues.isNotEmpty()) {
+                            SettingsDivider(horizontalPadding = 0.dp)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                visibleIssues.forEach { issue ->
+                                    val severe = issue.severity >= 2
+                                    Column(
+                                        Modifier.fillMaxWidth()
+                                            .testTag("health-issue-${issue.hexCode}")
+                                            .clip(HanppieTheme.shapes.control)
+                                            .background(if (severe) colors.errorContainer.copy(alpha = 0.55f) else colors.surfaceContainerHigh)
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            "${robotModuleName(issue.affectedDeviceId)} · ${tr(when (issue.severity) {
+                                                3 -> Res.string.health_error
+                                                2 -> Res.string.health_warning
+                                                1 -> Res.string.health_prompt
+                                                else -> Res.string.health_information
+                                            })}",
+                                            style = HanppieTheme.typography.cardTitle,
+                                            color = if (severe) colors.onErrorContainer else colors.onSurface,
+                                        )
+                                        Text(
+                                            tr(robotIssueMessage(issue)),
+                                            style = HanppieTheme.typography.bodySecondary,
+                                            color = if (severe) colors.onErrorContainer else colors.onSurfaceVariantSummary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (health.issues.any { it.severity < 2 }) {
+                            Button(
+                                { allMessages = !allMessages },
+                                Modifier.heightIn(min = 48.dp).testTag("health-message-toggle"),
+                            ) {
+                                Text(tr(if (allMessages) Res.string.health_hide_information else Res.string.health_show_information))
+                            }
+                        }
                     }
                 }
-                if (health.issues.any { it.severity < 2 }) Button({ allMessages = !allMessages },
-                    Modifier.heightIn(min = 48.dp).testTag("health-message-toggle")) {
-                    Text(tr(if (allMessages) Res.string.health_hide_information else Res.string.health_show_information))
-                }
             }
+        }
+
+        // Connection & Wi-Fi info (stays visible during active Wi-Fi recovery even when briefly disconnected).
+        RobotConnectionContent(model, onOpenWifiSettings = onOpenWifiSettings)
+
+        // Device identity & module versions.
+        if (connected) {
             RobotInformationContent(model)
         }
+
+        // Robot power actions (Standby / Wake / Reboot / Shutdown) and post-action confirmation banner.
+        RobotPowerActionsSection(model)
     }
 }

@@ -56,8 +56,8 @@ class CameraStorageUiTest {
         model.robotCamera.attach(camera)
         try {
             rule.setContent { TestWorkbenchTheme { SettingsPage(model) } }
-            rule.onNodeWithTag("settings-category-robot").performScrollTo().performClick()
-            rule.onNodeWithTag("settings-maintenance-storage").performScrollTo().performClick()
+            rule.onNodeWithTag("settings-category-media").performScrollTo().performClick()
+            rule.onNodeWithTag("settings-media-storage").performScrollTo().performClick()
             rule.onNodeWithTag("settings-save").assertDoesNotExist()
             rule.onNodeWithTag("camera-storage-space").assertTextEquals("可用 16384 MB / 共 32768 MB")
             rule.onNodeWithTag("camera-storage-format").performScrollTo().performClick()
@@ -92,8 +92,8 @@ class CameraStorageUiTest {
         model.robotCamera.attach(camera)
         try {
             rule.setContent { TestWorkbenchTheme { SettingsPage(model) } }
-            rule.onNodeWithTag("settings-category-robot").performScrollTo().performClick()
-            rule.onNodeWithTag("settings-maintenance-storage").performScrollTo().performClick()
+            rule.onNodeWithTag("settings-category-media").performScrollTo().performClick()
+            rule.onNodeWithTag("settings-media-storage").performScrollTo().performClick()
             for (invalid in listOf(camera.card.copy(recording = true), camera.card.copy(shooting = true),
                 camera.card.copy(inserted = false), null)) {
                 rule.runOnIdle { camera.state.value = camera.state.value.copy(storage = camera.card) }
@@ -157,8 +157,8 @@ class CameraStorageLayoutTest {
                         Box(Modifier.fillMaxSize().testTag("storage-layout").padding(16.dp)) { SettingsPage(model) }
                     }
                 } }
-                onNodeWithTag("settings-category-robot").performScrollTo().performClick()
-                onNodeWithTag("settings-maintenance-storage").performScrollTo().performClick()
+                onNodeWithTag("settings-category-media").performScrollTo().performClick()
+                onNodeWithTag("settings-media-storage").performScrollTo().performClick()
                 waitUntil(timeoutMillis = 3_000) { onAllNodes(hasTestTag("camera-storage-space")).fetchSemanticsNodes().isNotEmpty() }
                 onNodeWithTag("camera-storage-format").performScrollTo().assertIsDisplayed().assertIsEnabled()
                 assertTrue(onNodeWithTag("camera-storage-format").fetchSemanticsNode().boundsInRoot.height >= 48)

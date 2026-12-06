@@ -74,7 +74,11 @@ import cn.elonzh.hanppie.resources.listening_for_robots_on_the_local_network
 import cn.elonzh.hanppie.resources.media_request_failed_value
 import cn.elonzh.hanppie.resources.media_request_queue_is_full
 import cn.elonzh.hanppie.resources.media_stop_queue_is_full
+import cn.elonzh.hanppie.resources.connection_interrupted_during_initialization
+import cn.elonzh.hanppie.resources.no_robot_data_for_5_seconds_connection_lost
 import cn.elonzh.hanppie.resources.no_robot_found_automatic_connection_failed
+import cn.elonzh.hanppie.resources.robot_did_not_acknowledge_the_app_session_check_the
+import cn.elonzh.hanppie.resources.router_pairing_timed_out
 import cn.elonzh.hanppie.resources.push_to_talk_sent_packets_value
 import cn.elonzh.hanppie.resources.remote_stopped_connection_unresponsive
 import cn.elonzh.hanppie.resources.request_queue_is_closed
@@ -958,10 +962,9 @@ internal class ConsoleModel(
                         RobotTargetValidationException.Field.IPV4 -> Res.string.specify_a_robot_ipv4_address
                         RobotTargetValidationException.Field.APP_ID -> Res.string.appid_must_contain_8_hex_characters
                     })
-                    else -> uiText(Res.string.error_value, error.message ?: error.toString())
+                    else -> sessionErrorFeedback(error.message ?: error.toString())
                 }
-                log(if (error is ConsoleOperationFailure || error is RobotTargetValidationException)
-                    tr(Res.string.error_value, feedback.resolve()) else feedback.resolve())
+                log(feedback.resolve())
                 state.update { it.copy(error = feedback) }
             } finally {
                 if (connecting && connectingJob === launched) connectingJob = null
@@ -1398,7 +1401,7 @@ internal class ConsoleModel(
                 log(reason)
                 state.update { current ->
                     val op = operationSlot.load()
-                    current.lost(reason).copy(
+                    current.lost(reason, sessionErrorFeedback(reason)).copy(
                         busy = op.owner != null || stoppingScript.load(),
                         connecting = op.connecting,
                     )
@@ -1997,4 +2000,12 @@ internal class ConsoleModel(
         mediaRequests.close(); ledRequests.close(); mediaScope.cancel(); connectionPreferencesScope.cancel()
         settings.close(); connectionScope.cancel(); scope.cancel()
     }
+}
+
+private fun sessionErrorFeedback(message: String): UiText = when (message) {
+    "机器人未响应，请检查连接或重试" -> uiText(Res.string.robot_did_not_acknowledge_the_app_session_check_the)
+    "连接中断，请重试" -> uiText(Res.string.connection_interrupted_during_initialization)
+    "连接超时，已断开" -> uiText(Res.string.no_robot_data_for_5_seconds_connection_lost)
+    "扫码配网超时，请重试" -> uiText(Res.string.router_pairing_timed_out)
+    else -> uiText(Res.string.error_value, message)
 }

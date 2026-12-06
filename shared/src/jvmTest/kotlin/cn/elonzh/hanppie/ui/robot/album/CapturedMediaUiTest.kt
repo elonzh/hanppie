@@ -78,7 +78,7 @@ class CapturedMediaUiTest {
                 onNodeWithTag("album-local-${PlatformFile(photo.path).hashCode()}").performClick()
                 waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("album-local-preview").fetchSemanticsNodes().isNotEmpty() }
                 capture("photo")
-                if (onAllNodesWithTag("album-list-back").fetchSemanticsNodes().isNotEmpty()) onNodeWithTag("album-list-back").performClick()
+                if (onAllNodesWithTag("album-list").fetchSemanticsNodes().isEmpty()) onNodeWithTag("album-back").performClick()
                 onNodeWithTag("album-local-${PlatformFile(video.path).hashCode()}").performClick()
                 waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("local-media-video-frame").fetchSemanticsNodes().isNotEmpty() }
                 onNodeWithTag("local-media-player").assertIsDisplayed()

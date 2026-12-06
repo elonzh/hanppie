@@ -75,7 +75,7 @@ class SettingsTasksUiTest {
                 setContent {
                     TestWorkbenchTheme(AppearanceController(AppearanceSettings(if (dark) NightMode.DARK else NightMode.LIGHT))) {
                         CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
-                            SettingsPage(model, Modifier.fillMaxSize().padding(16.dp), onAlbum = {}, onWifi = {},
+                            SettingsPage(model, Modifier.fillMaxSize().padding(16.dp),
                                 onAddressing = {}, onCalibration = {}, onFirmware = {}, onArm = {}, onExtensions = {})
                         }
                     }
@@ -88,24 +88,25 @@ class SettingsTasksUiTest {
                 capture("maintenance-top")
                 onNodeWithTag("settings-firmware-open").performScrollTo().assertIsDisplayed()
                 capture("maintenance-service")
-                onNodeWithTag("settings-maintenance-lighting").performScrollTo().performClick()
+                backToCategories()
+                onNodeWithTag("settings-category-lights").performScrollTo().performClick()
                 waitUntil(timeoutMillis = 5000) { model.robotDisplay.state.value.headlightsUnavailable }
                 onNodeWithTag("display-lights-unavailable").performScrollTo().assertIsDisplayed()
                 onNodeWithTag("display-lights-read").assertDoesNotExist()
                 onNodeWithTag("display-lights-apply").assertDoesNotExist()
                 onNodeWithTag("display-device-error").assertDoesNotExist()
                 capture("lighting-unavailable")
-                onNodeWithTag("settings-back").performClick()
-                onNodeWithTag("settings-maintenance-lighting").performScrollTo().performClick()
+                backToCategories()
+                onNodeWithTag("settings-category-lights").performScrollTo().performClick()
                 onNodeWithTag("display-lights-unavailable").performScrollTo().assertIsDisplayed()
                 assertEquals(2, device.reads, "One sight query and one lighting query; no retry loop on rejection")
-                onNodeWithTag("settings-back").performClick()
                 backToCategories()
                 onNodeWithTag("settings-category-media").performScrollTo().performClick()
                 onNodeWithTag("speaker-volume-slider").performScrollTo().assertIsDisplayed()
                 onNodeWithTag("camera-sync-clock").assertDoesNotExist()
                 onNodeWithTag("robot-sound-refresh").assertDoesNotExist()
                 onNodeWithTag("settings-camera-open").performScrollTo().assertIsDisplayed()
+                onNodeWithTag("settings-media-storage").performScrollTo().assertIsDisplayed()
                 capture("media")
                 backToCategories()
                 onNodeWithTag("settings-category-display").performScrollTo().performClick()

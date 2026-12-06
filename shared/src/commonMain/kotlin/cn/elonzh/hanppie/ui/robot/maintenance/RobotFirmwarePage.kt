@@ -1,12 +1,17 @@
 package cn.elonzh.hanppie.ui.robot.maintenance
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
@@ -18,6 +23,9 @@ import cn.elonzh.hanppie.robot.maintenance.firmware.*
 import cn.elonzh.hanppie.ui.app.ConsoleController
 import cn.elonzh.hanppie.ui.design.*
 import cn.elonzh.hanppie.ui.i18n.tr
+import cn.elonzh.hanppie.ui.settings.SettingsDivider
+import cn.elonzh.hanppie.ui.settings.SettingsGroup
+import cn.elonzh.hanppie.ui.settings.SettingsNotice
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import top.yukonga.miuix.kmp.basic.*
@@ -128,122 +136,197 @@ internal fun RobotFirmwarePage(model: ConsoleController, modifier: Modifier = Mo
             }
         }
     }
-    Column(modifier.fillMaxSize().testTag("robot-firmware-page"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        cn.elonzh.hanppie.ui.design.WorkbenchTopBar(
+    val colors = MiuixTheme.colorScheme
+    Column(modifier.fillMaxSize().background(colors.background).testTag("robot-firmware-page")) {
+        WorkbenchTopBar(
             title = tr(Res.string.firmware_title),
-            modifier = Modifier.testTag("firmware-header"),
+            modifier = Modifier.padding(horizontal = 12.dp).testTag("firmware-header"),
             compact = true,
             onBack = onBack,
             backLabel = tr(Res.string.back),
             backEnabled = !ui.interrupting,
             backTag = "firmware-back",
         )
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("firmware-body"),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max = HanppieDesignTokens.PageMaxWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("firmware-body"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(
+                Modifier.widthIn(max = HanppieDesignTokens.SettingsFormMaxWidth).fillMaxWidth()
+                    .padding(HanppieDesignTokens.PagePaddingCompact),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
                 if (task.phase !in setOf(FirmwarePhase.IDLE, FirmwarePhase.READING_CONFIGURATION)) FirmwareTaskStatus(task, ui.connected)
                 task.problem?.let { FirmwareError(tr(firmwareProblemText(it)), "firmware-problem") }
                 if (task.problem == null) ui.error?.let { FirmwareError(it.resolve(), "firmware-error") }
                 if (ui.recovery != null) {
-                    Text(tr(Res.string.firmware_recovery_target, ui.recovery!!.target.ip), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.testTag("firmware-recovery"))
-                    when {
-                        !ui.connected -> Button(model::reconnectFirmware, Modifier.heightIn(min = 48.dp).testTag("firmware-reconnect"),
-                            enabled = !console.busy && !ui.busy) { Text(tr(Res.string.firmware_reconnect)) }
-                        !ui.canRecover -> {
-                            Text(tr(Res.string.firmware_wrong_target), fontSize = 15.sp)
-                            Button(model::disconnect, Modifier.heightIn(min = 48.dp).testTag("firmware-disconnect"), enabled = !console.busy) {
-                                Text(tr(Res.string.disconnect_close_session))
+                    Card(Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card), colors = CardDefaults.defaultColors(color = colors.surfaceContainer)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(40.dp).background(colors.errorContainer, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                                    WorkbenchIcon(WorkbenchGlyph.INFO, colors.onErrorContainer, Modifier.size(20.dp))
+                                }
+                                Text(tr(Res.string.firmware_recovery_target, ui.recovery!!.target.ip), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f).testTag("firmware-recovery"))
                             }
-                        }
-                        !task.observingInterrupted -> Button({ request(FirmwareAction.OBSERVE) }, Modifier.heightIn(min = 48.dp)
-                            .testTag("firmware-observe"), enabled = canChange && !ui.busy) { Text(tr(Res.string.firmware_observe)) }
-                        else -> {
-                            Text(tr(Res.string.firmware_recovery_guidance), fontSize = 15.sp)
-                            Button({ request(FirmwareAction.RESTARTED) }, Modifier.heightIn(min = 48.dp).testTag("firmware-restarted"),
-                                enabled = canChange && !ui.busy && configuration != null && task.report?.kind != FirmwareReportKind.PROGRESS) {
-                                Text(tr(Res.string.firmware_confirm_normal))
+                            when {
+                                !ui.connected -> Button(model::reconnectFirmware, Modifier.heightIn(min = 48.dp).testTag("firmware-reconnect"),
+                                    enabled = !console.busy && !ui.busy, colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr(Res.string.firmware_reconnect)) }
+                                !ui.canRecover -> {
+                                    Text(tr(Res.string.firmware_wrong_target), fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
+                                    Button(model::disconnect, Modifier.heightIn(min = 48.dp).testTag("firmware-disconnect"), enabled = !console.busy) {
+                                        Text(tr(Res.string.disconnect_close_session))
+                                    }
+                                }
+                                !task.observingInterrupted -> Button({ request(FirmwareAction.OBSERVE) }, Modifier.heightIn(min = 48.dp)
+                                    .testTag("firmware-observe"), enabled = canChange && !ui.busy, colors = ButtonDefaults.buttonColorsPrimary()) {
+                                    Text(tr(Res.string.firmware_observe))
+                                }
+                                else -> {
+                                    Text(tr(Res.string.firmware_recovery_guidance), fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
+                                    Button({ request(FirmwareAction.RESTARTED) }, Modifier.heightIn(min = 48.dp).testTag("firmware-restarted"),
+                                        enabled = canChange && !ui.busy && configuration != null && task.report?.kind != FirmwareReportKind.PROGRESS,
+                                        colors = ButtonDefaults.buttonColorsPrimary()) {
+                                        Text(tr(Res.string.firmware_confirm_normal))
+                                    }
+                                }
                             }
                         }
                     }
                 } else if (task.requiresRecovery && !ui.busy && task.phase !in setOf(FirmwarePhase.REPORTED_SUCCESS, FirmwarePhase.FAILED)) {
-                    Text(tr(Res.string.firmware_wait_device), fontSize = 15.sp)
-                    if (task.phase != FirmwarePhase.REPORTED_SUCCESS) Button({ request(FirmwareAction.RECONNECT) },
-                        Modifier.heightIn(min = 48.dp).testTag("firmware-reconnect-current"), enabled = ui.connected && !console.busy) {
-                        Text(tr(Res.string.firmware_reconnect_after_restart))
+                    Card(Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card), colors = CardDefaults.defaultColors(color = colors.surfaceContainer)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(tr(Res.string.firmware_wait_device), fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
+                            if (task.phase != FirmwarePhase.REPORTED_SUCCESS) Button({ request(FirmwareAction.RECONNECT) },
+                                Modifier.heightIn(min = 48.dp).testTag("firmware-reconnect-current"),
+                                enabled = ui.connected && !console.busy, colors = ButtonDefaults.buttonColorsPrimary()) {
+                                Text(tr(Res.string.firmware_reconnect_after_restart))
+                            }
+                        }
                     }
                 }
                 if ((ui.recovery == null || task.observingInterrupted) &&
                     (preparing || task.observingInterrupted || task.phase in setOf(FirmwarePhase.REPORTED_SUCCESS, FirmwarePhase.VERIFIED, FirmwarePhase.RECOVERED))) {
-                    Text(tr(Res.string.firmware_device_configuration), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    if (configuration == null) Text(tr(if (ui.connected) Res.string.firmware_read_needed else Res.string.firmware_connect_needed), fontSize = 15.sp)
-                    else {
-                        Text(tr(Res.string.firmware_device_version, configuration.version, configuration.deviceId),
-                            Modifier.testTag("firmware-device-version"), fontSize = 15.sp)
-                        task.configurationAgeSeconds?.let { Text(tr(Res.string.firmware_snapshot_age, it), fontSize = 14.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary) }
-                    }
-                    if (task.phase != FirmwarePhase.REPORTED_SUCCESS) Button({ controller.refresh() }, Modifier.heightIn(min = 48.dp).testTag("firmware-refresh"), enabled = canChange && !ui.busy) {
-                        Text(tr(if (ui.working) Res.string.firmware_reading else if (task.phase == FirmwarePhase.REPORTED_SUCCESS)
-                            Res.string.firmware_check_installed else Res.string.firmware_read_configuration))
+                    SettingsGroup(tr(Res.string.firmware_device_configuration)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (configuration == null) {
+                                Text(tr(if (ui.connected) Res.string.firmware_read_needed else Res.string.firmware_connect_needed),
+                                    fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
+                            } else {
+                                Column(Modifier.fillMaxWidth().background(colors.background, RoundedCornerShape(12.dp)).padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(tr(Res.string.firmware_device_version, configuration.version, configuration.deviceId),
+                                        Modifier.testTag("firmware-device-version"), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                    task.configurationAgeSeconds?.let {
+                                        Text(tr(Res.string.firmware_snapshot_age, it), fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
+                                    }
+                                }
+                            }
+                            if (task.phase != FirmwarePhase.REPORTED_SUCCESS) {
+                                Button({ controller.refresh() }, Modifier.heightIn(min = 48.dp).testTag("firmware-refresh"),
+                                    enabled = canChange && !ui.busy) {
+                                    Text(tr(if (ui.working) Res.string.firmware_reading else if (task.phase == FirmwarePhase.REPORTED_SUCCESS)
+                                        Res.string.firmware_check_installed else Res.string.firmware_read_configuration))
+                                }
+                            }
+                        }
                     }
                 }
                 if (preparing) {
-                    Text(tr(Res.string.firmware_local_package), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text(ui.selectedName ?: tr(Res.string.firmware_select_hint), Modifier.testTag("firmware-file-name"), fontSize = 15.sp)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (onSelectFile != null) Button(onSelectFile, Modifier.heightIn(min = 48.dp).testTag("firmware-select"), enabled = !ui.busy) {
-                            Text(tr(if (ui.selectedName == null) Res.string.firmware_select else Res.string.firmware_select_another))
-                        }
-                        if (ui.canReinspect && !ui.inspecting) Button(controller::reinspect, Modifier.heightIn(min = 48.dp).testTag("firmware-reinspect"),
-                            enabled = !ui.busy) { Text(tr(Res.string.firmware_reinspect)) }
-                        if (ui.inspecting) Button(controller::cancelInspection, Modifier.heightIn(min = 48.dp).testTag("firmware-cancel-inspection")) {
-                            Text(tr(Res.string.firmware_cancel_inspection))
-                        }
-                    }
-                    if (ui.inspecting) FirmwareByteProgress(ui.inspectedBytes, ui.inspectionSize, "firmware-inspection-progress")
-                    ui.fileProblem?.let { FirmwareError(tr(firmwarePackageProblemText(it)), "firmware-file-problem") }
-                    ui.fileError?.let { FirmwareError(it.resolve(), "firmware-file-problem") }
-                    if (file != null) {
-                        Text(tr(Res.string.firmware_package_version, file.inspection.manifest.version, file.inspection.manifest.deviceId,
-                            file.inspection.manifest.modules.size), Modifier.testTag("firmware-file-version"), fontSize = 15.sp)
-                        Text(tr(Res.string.firmware_integrity_checked), fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        comparison?.let { result ->
-                            result.issues.forEach { FirmwareError(tr(firmwareCompatibilityText(it)), "firmware-compatibility") }
-                            var expanded by remember(file.token, configuration) { mutableStateOf(false) }
-                            Button({ expanded = !expanded }, Modifier.heightIn(min = 48.dp).testTag("firmware-modules")) {
-                                Text(tr(if (expanded) Res.string.firmware_hide_modules else Res.string.firmware_show_modules))
+                    SettingsGroup(tr(Res.string.firmware_local_package)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(ui.selectedName ?: tr(Res.string.firmware_select_hint), Modifier.testTag("firmware-file-name"),
+                                fontSize = 15.sp, fontWeight = if (ui.selectedName != null) FontWeight.Medium else FontWeight.Normal,
+                                color = if (ui.selectedName != null) colors.onSurface else colors.onSurfaceVariantSummary)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (onSelectFile != null) Button(onSelectFile, Modifier.heightIn(min = 48.dp).testTag("firmware-select"), enabled = !ui.busy) {
+                                    Text(tr(if (ui.selectedName == null) Res.string.firmware_select else Res.string.firmware_select_another))
+                                }
+                                if (ui.canReinspect && !ui.inspecting) Button(controller::reinspect, Modifier.heightIn(min = 48.dp).testTag("firmware-reinspect"),
+                                    enabled = !ui.busy) { Text(tr(Res.string.firmware_reinspect)) }
+                                if (ui.inspecting) Button(controller::cancelInspection, Modifier.heightIn(min = 48.dp).testTag("firmware-cancel-inspection")) {
+                                    Text(tr(Res.string.firmware_cancel_inspection))
+                                }
                             }
-                            if (expanded) result.changes.forEach { change ->
-                                Text(tr(Res.string.firmware_module_change, change.moduleId, change.hardwareType,
-                                    change.installed, change.available ?: tr(Res.string.firmware_variant_absent)),
-                                    Modifier.testTag("firmware-module-${change.moduleId}-${change.hardwareType}"), fontSize = 14.sp)
+                            if (ui.inspecting) FirmwareByteProgress(ui.inspectedBytes, ui.inspectionSize, "firmware-inspection-progress")
+                            ui.fileProblem?.let { FirmwareError(tr(firmwarePackageProblemText(it)), "firmware-file-problem") }
+                            ui.fileError?.let { FirmwareError(it.resolve(), "firmware-file-problem") }
+                            if (file != null) {
+                                Column(Modifier.fillMaxWidth().background(colors.background, RoundedCornerShape(12.dp)).padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(tr(Res.string.firmware_package_version, file.inspection.manifest.version, file.inspection.manifest.deviceId,
+                                        file.inspection.manifest.modules.size), Modifier.testTag("firmware-file-version"),
+                                        fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Text(tr(Res.string.firmware_integrity_checked), fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
+                                }
+                                comparison?.let { result ->
+                                    result.issues.forEach { FirmwareError(tr(firmwareCompatibilityText(it)), "firmware-compatibility") }
+                                    var expanded by remember(file.token, configuration) { mutableStateOf(false) }
+                                    Row(
+                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("firmware-modules")
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable(role = Role.Button) { expanded = !expanded }
+                                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(tr(if (expanded) Res.string.firmware_hide_modules else Res.string.firmware_show_modules),
+                                            Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        WorkbenchIcon(WorkbenchGlyph.CHEVRON_RIGHT, colors.onSurfaceVariantSummary,
+                                            Modifier.size(18.dp).rotate(if (expanded) 90f else 0f))
+                                    }
+                                    if (expanded) {
+                                        Column(Modifier.fillMaxWidth().background(colors.background, RoundedCornerShape(12.dp)).padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            result.changes.forEachIndexed { index, change ->
+                                                if (index > 0) SettingsDivider(horizontalPadding = 0.dp)
+                                                Text(tr(Res.string.firmware_module_change, change.moduleId, change.hardwareType,
+                                                    change.installed, change.available ?: tr(Res.string.firmware_variant_absent)),
+                                                    Modifier.testTag("firmware-module-${change.moduleId}-${change.hardwareType}"), fontSize = 13.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (ui.connected) {
+                                val hasChecks = readiness.issues.isNotEmpty() || readiness.missingMotorIds.isNotEmpty() ||
+                                    readiness.needsPowerConfirmation || !canChange
+                                if (hasChecks) {
+                                    SettingsDivider(horizontalPadding = 0.dp)
+                                    readiness.issues.forEach { FirmwareError(tr(firmwareReadinessText(it)), "firmware-readiness") }
+                                    if (readiness.missingMotorIds.isNotEmpty()) FirmwareConsent(missingConfirmed, { missingConfirmed = it },
+                                        tr(Res.string.firmware_missing_motors, readiness.missingMotorIds.joinToString { (it - 0x0313).toString() }),
+                                        !ui.busy, "firmware-motors-consent")
+                                    if (readiness.needsPowerConfirmation) FirmwareConsent(powerConfirmed, { powerConfirmed = it },
+                                        tr(Res.string.firmware_external_power), !ui.busy, "firmware-power-consent")
+                                    if (!canChange) SettingsNotice(tr(Res.string.firmware_task_active))
+                                }
                             }
                         }
-                    }
-                    if (ui.connected) {
-                        readiness.issues.forEach { FirmwareError(tr(firmwareReadinessText(it)), "firmware-readiness") }
-                        if (readiness.missingMotorIds.isNotEmpty()) FirmwareConsent(missingConfirmed, { missingConfirmed = it },
-                            tr(Res.string.firmware_missing_motors, readiness.missingMotorIds.joinToString { (it - 0x0313).toString() }),
-                            !ui.busy, "firmware-motors-consent")
-                        if (readiness.needsPowerConfirmation) FirmwareConsent(powerConfirmed, { powerConfirmed = it },
-                            tr(Res.string.firmware_external_power), !ui.busy, "firmware-power-consent")
-                        if (!canChange) Text(tr(Res.string.firmware_task_active), fontSize = 15.sp)
                     }
                 }
+                Spacer(Modifier.height(4.dp))
             }
         }
-        when {
-            task.canInterruptTransfer -> Button({ request(FirmwareAction.INTERRUPT) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .testTag("firmware-interrupt"), enabled = !ui.interrupting) { Text(tr(Res.string.firmware_interrupt)) }
-            task.phase == FirmwarePhase.REPORTED_SUCCESS && (ui.recovery == null || task.observingInterrupted) ->
-                Button({ controller.refresh() }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("firmware-refresh"),
-                    enabled = canChange && !ui.busy, colors = ButtonDefaults.buttonColorsPrimary()) {
-                    Text(tr(if (ui.working) Res.string.firmware_reading else Res.string.firmware_check_installed))
+        val showFooter = task.canInterruptTransfer ||
+            (task.phase == FirmwarePhase.REPORTED_SUCCESS && (ui.recovery == null || task.observingInterrupted)) ||
+            (preparing && ui.recovery == null)
+        if (showFooter) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+                val footerModifier = Modifier.widthIn(max = HanppieDesignTokens.SettingsFormMaxWidth).fillMaxWidth().heightIn(min = 48.dp)
+                when {
+                    task.canInterruptTransfer -> Button({ request(FirmwareAction.INTERRUPT) }, footerModifier.testTag("firmware-interrupt"),
+                        enabled = !ui.interrupting) { Text(tr(Res.string.firmware_interrupt)) }
+                    task.phase == FirmwarePhase.REPORTED_SUCCESS && (ui.recovery == null || task.observingInterrupted) ->
+                        Button({ controller.refresh() }, footerModifier.testTag("firmware-refresh"),
+                            enabled = canChange && !ui.busy, colors = ButtonDefaults.buttonColorsPrimary()) {
+                            Text(tr(if (ui.working) Res.string.firmware_reading else Res.string.firmware_check_installed))
+                        }
+                    preparing && ui.recovery == null -> Button({ request(FirmwareAction.INSTALL) }, footerModifier.testTag("firmware-install"),
+                        enabled = canInstall, colors = ButtonDefaults.buttonColorsPrimary()) {
+                        Text(tr(if (task.phase == FirmwarePhase.FAILED) Res.string.firmware_retry_install else Res.string.firmware_install))
+                    }
                 }
-            preparing && ui.recovery == null -> Button({ request(FirmwareAction.INSTALL) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .testTag("firmware-install"), enabled = canInstall, colors = ButtonDefaults.buttonColorsPrimary()) {
-                Text(tr(if (task.phase == FirmwarePhase.FAILED) Res.string.firmware_retry_install else Res.string.firmware_install))
             }
         }
     }
@@ -251,22 +334,22 @@ internal fun RobotFirmwarePage(model: ConsoleController, modifier: Modifier = Mo
 
 @Composable
 private fun FirmwareError(message: String, tag: String) {
-    Text(message, Modifier.testTag(tag), fontSize = 15.sp, color = MiuixTheme.colorScheme.error)
+    SettingsNotice(message, Modifier.testTag(tag), error = true)
 }
 
 @Composable
 private fun FirmwareConsent(checked: Boolean, onChecked: (Boolean) -> Unit, label: String, enabled: Boolean, tag: String) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChecked)
-        .testTag(tag), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        .testTag(tag), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Checkbox(if (checked) ToggleableState.On else ToggleableState.Off, null, enabled = enabled)
-        Text(label, Modifier.weight(1f), fontSize = 15.sp)
+        Text(label, Modifier.weight(1f), fontSize = 14.sp)
     }
 }
 
 @Composable
 private fun FirmwareByteProgress(done: Long, total: Long, tag: String) {
     Column(Modifier.fillMaxWidth().testTag(tag), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(tr(Res.string.firmware_bytes, done / 1024, total / 1024), fontSize = 15.sp)
+        Text(tr(Res.string.firmware_bytes, done / 1024, total / 1024), fontSize = 14.sp, fontWeight = FontWeight.Medium)
         LinearProgressIndicator(progress = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f, modifier = Modifier.fillMaxWidth())
     }
 }
@@ -275,26 +358,58 @@ private fun FirmwareByteProgress(done: Long, total: Long, tag: String) {
 private fun FirmwareTaskStatus(task: RobotFirmwareState, connected: Boolean) {
     val report = task.report
     val phase = if (!connected && task.requiresRecovery) FirmwarePhase.CLOSED else task.phase
-    Column(Modifier.fillMaxWidth().testTag("firmware-task"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(tr(firmwarePhaseText(phase)), Modifier.testTag("firmware-phase"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        task.expectedPackage?.let { Text(tr(Res.string.firmware_target_version, it.manifest.version), fontSize = 15.sp) }
-        when (phase) {
-            FirmwarePhase.PREPARING -> FirmwareByteProgress(task.inspectedBytes, task.expectedPackage?.archiveSize ?: 0, "firmware-prepare-progress")
-            FirmwarePhase.TRANSFERRING -> FirmwareByteProgress(task.uploadedBytes, task.expectedPackage?.archiveSize ?: 0, "firmware-upload-progress")
-            FirmwarePhase.VERIFIED -> Text(tr(Res.string.firmware_verified_detail), Modifier.testTag("firmware-result"), fontSize = 15.sp)
-            FirmwarePhase.RECOVERED -> Text(tr(Res.string.firmware_recovered_detail), Modifier.testTag("firmware-result"), fontSize = 15.sp)
-            FirmwarePhase.REPORTED_SUCCESS -> Text(tr(Res.string.firmware_readback_needed), fontSize = 15.sp)
-            else -> Unit
+    val colors = MiuixTheme.colorScheme
+    Card(Modifier.fillMaxWidth().clip(HanppieTheme.shapes.card).testTag("firmware-task"),
+        colors = CardDefaults.defaultColors(color = colors.surfaceContainer)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                val badgeBg = when (phase) {
+                    FirmwarePhase.VERIFIED, FirmwarePhase.RECOVERED, FirmwarePhase.REPORTED_SUCCESS -> colors.primaryVariant
+                    FirmwarePhase.FAILED, FirmwarePhase.CLOSED, FirmwarePhase.UNCERTAIN -> colors.errorContainer
+                    else -> colors.secondaryContainer
+                }
+                val badgeFg = when (phase) {
+                    FirmwarePhase.VERIFIED, FirmwarePhase.RECOVERED, FirmwarePhase.REPORTED_SUCCESS -> colors.onPrimaryVariant
+                    FirmwarePhase.FAILED, FirmwarePhase.CLOSED, FirmwarePhase.UNCERTAIN -> colors.onErrorContainer
+                    else -> colors.onSecondaryContainer
+                }
+                Box(Modifier.size(38.dp).background(badgeBg, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                    WorkbenchIcon(
+                        if (phase in setOf(FirmwarePhase.VERIFIED, FirmwarePhase.RECOVERED)) WorkbenchGlyph.ACTIVITY else WorkbenchGlyph.DOWNLOAD,
+                        badgeFg,
+                        Modifier.size(19.dp),
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(tr(firmwarePhaseText(phase)), Modifier.testTag("firmware-phase"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    task.expectedPackage?.let {
+                        Text(tr(Res.string.firmware_target_version, it.manifest.version), fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
+                    }
+                }
+            }
+            when (phase) {
+                FirmwarePhase.PREPARING -> FirmwareByteProgress(task.inspectedBytes, task.expectedPackage?.archiveSize ?: 0, "firmware-prepare-progress")
+                FirmwarePhase.TRANSFERRING -> FirmwareByteProgress(task.uploadedBytes, task.expectedPackage?.archiveSize ?: 0, "firmware-upload-progress")
+                FirmwarePhase.VERIFIED -> Text(tr(Res.string.firmware_verified_detail), Modifier.testTag("firmware-result"), fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
+                FirmwarePhase.RECOVERED -> Text(tr(Res.string.firmware_recovered_detail), Modifier.testTag("firmware-result"), fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
+                FirmwarePhase.REPORTED_SUCCESS -> Text(tr(Res.string.firmware_readback_needed), fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
+                else -> Unit
+            }
+            if (connected && report?.kind == FirmwareReportKind.PROGRESS) {
+                val percent = report.valueRaw.takeIf { it in 0..100 }
+                Column(Modifier.fillMaxWidth().background(colors.background, RoundedCornerShape(12.dp)).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (percent == null) tr(Res.string.firmware_native_progress_unknown) else tr(Res.string.firmware_native_progress, percent),
+                        Modifier.testTag("firmware-native-progress"), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    if (percent != null) LinearProgressIndicator(progress = (percent / 100f).coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth())
+                }
+            }
+            if (task.phase == FirmwarePhase.FAILED && report?.kind == FirmwareReportKind.END)
+                Text(tr(Res.string.firmware_native_failure, report.valueRaw, report.detailRaw), fontSize = 14.sp, color = colors.error)
+            if (connected) task.reportAgeSeconds?.let {
+                Text(tr(Res.string.firmware_report_age, it), fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
+            }
         }
-        if (connected && report?.kind == FirmwareReportKind.PROGRESS) {
-            val percent = report.valueRaw.takeIf { it in 0..100 }
-            Text(if (percent == null) tr(Res.string.firmware_native_progress_unknown) else tr(Res.string.firmware_native_progress, percent),
-                Modifier.testTag("firmware-native-progress"), fontSize = 16.sp)
-        }
-        if (task.phase == FirmwarePhase.FAILED && report?.kind == FirmwareReportKind.END)
-            Text(tr(Res.string.firmware_native_failure, report.valueRaw, report.detailRaw), fontSize = 15.sp)
-        if (connected) task.reportAgeSeconds?.let { Text(tr(Res.string.firmware_report_age, it), fontSize = 14.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary) }
     }
 }
 

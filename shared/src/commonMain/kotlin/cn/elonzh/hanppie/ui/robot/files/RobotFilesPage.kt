@@ -33,6 +33,7 @@ import cn.elonzh.hanppie.ui.design.WorkbenchDialog
 import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.design.WorkbenchIcon
 import cn.elonzh.hanppie.ui.design.WorkbenchIconButton
+import cn.elonzh.hanppie.ui.design.WorkbenchSegmentedTabs
 import cn.elonzh.hanppie.ui.i18n.Localization
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.i18n.DateTimeStyle
@@ -178,17 +179,13 @@ internal fun RobotFilesPage(
                             fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
                         TextField(query, { query = it }, label = tr(Res.string.search_files), singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("robot-files-search"))
-                        TabRowWithContour(
+                        WorkbenchSegmentedTabs(
                             tabs = listOf(tr(Res.string.all_files), tr(Res.string.audio_files), tr(Res.string.program_files)),
-                            selectedTabIndex = filter.ordinal,
-                            onTabSelected = { filter = RobotFileFilter.entries[it] },
-                            modifier = Modifier.fillMaxWidth().testTag("robot-files-filter"),
-                            minWidth = if (compact) 72.dp else 96.dp,
-                            maxWidth = if (compact) 120.dp else 160.dp,
-                            height = HanppieDesignTokens.TouchTarget,
-                            itemSpacing = 4.dp,
-                            colors = TabRowDefaults.tabRowColors(selectedBackgroundColor = MiuixTheme.colorScheme.primaryVariant,
-                                selectedContentColor = MiuixTheme.colorScheme.onPrimaryVariant),
+                            selectedIndex = filter.ordinal,
+                            onSelect = { filter = RobotFileFilter.entries[it] },
+                            modifier = Modifier.testTag("robot-files-filter"),
+                            minTabWidth = if (compact) 76.dp else 96.dp,
+                            maxWidth = 420.dp,
                         )
 
                     }

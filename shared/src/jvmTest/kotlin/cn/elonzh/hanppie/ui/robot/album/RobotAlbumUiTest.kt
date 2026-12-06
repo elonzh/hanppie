@@ -227,8 +227,8 @@ class RobotAlbumUiTest {
         model.robotAlbum.attach(service)
         try {
             rule.setContent { TestWorkbenchTheme { SettingsPage(model) } }
-            rule.onNodeWithTag("settings-category-robot").performScrollTo().performClick()
-            rule.onNodeWithTag("settings-maintenance-storage").performScrollTo().performClick()
+            rule.onNodeWithTag("settings-category-media").performScrollTo().performClick()
+            rule.onNodeWithTag("settings-media-storage").performScrollTo().performClick()
             rule.onNodeWithTag("camera-storage-format").performScrollTo().assertIsNotEnabled()
             rule.onNodeWithText("正在读取存储卡，传输结束后可格式化。").assertIsDisplayed()
             rule.runOnIdle { service.busy.value = false }
@@ -257,6 +257,47 @@ class RobotAlbumUiTest {
             rule.onNodeWithTag("album-entry-1").assertIsDisplayed()
         } finally { model.close(); root.deleteRecursively() }
     }
+
+    @Test fun downloadedSdMediaCanDeleteLocalCopyFromDetail() {
+        Localization.initialize("zh", null)
+        val root = Files.createTempDirectory("hanppie-album-sd-delete-local").toFile()
+        val model = testConsoleModel(albumDirectory = { PlatformFile(root) })
+        val service = AlbumFixture()
+        model.robotAlbum.attach(service)
+        try {
+            rule.setContent { TestWorkbenchTheme { RobotAlbumPage(model, onBack = {}, onOpen = {}, onExport = {}) } }
+            rule.onNodeWithText(tr(Res.string.album_onboard), useUnmergedTree = true).performClick()
+            rule.waitUntil(3_000) { rule.onAllNodesWithTag("album-entry-1").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag("album-entry-1").performClick()
+            rule.waitUntil(3_000) { !model.robotAlbum.state.value.busy }
+            rule.onNodeWithTag("album-download").performClick()
+            rule.waitUntil(3_000) { model.robotAlbum.state.value.downloads[1] != null }
+            rule.onNodeWithTag("album-downloaded").assertIsDisplayed()
+            rule.onNodeWithTag("album-remove").assertIsDisplayed().performClick()
+            rule.onNodeWithTag("album-remove-confirm").performClick()
+            rule.waitUntil(3_000) { model.robotAlbum.state.value.downloads[1] == null }
+            rule.onNodeWithTag("album-download").assertIsDisplayed()
+        } finally { model.close(); root.deleteRecursively() }
+    }
+
+    @Test fun emptySdCardDistinguishesEmptyCardFromMissingCard() {
+        Localization.initialize("zh", null)
+        val root = Files.createTempDirectory("hanppie-album-empty-sd").toFile()
+        val model = testConsoleModel(albumDirectory = { PlatformFile(root) })
+        val service = AlbumFixture().apply { entries = emptyList() }
+        model.mediaSettings.value = model.mediaSettings.value.copy(captureStorage = CaptureStorage.ROBOT_SD)
+        model.robotCamera.state.value = RobotCameraUiState(storage = CameraStorageStatus(true, 0, 32768, 32768, 9999, 7200, false, false, 0))
+        model.robotAlbum.attach(service)
+        try {
+            rule.setContent { TestWorkbenchTheme { RobotAlbumPage(model, onBack = {}) } }
+            rule.waitUntil(3_000) { model.robotAlbum.state.value.listed }
+            rule.onNodeWithText("SD 卡中暂无照片或录像。").assertIsDisplayed()
+            rule.runOnIdle {
+                model.robotCamera.state.value = RobotCameraUiState(storage = CameraStorageStatus(false, 0, null, null, null, null, false, false, 0))
+            }
+            rule.onNodeWithText("未插入存储卡").assertIsDisplayed()
+        } finally { model.close(); root.deleteRecursively() }
+    }
 }
 
 @OptIn(ExperimentalTestApi::class)
@@ -281,7 +322,7 @@ class RobotAlbumLayoutTest {
             waitUntil(timeoutMillis = 3_000) { onAllNodesWithTag("album-remote-retry").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithTag("album-remote-retry").assertIsDisplayed()
             onNodeWithTag("album-center-loading").assertDoesNotExist()
-            onNodeWithTag("album-refresh-loading").assertDoesNotExist()
+            onNodeWithTag("album-refresh").assertDoesNotExist()
             snapshot("album-remote-error-portrait", onRoot())
 
             service.listError = false
@@ -289,20 +330,15 @@ class RobotAlbumLayoutTest {
             onNodeWithTag("album-remote-retry").performClick()
             waitUntil(timeoutMillis = 3_000) { onAllNodesWithTag("album-center-loading").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithTag("album-center-loading").assertIsDisplayed()
-            onNodeWithTag("album-refresh-loading").assertDoesNotExist()
             snapshot("album-remote-loading-portrait", onRoot())
 
             retryGate.complete(Unit)
             waitUntil(timeoutMillis = 3_000) { onAllNodesWithTag("album-entry-1").fetchSemanticsNodes().isNotEmpty() }
 
             service.listGate = refreshGate
-            onNodeWithTag("album-refresh").performClick()
-            waitUntil(timeoutMillis = 3_000) { onAllNodesWithTag("album-refresh-loading").fetchSemanticsNodes().isNotEmpty() }
-            onNodeWithTag("album-refresh-loading").assertIsDisplayed()
+            onNodeWithTag("album-list").performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+            waitUntil(timeoutMillis = 3_000) { model.robotAlbum.state.value.operation == cn.elonzh.hanppie.ui.robot.album.AlbumOperation.REFRESH }
             onNodeWithTag("album-center-loading").assertDoesNotExist()
-            val topLoadingBounds = onNodeWithTag("album-refresh-loading").fetchSemanticsNode().boundsInRoot
-            assertTrue(topLoadingBounds.width <= 24f && topLoadingBounds.height <= 24f,
-                "Top bar refresh spinner should be compact (<= 24px), got ${topLoadingBounds.width}x${topLoadingBounds.height}")
             refreshGate.complete(Unit)
             waitUntil(timeoutMillis = 3_000) { !model.robotAlbum.state.value.busy }
         } finally {
@@ -335,7 +371,7 @@ class RobotAlbumLayoutTest {
                     onNodeWithTag("album-entry-1").assertIsSelected()
                 } else {
                     onNodeWithTag("album-list").assertDoesNotExist()
-                    onNodeWithTag("album-list-back").assertIsDisplayed().performClick()
+                    onNodeWithTag("album-back").assertIsDisplayed().performClick()
                     onNodeWithTag("album-entry-1").assertIsNotSelected().performClick()
                 }
                 waitUntil(timeoutMillis = 3_000) { onAllNodes(hasTestTag("album-thumbnail")).fetchSemanticsNodes().isNotEmpty() }
@@ -378,8 +414,8 @@ class RobotAlbumLocalMediaTest {
             var opened: LocalRobotMedia? = null
             var exported: LocalRobotMedia? = null
             fun select(title: String) {
-                if (onAllNodesWithTag("album-list-back").fetchSemanticsNodes().isNotEmpty()) {
-                    onNodeWithTag("album-list-back").performClick()
+                if (onAllNodesWithTag("album-list").fetchSemanticsNodes().isEmpty()) {
+                    onNodeWithTag("album-back").performClick()
                 }
                 val row = hasText(title, substring = true) and hasClickAction()
                 onNodeWithTag("album-list").performScrollToNode(row)

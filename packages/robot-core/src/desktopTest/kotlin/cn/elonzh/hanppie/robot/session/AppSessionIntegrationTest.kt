@@ -382,7 +382,7 @@ class AppSessionIntegrationTest {
                 session.exitRemote()
                 withTimeout(7000) { while (session.connected) delay(10) }
                 assertEquals(1, losses.size)
-                assertTrue(losses.single().contains("5 秒"))
+                assertTrue(losses.single().contains("超时"))
             } finally {
                 session.close(); alive.set(false); responder.join(1000)
             }

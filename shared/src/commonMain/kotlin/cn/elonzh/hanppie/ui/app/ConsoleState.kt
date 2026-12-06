@@ -52,7 +52,7 @@ internal data class ConsoleState(
         (scriptRunPhase == ScriptRunPhase.STARTING || scriptRunPhase == ScriptRunPhase.RUNNING ||
             scriptRunPhase == ScriptRunPhase.UNKNOWN)
 
-    fun lost(reason: String): ConsoleState = copy(connected = false, connectedAddress = null, connecting = false, statusMessage = uiText(Res.string.connection_lost), error = uiText(Res.string.error_value, reason),
+    fun lost(reason: String, errorText: UiText = uiText(Res.string.error_value, reason)): ConsoleState = copy(connected = false, connectedAddress = null, connecting = false, statusMessage = uiText(Res.string.connection_lost), error = errorText,
         robotProduct = RobotProduct(), battery = null, signalQuality = null, values = emptyList(), gimbal = null, gimbalReceivedAtMillis = null,
         chassisAttitude = null, chassisReceivedAtMillis = null, wheels = null, wheelsReceivedAtMillis = null,
         scriptRunPhase = if (scriptRunPhase.mayBeExecuting) ScriptRunPhase.UNKNOWN else scriptRunPhase,

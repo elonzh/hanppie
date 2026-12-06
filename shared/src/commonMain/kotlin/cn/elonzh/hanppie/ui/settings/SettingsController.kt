@@ -40,7 +40,7 @@ internal class SettingsController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val commands = Channel<Command>(Channel.UNLIMITED)
     private val closed = AtomicBoolean(false)
-    private val pendingCommands = AtomicInt(0)
+    private val blockingCommands = AtomicInt(0)
 
     init {
         scope.launch {
@@ -48,7 +48,9 @@ internal class SettingsController(
                 try {
                     execute(command)
                 } finally {
-                    busy.value = pendingCommands.addAndFetch(-1) > 0
+                    if (command.blocksUi) {
+                        busy.value = blockingCommands.addAndFetch(-1) > 0
+                    }
                 }
             }
         }
@@ -68,11 +70,13 @@ internal class SettingsController(
 
     private fun enqueue(command: Command) {
         if (closed.load()) return
-        pendingCommands.addAndFetch(1)
-        busy.value = true
+        if (command.blocksUi) {
+            blockingCommands.addAndFetch(1)
+            busy.value = true
+        }
         message.value = null
-        if (commands.trySend(command).isFailure) {
-            busy.value = pendingCommands.addAndFetch(-1) > 0
+        if (commands.trySend(command).isFailure && command.blocksUi) {
+            busy.value = blockingCommands.addAndFetch(-1) > 0
         }
     }
 
@@ -122,12 +126,15 @@ internal class SettingsController(
     }
 
     private sealed interface Command {
+        val blocksUi: Boolean get() = true
         data object Load : Command
         data class Save(
             val settings: SavedSettings,
             val success: StringResource?,
             val silentValidation: Boolean = false,
-        ) : Command
+        ) : Command {
+            override val blocksUi: Boolean get() = !silentValidation
+        }
         data class Restore(val runtime: SavedSettings, val persisted: SavedSettings) : Command
     }
 }

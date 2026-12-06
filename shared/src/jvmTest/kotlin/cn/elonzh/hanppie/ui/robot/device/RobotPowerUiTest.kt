@@ -28,7 +28,8 @@ import kotlin.test.*
 
 class RobotPowerUiTest {
     @get:Rule val rule = createComposeRule()
-    @Test fun maintenanceRequiresConfirmationVerifiesPolicyAndEndsOnlyTheConfirmedPowerAction() {
+
+    @Test fun powerSavingInGeneralAndPowerActionsInRobotStatusRequireConfirmation() {
         Localization.initialize("zh", null)
         val service = PowerFixture(); val information = InformationFixture()
         information.systemStatus.value = RobotSystemStatus(0, 0, false, 123)
@@ -36,21 +37,26 @@ class RobotPowerUiTest {
         val model = testConsoleModel(robotRuntime = powerRuntime(listOf(session)))
         val gate = CompletableDeferred<Unit>()
         try {
-            rule.setContent { TestWorkbenchTheme { SettingsPage(model, showRobotMaintenance = true) } }
+            rule.setContent { TestWorkbenchTheme { SettingsPage(model) } }
             model.connect("127.0.0.1", "12345678")
             rule.waitUntil(5000) { model.state.value.connected && !model.state.value.busy }
-            rule.onNodeWithTag("settings-back").performClick()
-            rule.onNodeWithTag("settings-maintenance-power").performScrollTo().performClick()
+            rule.onNodeWithTag("settings-category-general").performScrollTo().performClick()
             rule.onNodeWithTag("power-query").performScrollTo().performClick()
             rule.waitUntil(3000) { model.robotPower.state.value.policy != null }
-            rule.onNodeWithTag("power-policy").performScrollTo().assertTextEquals("编程节能已开启 · 时限 300 秒")
-            rule.onNodeWithTag("power-delay-30").performScrollTo().performClick()
+            rule.onNodeWithTag("power-policy-selector").performScrollTo().assertTextContains("300 秒后节能", substring = true)
+            rule.onNodeWithTag("power-policy-selector").performClick()
+            rule.onNodeWithTag("power-policy-30").performClick()
             rule.onNodeWithTag("power-confirm-cancel").performClick()
             assertEquals(0, service.writes)
-            rule.onNodeWithTag("power-delay-30").performClick(); rule.onNodeWithTag("power-confirm").performClick()
+            rule.onNodeWithTag("power-policy-selector").performClick()
+            rule.onNodeWithTag("power-policy-30").performClick()
+            rule.onNodeWithTag("power-confirm").performClick()
             rule.waitUntil(3000) { model.robotPower.state.value.verified }
             rule.onNodeWithTag("power-verified").performScrollTo().assertIsDisplayed()
             assertEquals(LowPowerPolicy(true, 30), service.policy)
+
+            rule.onNodeWithTag("settings-category-robot").performScrollTo().performClick()
+            rule.onNodeWithTag("settings-maintenance-health").performScrollTo().performClick()
             rule.onNodeWithTag("power-action-SHUTDOWN").performScrollTo().performClick()
             rule.onNodeWithTag("power-confirm-cancel").performClick(); assertEquals(0, service.actions)
             service.action = { _, dispatched -> dispatched(); gate.await() }
@@ -60,8 +66,7 @@ class RobotPowerUiTest {
             rule.onNodeWithTag("power-cancel-read").assertDoesNotExist()
             rule.runOnIdle { gate.complete(Unit) }
             rule.waitUntil(3000) { !model.state.value.connected && !model.robotPower.state.value.busy }
-            rule.onNodeWithTag("power-result").assertIsDisplayed().assertTextContains("设备已应答电源请求", substring = true)
-            rule.onNodeWithTag("power-query").assertDoesNotExist()
+            rule.onNodeWithTag("power-result").performScrollTo().assertIsDisplayed().assertTextContains("设备已应答电源请求", substring = true)
             assertTrue(session.closed); assertEquals(1, service.actions)
         } finally { model.close() }
     }
@@ -74,6 +79,7 @@ class RobotPowerLayoutTest {
     @Test fun desktopLandscape() = layout(1280, 720)
     @Test fun chineseLargeText() = layout(844, 390, "zh", 1.4f)
     @Test fun englishLargeText() = layout(844, 390, "en", 1.4f)
+
     private fun layout(width: Int, height: Int, language: String = "zh", scale: Float = 1f) =
         runDesktopComposeUiTest(width = width, height = height) {
             Localization.initialize(language, null)
@@ -85,20 +91,27 @@ class RobotPowerLayoutTest {
             model.robotPower.attach(service, information.systemStatus)
             model.robotHealth.state.value = healthFixture()
             model.robotPower.refresh()
+            val narrow = width < (240 + 480) * scale + 16
             try {
                 setContent { TestWorkbenchTheme { CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
                     Box(Modifier.fillMaxSize().testTag("power-layout")) { Console(model, remember { mutableStateOf(EditorDocument()) }) }
                 } } }
-                onNodeWithTag("health-alert-open").performClick()
-                onNodeWithTag("settings-back").performClick()
-                onNodeWithTag("settings-maintenance-power").performScrollTo().performClick()
-                onNodeWithTag("power-delay-300").performScrollTo().assertIsDisplayed()
-                assertTrue(onNodeWithTag("power-delay-300").fetchSemanticsNode().boundsInRoot.height >= 48)
+                // 1) Power saving policy in General Settings
+                onNodeWithTag("navigate-4").performClick()
+                onNodeWithTag("settings-category-general").performScrollTo().performClick()
+                onNodeWithTag("power-policy-selector").performScrollTo().assertIsDisplayed()
+                assertTrue(onNodeWithTag("power-policy-selector").fetchSemanticsNode().boundsInRoot.height >= 48)
                 save("power-policy-$width-$height-$language-$scale", onNodeWithTag("power-layout"))
-                onNodeWithTag("power-delay-30").performScrollTo().performClick()
+                onNodeWithTag("power-policy-selector").performClick()
+                onNodeWithTag("power-policy-30").performClick()
                 onNodeWithTag("power-confirm").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                 save("power-policy-confirm-$width-$height-$language-$scale", onNode(isRoot() and hasAnyDescendant(hasTestTag("power-confirm"))))
                 onNodeWithTag("power-confirm-cancel").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+
+                // 2) Power actions inside Robot Status
+                if (narrow) onNodeWithTag("settings-back").performClick()
+                onNodeWithTag("settings-category-robot").performScrollTo().performClick()
+                onNodeWithTag("settings-maintenance-health").performScrollTo().performClick()
                 for (action in RobotPowerAction.entries) {
                     onNodeWithTag("power-action-${action.name}").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                     onNodeWithTag("power-confirm").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
@@ -112,10 +125,11 @@ class RobotPowerLayoutTest {
                         result = PowerResult(RobotPowerAction.SHUTDOWN, PowerOutcome.UNCONFIRMED))
                     model.state.value = model.state.value.copy(connected = false)
                 }
-                onNodeWithTag("power-result").assertIsDisplayed()
+                onNodeWithTag("power-result").performScrollTo().assertIsDisplayed()
                 save("power-unconfirmed-$width-$height-$language-$scale", onNodeWithTag("power-layout"))
             } finally { model.close(); Localization.initialize("zh", null) }
         }
+
     private fun save(name: String, node: SemanticsNodeInteraction) {
         val image = node.captureToImage(); val pixels = IntArray(image.width * image.height); image.readPixels(pixels)
         val out = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)

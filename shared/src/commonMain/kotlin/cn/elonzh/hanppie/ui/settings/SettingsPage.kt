@@ -39,6 +39,8 @@ import cn.elonzh.hanppie.ui.design.WorkbenchTopBar
 import cn.elonzh.hanppie.ui.i18n.Localization
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.robot.device.ConnectionStatusChip
+import cn.elonzh.hanppie.ui.robot.device.LocalConnectionMode
+import cn.elonzh.hanppie.ui.robot.device.modeFor
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -47,8 +49,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun SettingsPage(
     model: ConsoleController,
     modifier: Modifier = Modifier,
-    onAlbum: (() -> Unit)? = null,
-    onWifi: (() -> Unit)? = null,
+    onOpenWifiSettings: (() -> Unit)? = null,
     showRobotMaintenance: Boolean = false,
     showModelSettings: Boolean = false,
     onAddressing: (() -> Unit)? = null,
@@ -68,6 +69,7 @@ internal fun SettingsPage(
     val chat by model.chat.state.collectAsState()
     val settingsBusy by model.settingsBusy.collectAsState()
     val settingsMessage by model.settingsMessage.collectAsState()
+    val connectionPreferences by model.connectionPreferences.collectAsState()
     val appearance = LocalAppearance.current
     var capturing by remember { mutableStateOf<ControlAction?>(null) }
     var selectedCategory by rememberSaveable(showRobotMaintenance, showModelSettings) {
@@ -168,7 +170,9 @@ internal fun SettingsPage(
                     backTag = "settings-back",
                     actions = {
                         if (connectionState != null && onConnectionDetails != null && topBarBack == null) {
-                            ConnectionStatusChip(connectionState, onClick = onConnectionDetails)
+                            val mode = connectionPreferences.modeFor(connectionState.connectedAddress)
+                                .takeIf { it != ConnectionMode.UNKNOWN } ?: LocalConnectionMode.current
+                            ConnectionStatusChip(connectionState, connectionMode = mode, onClick = onConnectionDetails)
                         }
                     },
                 )
@@ -176,9 +180,9 @@ internal fun SettingsPage(
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (wide || activeCategory == null) {
                     val categoryGroups = listOf(
-                        listOf(SettingsCategory.GENERAL, SettingsCategory.MODEL, SettingsCategory.DISPLAY, SettingsCategory.MEDIA),
-                        listOf(SettingsCategory.ROBOT, SettingsCategory.CONTROL, SettingsCategory.LIGHTS, SettingsCategory.SHORTCUTS),
-                        listOf(SettingsCategory.ABOUT),
+                        listOf(SettingsCategory.GENERAL, SettingsCategory.CONTROL, SettingsCategory.DISPLAY, SettingsCategory.MEDIA, SettingsCategory.LIGHTS),
+                        listOf(SettingsCategory.MODEL, SettingsCategory.SHORTCUTS),
+                        listOf(SettingsCategory.ROBOT, SettingsCategory.ABOUT),
                     )
                     Column(
                         (if (wide) Modifier.width(categoryWidth) else Modifier.fillMaxWidth())
@@ -245,8 +249,9 @@ internal fun SettingsPage(
                                 .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 if (settingsMessage?.resource in listOf(Res.string.settings_load_failed, Res.string.settings_save_failed)) settingsMessage?.let { SettingsNotice(it.resolve(),
                                     error = it.resource == Res.string.settings_load_failed || it.resource == Res.string.settings_save_failed) }
-                                if (detail != null) SettingsDetailContent(model, detail!!, onAlbum) else when (activeCategory) {
+                                if (detail != null) SettingsDetailContent(model, detail!!, onOpenWifiSettings) else when (activeCategory) {
                                     SettingsCategory.GENERAL -> GeneralSettingsContent(
+                                        model = model,
                                         onRestoreDefaults = { confirmDefaults = true },
                                         restoreDefaultsEnabled = !settingsBusy && !chat.running,
                                     )
@@ -254,8 +259,13 @@ internal fun SettingsPage(
                                     SettingsCategory.DISPLAY -> DisplaySettingsContent(model) {
                                         if (onCalibrateReticle != null) onCalibrateReticle() else calibratingReticle = true
                                     }
-                                    SettingsCategory.MEDIA -> MediaSettingsContent(model, { detail = SettingsDetail.CAMERA }, { detail = SettingsDetail.AUDIO })
-                                    SettingsCategory.ROBOT -> RobotMaintenanceContent(model, { detail = it }, onWifi, onAddressing, onCalibration, onFirmware, onArm, onExtensions)
+                                    SettingsCategory.MEDIA -> MediaSettingsContent(
+                                        model,
+                                        onStorage = { detail = SettingsDetail.STORAGE },
+                                        onCamera = { detail = SettingsDetail.CAMERA },
+                                        onAudio = { detail = SettingsDetail.AUDIO },
+                                    )
+                                    SettingsCategory.ROBOT -> RobotMaintenanceContent(model, { detail = it }, onAddressing, onCalibration, onFirmware, onArm, onExtensions)
                                     SettingsCategory.CONTROL -> ControlSettingsContent(model) { detail = SettingsDetail.MOTION }
                                     SettingsCategory.LIGHTS -> LightsSettingsContent(model)
                                     SettingsCategory.SHORTCUTS -> ShortcutsSettingsContent(model, capturing) { capturing = it; shortcutFocus.requestFocus() }
@@ -279,13 +289,13 @@ private enum class SettingsCategory(
     val glyph: WorkbenchGlyph,
 ) {
     GENERAL("general", Res.string.general_settings, WorkbenchGlyph.SETTINGS),
-    MODEL("model", Res.string.model_service, WorkbenchGlyph.CHAT),
+    CONTROL("control", Res.string.control, WorkbenchGlyph.GYROSCOPE),
     DISPLAY("display", Res.string.display_settings, WorkbenchGlyph.CROSSHAIR),
     MEDIA("media", Res.string.audio_video, WorkbenchGlyph.VIDEO),
-    ROBOT("robot", Res.string.robot_maintenance, WorkbenchGlyph.ROBOT),
-    CONTROL("control", Res.string.control, WorkbenchGlyph.CROSSHAIR),
     LIGHTS("lights", Res.string.remote_led_colors, WorkbenchGlyph.RECORD),
+    MODEL("model", Res.string.model_service, WorkbenchGlyph.CHAT),
     SHORTCUTS("shortcuts", Res.string.keyboard_shortcuts, WorkbenchGlyph.CODE),
+    ROBOT("robot", Res.string.robot_maintenance, WorkbenchGlyph.ROBOT),
     ABOUT("about", Res.string.about, WorkbenchGlyph.INFO),
 }
 

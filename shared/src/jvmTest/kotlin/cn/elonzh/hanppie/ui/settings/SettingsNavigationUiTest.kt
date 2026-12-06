@@ -117,7 +117,7 @@ class SettingsNavigationUiTest {
         try {
             waitUntil(timeoutMillis = 3_000) { !model.settingsBusy.value }
             setContent { WorkbenchTheme { SettingsPage(model, Modifier.fillMaxSize().padding(horizontal = 20.dp)) } }
-            onNodeWithTag("settings-category-model").assertIsDisplayed()
+            onNodeWithTag("settings-category-control").assertIsDisplayed()
             onNodeWithText("API Key").assertDoesNotExist()
             snapshot("settings-compact-categories", onRoot())
             onNodeWithTag("settings-category-model").performScrollTo().performClick()
@@ -159,7 +159,8 @@ class SettingsNavigationUiTest {
             onNodeWithTag("settings-detail-lights").assertIsDisplayed()
             onNodeWithTag("settings-category-model").assertDoesNotExist()
             onNodeWithTag("settings-back").performClick()
-            onNodeWithTag("settings-category-model").assertIsDisplayed()
+            onNodeWithTag("settings-category-control").assertIsDisplayed()
+            onNodeWithTag("settings-category-model").performScrollTo().assertIsDisplayed()
         } finally { model.close() }
     }
 

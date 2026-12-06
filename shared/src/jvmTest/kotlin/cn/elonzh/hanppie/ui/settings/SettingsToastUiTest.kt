@@ -21,7 +21,7 @@ class SettingsToastUiTest {
         Localization.initialize("zh", null)
         val model = testConsoleModel()
         try {
-            setContent { TestWorkbenchTheme { SettingsPage(model, Modifier.fillMaxSize().padding(16.dp), onAlbum = {}) } }
+            setContent { TestWorkbenchTheme { SettingsPage(model, Modifier.fillMaxSize().padding(16.dp)) } }
             onNodeWithTag("settings-category-media").performScrollTo().performClick()
             mainClock.advanceTimeBy(32)
             mainClock.autoAdvance = false

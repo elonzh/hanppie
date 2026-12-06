@@ -49,6 +49,8 @@ import cn.elonzh.hanppie.ui.design.WorkbenchIconButton
 import cn.elonzh.hanppie.ui.design.adjustableValue
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.robot.device.ConnectionStatusChip
+import cn.elonzh.hanppie.ui.robot.device.LocalConnectionMode
+import cn.elonzh.hanppie.ui.robot.device.modeFor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -69,6 +71,9 @@ internal fun LabUiPanel(model: ConsoleController, state: LabUiState, title: Stri
     var inputTooLong by remember(runId) { mutableStateOf(false) }
     val foreground by model.foregroundState.collectAsState()
     val robot by model.state.collectAsState()
+    val connectionPreferences by model.connectionPreferences.collectAsState()
+    val connectionMode = connectionPreferences.modeFor(robot.connectedAddress)
+        .takeIf { it != cn.elonzh.hanppie.ui.settings.ConnectionMode.UNKNOWN } ?: LocalConnectionMode.current
     val enabled = visible && state.inputEnabled && foreground && robot.connected && !robot.busy
     LaunchedEffect(runId, visible) {
         if (!visible) model.setLabUiVisible(runId, false)
@@ -99,7 +104,7 @@ internal fun LabUiPanel(model: ConsoleController, state: LabUiState, title: Stri
                 Text(title, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            ConnectionStatusChip(robot, onClick = onConnectionDetails)
+            ConnectionStatusChip(robot, connectionMode = connectionMode, onClick = onConnectionDetails)
             WorkbenchIconButton(tr(Res.string.program_panel_center), WorkbenchGlyph.CROSSHAIR, {
                 scope.launch {
                     horizontal.animateScrollTo(horizontal.maxValue / 2)

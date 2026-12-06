@@ -72,14 +72,13 @@ class PressureFireUiTest {
                     }
                 }
                 onNodeWithTag("settings-category-control").performScrollTo().performClick()
-                onNodeWithTag("pressure-fire-selector").assertDoesNotExist()
+                onNodeWithTag("pressure-fire").assertDoesNotExist()
                 runOnIdle { available = true }
-                onNodeWithTag("pressure-fire-selector").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                onNodeWithTag("pressure-fire").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                 assertFalse(model.controlSettings.value.pressureFire)
                 onNodeWithTag("pressure-fire-sensitivity-selector").assertDoesNotExist()
                 capture("settings-off")
-                onNodeWithTag("pressure-fire-selector").performClick()
-                onNodeWithTag("pressure-fire-true").performClick()
+                onNodeWithTag("pressure-fire").performClick()
                 onNodeWithTag("pressure-fire-sensitivity-selector").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 (1..4).forEach { onNodeWithTag("pressure-fire-sensitivity-$it").assertExists() }
                 onNodeWithTag("pressure-fire-sensitivity-5").assertDoesNotExist()
@@ -118,7 +117,7 @@ class PressureFireUiTest {
                 capture("unsupported-cockpit")
                 runOnIdle { settings = true }
                 onNodeWithTag("settings-category-control").performScrollTo().performClick()
-                onNodeWithTag("pressure-fire-selector").assertDoesNotExist()
+                onNodeWithTag("pressure-fire").assertDoesNotExist()
                 assertTrue(model.controlSettings.value.pressureFire, "Unsupported capability ignores the preference without overwriting it")
             } finally { model.close() }
         }

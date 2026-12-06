@@ -54,8 +54,10 @@ import cn.elonzh.hanppie.ui.robot.device.ConnectionGuidePage
 import cn.elonzh.hanppie.ui.guide.GuideDestination
 import cn.elonzh.hanppie.ui.guide.UsageGuidePage
 import cn.elonzh.hanppie.ui.robot.device.ConnectionStatusChip
+import cn.elonzh.hanppie.ui.robot.device.LocalConnectionMode
 import cn.elonzh.hanppie.ui.robot.device.RobotExperience
 import cn.elonzh.hanppie.ui.robot.device.RobotHealthAlertButton
+import cn.elonzh.hanppie.ui.robot.device.modeFor
 import cn.elonzh.hanppie.ui.robot.diagnostics.DebugPage
 import cn.elonzh.hanppie.ui.robot.diagnostics.RobotFilesDebugTab
 import cn.elonzh.hanppie.ui.scripts.EditorDocument
@@ -86,7 +88,6 @@ private val workbenchNavigationConfiguration = SavedStateConfiguration {
             subclass(SettingsRoute.serializer())
             subclass(UsageGuideRoute.serializer())
             subclass(RobotAlbumRoute.serializer())
-            subclass(RobotWifiRoute.serializer())
             subclass(RobotAddressingRoute.serializer())
             subclass(ReticleCalibrationRoute.serializer())
             subclass(RobotCalibrationRoute.serializer())
@@ -155,10 +156,6 @@ internal fun Console(
     fun openAlbum() {
         focus.clearFocus(); keyboard?.hide(); currentOnHostError(null)
         if (backStack.lastOrNull() != RobotAlbumRoute) backStack.add(RobotAlbumRoute)
-    }
-    fun openWifi() {
-        focus.clearFocus(); keyboard?.hide()
-        if (backStack.lastOrNull() != RobotWifiRoute) backStack.add(RobotWifiRoute)
     }
     var showRobotMaintenance by rememberSaveable { mutableStateOf(false) }
     var showModelSettings by rememberSaveable { mutableStateOf(false) }
@@ -273,7 +270,6 @@ internal fun Console(
     }
     fun goBack() {
         if (requestAddressingExit() || requestCalibrationExit() || requestFirmwareExit() || requestArmExit()) return
-        if (backStack.lastOrNull() == RobotWifiRoute && model.robotWifi.state.value.busy) return
         if (backStack.size > 1) backStack.removeLastOrNull()
         else if (backStack.lastOrNull() != RobotRoute) backStack[0] = RobotRoute
     }
@@ -396,7 +392,7 @@ internal fun Console(
                             route != RobotExtensionRoute &&
                             route !is UsageGuideRoute
                         val isFullBleed = inCockpit || route == ReticleCalibrationRoute
-                        val workspacePage = route == ScriptRoute || route == ChatRoute || route == ChatConversationRoute || route == ReticleCalibrationRoute || route == RobotAlbumRoute || route == RobotWifiRoute || route == RobotAddressingRoute || route == RobotCalibrationRoute || route == RobotFirmwareRoute || route == RobotArmRoute || route == RobotExtensionRoute || route is UsageGuideRoute
+                        val workspacePage = route == ScriptRoute || route == ChatRoute || route == ChatConversationRoute || route == ReticleCalibrationRoute || route == RobotAlbumRoute || route == RobotAddressingRoute || route == RobotCalibrationRoute || route == RobotFirmwareRoute || route == RobotArmRoute || route == RobotExtensionRoute || route is UsageGuideRoute
                         val compressedHeight = availableHeight < 240.dp
                         val compressedChat = (route == ChatRoute || route == ChatConversationRoute) && compressedHeight
                         LaunchedEffect(route, useNavigationRail) {
@@ -410,8 +406,8 @@ internal fun Console(
                         val horizontalPadding = if (isFullBleed) 0.dp else if (compactHeader) HanppieDesignTokens.PagePaddingCompact
                         else HanppieDesignTokens.PagePaddingExpanded
                         val chatExpanded = (maxWidth - (if (showNavigation && useNavigationRail) railWidth else 0.dp) - horizontalPadding * 2) >= 840.dp
-                        val connectionMode = connectionPreferences.robots.firstOrNull { it.ip == state.connectedAddress }?.mode
-                            ?: cn.elonzh.hanppie.ui.settings.ConnectionMode.UNKNOWN
+                        val connectionMode = connectionPreferences.modeFor(state.connectedAddress)
+                        CompositionLocalProvider(LocalConnectionMode provides connectionMode) {
                         Row(Modifier.fillMaxSize()) {
                             if (showNavigation && useNavigationRail) NavigationRail(color = HanppieTheme.colors.navContainer,
                                 defaultWindowInsetsPadding = true,
@@ -465,7 +461,6 @@ internal fun Console(
                                             backLabel = tr(Res.string.back),
                                             backTag = "debug-back",
                                             actions = {
-                                                ConnectionStatusChip(state, connectionMode = connectionMode) { connectionDetails = true }
                                                 if (!state.connected) {
                                                     WorkbenchIconButton(
                                                         tr(Res.string.manual_connection),
@@ -483,6 +478,7 @@ internal fun Console(
                                                         quiet = true,
                                                     )
                                                 }
+                                                ConnectionStatusChip(state) { connectionDetails = true }
                                             },
                                         )
                                     } else if (route == RobotRoute && !inCockpit) {
@@ -492,7 +488,6 @@ internal fun Console(
                                             dense = shortWindow,
                                             actions = {
                                                 if (state.connected) RobotHealthAlertButton(model, ::openHealth)
-                                                ConnectionStatusChip(state, connectionMode = connectionMode) { connectionDetails = true }
                                                 WorkbenchIconButton(
                                                     label = tr(Res.string.guide_title),
                                                     glyph = WorkbenchGlyph.GUIDE,
@@ -500,6 +495,7 @@ internal fun Console(
                                                     quiet = true,
                                                     tag = "home-user-guide",
                                                 )
+                                                ConnectionStatusChip(state) { connectionDetails = true }
                                             },
                                         )
                                     } else if (route == ChatConversationRoute) {
@@ -521,10 +517,10 @@ internal fun Console(
                                                     quiet = true,
                                                     tag = "chat-new-session",
                                                 )
-                                                ConnectionStatusChip(state, connectionMode = connectionMode) { connectionDetails = true }
+                                                ConnectionStatusChip(state) { connectionDetails = true }
                                             },
                                         )
-                                    } else if (routeTab != 1 && route != RobotRoute && route != SettingsRoute && route != ReticleCalibrationRoute && route != RobotAlbumRoute && route != RobotWifiRoute && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute && route !is UsageGuideRoute && !isConnectionGuide) {
+                                    } else if (routeTab != 1 && route != RobotRoute && route != SettingsRoute && route != ReticleCalibrationRoute && route != RobotAlbumRoute && route != RobotAddressingRoute && route != RobotCalibrationRoute && route != RobotFirmwareRoute && route != RobotArmRoute && route != RobotExtensionRoute && route !is UsageGuideRoute && !isConnectionGuide) {
                                         WorkbenchTopBar(
                                             title = if (routeTab == 0) tr(Res.string.my_robot) else tr(workbenchDestinations.first { it.route.topLevelIndex == routeTab }.title),
                                             compact = compactHeader,
@@ -552,7 +548,7 @@ internal fun Console(
                                                         quiet = true,
                                                     )
                                                 }
-                                                ConnectionStatusChip(state, connectionMode = connectionMode) { connectionDetails = true }
+                                                ConnectionStatusChip(state) { connectionDetails = true }
                                             },
                                         )
                                     }
@@ -588,26 +584,17 @@ internal fun Console(
                                                 if (document.value.busy) return@ChatPage
                                                 if (document.value.dirty) pendingChatScript = scriptId else openChatScript(scriptId)
                                             }, onSettings = ::openModelSettings, historyOpenState = chatHistoryOpen)
-                                        SettingsRoute -> SettingsPage(model, Modifier.weight(1f), onAlbum = ::openAlbum, onWifi = ::openWifi,
+                                        SettingsRoute -> SettingsPage(model, Modifier.weight(1f), onOpenWifiSettings = onOpenWifiSettings,
                                             showRobotMaintenance = showRobotMaintenance, showModelSettings = showModelSettings,
                                             onAddressing = ::openAddressing, onCalibration = ::openCalibration, onFirmware = ::openFirmware, onArm = ::openArm, onExtensions = ::openExtensions, onGuide = ::openGuide, onDiagnostics = ::openDiagnostics,
                                             onCalibrateReticle = ::openReticleCalibration,
                                             connectionState = state, onConnectionDetails = { connectionDetails = true }, compactHeader = compactHeader)
                                         ReticleCalibrationRoute -> cn.elonzh.hanppie.ui.robot.display.ReticleCalibrationPage(model, Modifier.weight(1f), ::goBack)
-                                        is UsageGuideRoute -> UsageGuidePage(route.topic, route.step, Modifier.weight(1f),
+                                        is UsageGuideRoute -> UsageGuidePage(route.topic, Modifier.weight(1f),
                                             onBack = ::goBack,
                                             onSelect = { topic ->
-                                                if (topic == null) {
-                                                    if (backStack.size > 1 && backStack[backStack.lastIndex - 1] == UsageGuideRoute()) {
-                                                        backStack.removeLastOrNull()
-                                                    } else {
-                                                        backStack[backStack.lastIndex] = UsageGuideRoute()
-                                                    }
-                                                } else {
-                                                    backStack.add(UsageGuideRoute(topic))
-                                                }
+                                                backStack[backStack.lastIndex] = UsageGuideRoute(topic)
                                             },
-                                            onStep = { step -> backStack[backStack.lastIndex] = route.copy(step = step) },
                                             onOpen = { target -> when (target) {
                                                 GuideDestination.CONNECTION -> backStack.add(ConnectionGuideRoute)
                                                 GuideDestination.ROBOT -> navigate(0)
@@ -640,10 +627,9 @@ internal fun Console(
                                                 addressingExitRequested = false
                                                 if (backStack.lastOrNull() == RobotAddressingRoute) backStack.removeLastOrNull()
                                             })
-                                        RobotWifiRoute -> cn.elonzh.hanppie.ui.robot.network.RobotWifiPage(model, Modifier.weight(1f),
-                                            ::goBack, onOpenWifiSettings)
                                         RobotAlbumRoute -> cn.elonzh.hanppie.ui.robot.album.RobotAlbumPage(model, Modifier.weight(1f),
-                                            ::goBack, onRobotMediaOpen, onRobotMediaExport, showBack = backStack.size > 1)
+                                            ::goBack, onRobotMediaOpen, onRobotMediaExport, showBack = backStack.size > 1,
+                                            onConnectionDetails = { connectionDetails = true })
                                         RobotRoute -> RobotExperience(
                                             model, state, compact, Modifier.weight(1f),
                                             { active -> cockpitActive = active; onCockpitChanged(active) },
@@ -718,6 +704,7 @@ internal fun Console(
                                     }
                                 }
                             }
+                        }
                         }
                     }
             }

@@ -10,6 +10,10 @@ import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.robot.remote.ChassisParameter
 import cn.elonzh.hanppie.ui.app.ConsoleController
+import cn.elonzh.hanppie.ui.design.HanppieTheme
+import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
+import cn.elonzh.hanppie.ui.design.WorkbenchIconButton
+import cn.elonzh.hanppie.ui.design.WorkbenchSegmentedTabs
 import cn.elonzh.hanppie.ui.design.adjustableValue
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.robot.remote.MotionSettingsPhase
@@ -57,8 +61,15 @@ internal fun ControlSettingsContent(model: ConsoleController, onMotion: () -> Un
         if (immediate) updateImmediate(next) else updateDebounced(next)
     }
     SettingsGroup(tr(Res.string.settings_group_input)) {
-        SettingsDropdown(tr(Res.string.input_profile), "input-profile", keyboard.toString(),
-            listOf("false" to tr(Res.string.input_screen), "true" to tr(Res.string.input_keyboard)), !busy) { keyboard = it.toBoolean() }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            WorkbenchSegmentedTabs(
+                tabs = listOf(tr(Res.string.input_screen), tr(Res.string.input_keyboard)),
+                selectedIndex = if (keyboard) 1 else 0,
+                onSelect = { if (!busy) keyboard = it == 1 },
+                modifier = Modifier.testTag("input-profile-tabs"),
+                tabTags = listOf("input-profile-false", "input-profile-true"),
+            )
+        }
         SettingsDivider()
         SettingsDropdown(tr(Res.string.input_response), "input-response", profile.preset.name,
             SensitivityPreset.entries.map { it.name to tr(if (it == SensitivityPreset.STANDARD) Res.string.input_standard else Res.string.input_custom) },
@@ -90,9 +101,8 @@ internal fun ControlSettingsContent(model: ConsoleController, onMotion: () -> Un
         )
         if (cn.elonzh.hanppie.ui.robot.remote.input.LocalPressureTouchAvailable.current()) {
             SettingsDivider()
-            SettingsDropdown(tr(Res.string.pressure_fire), "pressure-fire", control.pressureFire.toString(),
-                listOf("false" to tr(Res.string.pressure_fire_off), "true" to tr(Res.string.pressure_fire_on)), !busy) {
-                updateImmediate(control.copy(pressureFire = it.toBoolean()))
+            SettingsSwitchRow(tr(Res.string.pressure_fire), "pressure-fire", control.pressureFire, !busy) {
+                updateImmediate(control.copy(pressureFire = it))
             }
             if (control.pressureFire) {
                 SettingsDivider()
@@ -178,14 +188,41 @@ internal fun RobotMotionSettingsContent(controller: RobotMotionController, conne
     LaunchedEffect(controller, connected) { if (connected) controller.refresh() }
     DisposableEffect(controller) { onDispose { controller.cancelRead() } }
     Column(Modifier.fillMaxWidth().testTag("motion-settings"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(tr(Res.string.motion_device_scope), Modifier.testTag("motion-settings-title"), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                tr(Res.string.motion_device_scope),
+                Modifier.weight(1f).testTag("motion-settings-title"),
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            if (connected && !state.busy) {
+                Box(Modifier.size(HanppieTheme.sizes.touchTarget), contentAlignment = Alignment.Center) {
+                    WorkbenchIconButton(
+                        label = tr(Res.string.refresh),
+                        glyph = WorkbenchGlyph.REFRESH,
+                        onClick = controller::refresh,
+                        quiet = true,
+                        tag = "motion-refresh",
+                    )
+                }
+            }
+        }
         state.error?.let { SettingsNotice(it.resolve(), Modifier.testTag("motion-settings-error"), error = true) }
         when {
             !connected -> SettingsNotice(tr(Res.string.motion_connect_first))
             state.busy -> Card(Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(size = 20.dp, strokeWidth = 2.dp)
                     Text(tr(if (state.phase == MotionSettingsPhase.READING) Res.string.motion_reading else Res.string.motion_writing),
-                        Modifier.testTag("motion-settings-busy"), fontSize = 14.sp)
+                        Modifier.weight(1f).testTag("motion-settings-busy"), fontSize = 14.sp)
                     if (state.phase == MotionSettingsPhase.READING) Button(controller::cancelRead,
                         Modifier.heightIn(min = 48.dp).testTag("motion-cancel-read")) { Text(tr(Res.string.cancel)) }
                 }
@@ -233,7 +270,6 @@ internal fun RobotMotionSettingsContent(controller: RobotMotionController, conne
                         }
                     }
                 }
-                Button(controller::refresh, Modifier.heightIn(min = 48.dp).testTag("motion-refresh")) { Text(tr(Res.string.refresh)) }
             }
         }
     }

@@ -108,6 +108,8 @@ import cn.elonzh.hanppie.ui.i18n.formatLocalDateTime
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.resources.host_file_failed_value
 import cn.elonzh.hanppie.ui.robot.device.ConnectionStatusChip
+import cn.elonzh.hanppie.ui.robot.device.LocalConnectionMode
+import cn.elonzh.hanppie.ui.robot.device.modeFor
 import cn.elonzh.hanppie.ui.scripts.editor.CodeHistory
 import cn.elonzh.hanppie.ui.scripts.editor.ScriptCodeEditor
 import kotlinx.coroutines.CancellationException
@@ -565,10 +567,14 @@ internal fun ScriptPage(
         }
         Column(Modifier.fillMaxSize()) {
             if (!programPanelOpen && (!shortWindow || mergeActionsIntoTopBar || !editorOpen || hasProgramUi)) {
+                val connectionPreferences by model.connectionPreferences.collectAsState()
+                val scriptConnectionMode = connectionPreferences.modeFor(robotState.connectedAddress)
+                    .takeIf { it != cn.elonzh.hanppie.ui.settings.ConnectionMode.UNKNOWN } ?: LocalConnectionMode.current
                 ScriptTopBar(
                     title = if (editorOpen) document.value.displayName ?: tr(Res.string.new_script) else tr(Res.string.script),
                     dirty = editorOpen && document.value.dirty,
                     state = robotState,
+                    connectionMode = scriptConnectionMode,
                     onRename = if (editorOpen && libraryReady && !libraryState.busy) document.value.scriptId?.let {
                         {
                             nameDraft = document.value.displayName.orEmpty()
@@ -855,6 +861,7 @@ private fun ScriptTopBar(
     title: String,
     dirty: Boolean,
     state: ConsoleState,
+    connectionMode: cn.elonzh.hanppie.ui.settings.ConnectionMode,
     onRename: (() -> Unit)?,
     onConnectionDetails: () -> Unit,
     onBack: (() -> Unit)?,
@@ -892,7 +899,7 @@ private fun ScriptTopBar(
                 Spacer(Modifier.width(4.dp))
             }
             if (showConnectionChip) {
-                ConnectionStatusChip(state, onClick = onConnectionDetails)
+                ConnectionStatusChip(state, connectionMode = connectionMode, onClick = onConnectionDetails)
             }
         },
     )
