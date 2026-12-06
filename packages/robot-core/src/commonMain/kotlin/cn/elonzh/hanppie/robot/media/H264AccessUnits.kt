@@ -28,6 +28,7 @@ class H264VideoFrame(
     val pps: ByteArray,
     val keyFrame: Boolean,
     val configChanged: Boolean,
+    val refreshComplete: Boolean = true,
 ) {
     fun withParameterSets(): ByteArray {
         val prefixSps = if (containsAnnexBNalType(bytes, 7)) null else sps
@@ -54,11 +55,13 @@ class H264FrameAssembler {
     private var pps: ByteArray? = null
     private var waitingForKeyFrame = true
     private var configChanged = true
+    private var pendingRefreshFrames = 0
 
     fun reset(clearParameterSets: Boolean = false) {
         parser.reset()
         units.reset()
         waitingForKeyFrame = true
+        pendingRefreshFrames = 0
         if (clearParameterSets) {
             sps = null
             pps = null
@@ -77,10 +80,30 @@ class H264FrameAssembler {
                 val activeSps = sps
                 val activePps = pps
                 if (activeSps != null && activePps != null) {
-                    val keyFrame = isAnnexBRecoveryFrame(frame)
+                    val fullIntra = isAnnexBFullIntraFrame(frame)
+                    val keyFrame = fullIntra || isAnnexBRecoveryFrame(frame)
                     if (!waitingForKeyFrame || keyFrame) {
+                        val openedRecovery = waitingForKeyFrame
                         waitingForKeyFrame = false
-                        add(H264VideoFrame(frame, activeSps, activePps, keyFrame, configChanged))
+                        if (fullIntra) {
+                            pendingRefreshFrames = 0
+                        } else if (openedRecovery) {
+                            // Rolling GDR waves (e.g. S1's 5-slice IPPPP..PPPPI cycle) need every slice
+                            // to intra-refresh before the decoded picture is free of unrefreshed bands.
+                            pendingRefreshFrames = (countAnnexBSlices(frame) - 1).coerceAtLeast(1)
+                        } else if (pendingRefreshFrames > 0) {
+                            pendingRefreshFrames--
+                        }
+                        add(
+                            H264VideoFrame(
+                                bytes = frame,
+                                sps = activeSps,
+                                pps = activePps,
+                                keyFrame = keyFrame,
+                                configChanged = configChanged,
+                                refreshComplete = pendingRefreshFrames == 0,
+                            ),
+                        )
                         configChanged = false
                     }
                 }
@@ -90,13 +113,24 @@ class H264FrameAssembler {
                 pps = null
                 configChanged = true
                 waitingForKeyFrame = true
+                pendingRefreshFrames = 0
             } else if (type == 8 && !pps.contentEquals(nal)) {
                 pps = nal
                 configChanged = true
                 waitingForKeyFrame = true
+                pendingRefreshFrames = 0
             }
         }
     }
+}
+
+/** Counts slice NAL units (types 1..5) in an Annex-B access unit. */
+fun countAnnexBSlices(bytes: ByteArray): Int {
+    var count = 0
+    forEachAnnexBNalUnit(bytes) { header, _ ->
+        if ((bytes[header].toInt() and 31) in 1..5) count++
+    }
+    return count
 }
 
 /** True when the Annex-B byte stream contains a NAL unit of the given type. */
@@ -105,6 +139,27 @@ fun containsAnnexBNalType(bytes: ByteArray, expected: Int): Boolean {
         if ((bytes[header].toInt() and 31) == expected) return true
     }
     return false
+}
+
+/**
+ * True when an Annex-B access unit is a completely self-contained intra picture:
+ * an IDR picture (NAL type 5) or a non-IDR picture whose slices are all I/SI.
+ * Unlike [isAnnexBRecoveryFrame], partial rolling-GDR frames (e.g. IPPPP) return false.
+ */
+fun isAnnexBFullIntraFrame(bytes: ByteArray): Boolean {
+    var hasSlice = false
+    var allIntra = true
+    forEachAnnexBNalUnit(bytes) { header, end ->
+        when (bytes[header].toInt() and 31) {
+            5 -> return true
+            in 1..4 -> {
+                hasSlice = true
+                val sliceType = readH264SliceType(bytes, header + 1, end)
+                if (sliceType !in listOf(2, 4, 7, 9)) allIntra = false
+            }
+        }
+    }
+    return hasSlice && allIntra
 }
 
 /**

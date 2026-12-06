@@ -20,20 +20,29 @@ interface RobotNetwork : RobotTransport {
 }
 
 private class JvmRobotDatagram(private val socket: DatagramSocket) : RobotDatagram {
+    private var receiveBuffer = ByteArray(65535)
+    private var cachedIp: String? = null
+    private var cachedAddress: InetAddress? = null
     override var reuseAddress: Boolean get() = socket.reuseAddress; set(value) { socket.reuseAddress = value }
     override var broadcast: Boolean get() = socket.broadcast; set(value) { socket.broadcast = value }
     override var receiveBufferSize: Int get() = socket.receiveBufferSize; set(value) { socket.receiveBufferSize = value }
     override var soTimeout: Int get() = socket.soTimeout; set(value) { socket.soTimeout = value }
     override fun bind(ip: String, port: Int) = socket.bind(InetSocketAddress(ip, port))
     override fun send(bytes: ByteArray, ip: String, port: Int) {
-        try { socket.send(DatagramPacket(bytes, bytes.size, InetAddress.getByName(ip), port)) }
+        val address = if (ip == cachedIp) {
+            cachedAddress ?: InetAddress.getByName(ip).also { cachedIp = ip; cachedAddress = it }
+        } else {
+            InetAddress.getByName(ip).also { cachedIp = ip; cachedAddress = it }
+        }
+        try { socket.send(DatagramPacket(bytes, bytes.size, address, port)) }
         catch (error: NoRouteToHostException) { throw RobotRouteException(error.message.orEmpty(), error) }
     }
     override fun receive(maxBytes: Int): RobotDatagramPacket? {
-        val packet = DatagramPacket(ByteArray(maxBytes), maxBytes)
+        if (receiveBuffer.size < maxBytes) receiveBuffer = ByteArray(maxBytes)
+        val packet = DatagramPacket(receiveBuffer, maxBytes)
         return try {
             socket.receive(packet)
-            RobotDatagramPacket(packet.data.copyOf(packet.length), packet.address.hostAddress.orEmpty(), packet.port)
+            RobotDatagramPacket(receiveBuffer.copyOf(packet.length), packet.address.hostAddress.orEmpty(), packet.port)
         } catch (_: SocketTimeoutException) { null }
     }
     override fun close() = socket.close()

@@ -305,7 +305,11 @@ class AppSession(private val target: RobotTarget,
     private val videoDiscontinuityMarker = ByteArray(0)
     private val audioDispatch = Channel<ByteArray>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val frameDispatch = Channel<DussFrame>(capacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val outboundDispatch = Channel<ByteArray>(capacity = 256)
+    private val outboundDispatch = Channel<ByteArray>(
+        capacity = 512,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        onUndeliveredElement = { pendingOutbound.addAndFetch(-1) },
+    )
     private val outboundStarted = AtomicBoolean(false)
     private val pendingOutbound = AtomicInt(0)
     @Volatile private var mode = Protocol.MODE_NORMAL

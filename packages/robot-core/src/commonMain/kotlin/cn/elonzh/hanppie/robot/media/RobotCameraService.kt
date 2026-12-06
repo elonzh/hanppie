@@ -57,6 +57,7 @@ internal class CameraCommands(
     private val storageAccess: Mutex = Mutex(),
     private val localNow: () -> CameraDate = CameraDate::localNow,
     private val checkStorageAllowed: () -> Unit = {},
+    private val captureStatusTimeoutMillis: Long = 4_000,
     private val nowMillis: () -> Long,
 ) : RobotCameraService {
     private val mutableState = MutableStateFlow(CameraState())
@@ -126,14 +127,18 @@ internal class CameraCommands(
             val before = state.value.revision
             write(byteArrayOf(9, 0, 0, 0, 0).apply { put16(3, value) })
             if (value == hundredths) {
-                awaitStatus(before) { it.zoomHundredths == hundredths }
+                awaitStatus(before, timeoutMillis = 2_500) { it.zoomHundredths == hundredths }
                 return
             }
         } while (true)
     }
 
-    private suspend fun awaitStatus(after: Long, matches: (CameraState) -> Boolean) {
-        val confirmed = withTimeoutOrNull(1_500) {
+    private suspend fun awaitStatus(
+        after: Long,
+        timeoutMillis: Long = 1_500,
+        matches: (CameraState) -> Boolean,
+    ) {
+        val confirmed = withTimeoutOrNull(timeoutMillis) {
             state.first {
                 if (closed) throw RobotRequestException(RequestProblem.DISCONNECTED)
                 it.revision > after && nowMillis() - lastReceived < 1_500 && matches(it)
@@ -201,7 +206,7 @@ internal class CameraCommands(
         requireIdleImaging()
         val before = state.value.revision
         command(0x12, byteArrayOf(size.code.toByte(), 1))
-        awaitStatus(before) { it.imaging?.photoSize == size.code }
+        awaitStatus(before, captureStatusTimeoutMillis) { it.imaging?.photoSize == size.code }
     }
 
     override suspend fun switchCamera(index: Int) = storageTask {
@@ -211,7 +216,7 @@ internal class CameraCommands(
             check(index in requireIdleImaging().availableCameras) { "设备未报告此相机" }
             val before = state.value.revision
             command(0xe3, byteArrayOf(index.toByte()))
-            awaitStatus(before) { it.imaging?.let { image -> image.cameraIndex == index && index in image.availableCameras } == true }
+            awaitStatus(before, captureStatusTimeoutMillis) { it.imaging?.let { image -> image.cameraIndex == index && index in image.availableCameras } == true }
         } finally { storageAccess.unlock() }
     }
 
@@ -273,7 +278,7 @@ internal class CameraCommands(
         if (state.value.workMode != mode) {
             val before = state.value.revision
             command(0x10, byteArrayOf(mode.toByte()))
-            awaitStatus(before) { it.workMode == mode }
+            awaitStatus(before, captureStatusTimeoutMillis) { it.workMode == mode }
         }
         check(freshStorage().canCapture) { "切换模式后存储卡不可拍录" }
     }
@@ -295,7 +300,7 @@ internal class CameraCommands(
                 finishStorageWriteError(rejected = false)
                 throw error
             }
-            awaitStatus(before) { it.storage != null && it.workMode == 0 }
+            awaitStatus(before, captureStatusTimeoutMillis) { it.storage != null && it.workMode == 0 }
         } finally { storageAccess.unlock() }
     }
 
@@ -307,22 +312,51 @@ internal class CameraCommands(
                 prepareCapture(1)
                 val before = state.value.revision
                 beginStorageWrite()
+                var timedOut: RobotRequestException? = null
                 try {
                     command(0x02, byteArrayOf(1))
                     completeStorageWriteDispatch()
                 } catch (error: RobotRequestException) {
-                    finishStorageWriteError(rejected = error.problem == RequestProblem.REJECTED)
-                    throw error
+                    if (error.problem == RequestProblem.TIMED_OUT) {
+                        completeStorageWriteDispatch()
+                        timedOut = error
+                    } else {
+                        finishStorageWriteError(rejected = error.problem == RequestProblem.REJECTED)
+                        throw error
+                    }
                 } catch (error: Throwable) {
                     finishStorageWriteError(rejected = false)
                     throw error
                 }
-                awaitStatus(before) { it.storage?.recording == true }
+                val confirmed = withTimeoutOrNull(captureStatusTimeoutMillis) {
+                    state.first {
+                        if (closed) throw RobotRequestException(RequestProblem.DISCONNECTED)
+                        it.revision > before && nowMillis() - lastReceived < 1_500 && it.storage?.recording == true
+                    }
+                }
+                if (confirmed == null) {
+                    throw timedOut ?: RobotRequestException(RequestProblem.NOT_APPLIED)
+                }
             } finally { storageAccess.unlock() }
         } else {
+            val wasRecording = state.value.storage?.recording == true
             val before = state.value.revision
-            command(0x02, byteArrayOf(0))
-            awaitStatus(before) { it.storage?.recording == false }
+            var timedOut: RobotRequestException? = null
+            try {
+                command(0x02, byteArrayOf(0))
+            } catch (error: RobotRequestException) {
+                if (wasRecording && error.problem == RequestProblem.TIMED_OUT) timedOut = error
+                else throw error
+            }
+            val confirmed = withTimeoutOrNull(captureStatusTimeoutMillis) {
+                state.first {
+                    if (closed) throw RobotRequestException(RequestProblem.DISCONNECTED)
+                    it.revision > before && nowMillis() - lastReceived < 1_500 && it.storage?.recording == false
+                }
+            }
+            if (confirmed == null) {
+                throw timedOut ?: RobotRequestException(RequestProblem.NOT_APPLIED)
+            }
             if (!deviceStorageBusy && state.value.storage?.let { !it.recording && !it.formatting && !it.shooting } == true) {
                 storageWriteAwaitingIdle = false
             }

@@ -69,7 +69,19 @@ internal class RobotCameraController(private val scope: CoroutineScope) {
         state.value = RobotCameraUiState(connection = current.id)
         current.scope.launch {
             service.state.collect { status ->
-                update(current) { it.copy(timeSynced = status.timeSynced, storage = status.storage, imaging = status.imaging) }
+                update(current) { previous ->
+                    previous.copy(
+                        timeSynced = status.timeSynced,
+                        storage = status.storage,
+                        imaging = status.imaging,
+                        formatRequest = if (previous.formatRequest is CameraRequest.Failed && status.storage?.formatting == true) {
+                            CameraRequest.Idle
+                        } else previous.formatRequest,
+                        capture = if (previous.capture is CameraRequest.Failed && status.storage?.recording == true) {
+                            CameraRequest.Idle
+                        } else previous.capture,
+                    )
+                }
                 if (status.timeSynced == false && !current.autoSyncAttempted)
                     current.autoSyncAttempted = syncClock(current)
             }

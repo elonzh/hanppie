@@ -116,6 +116,29 @@ class CameraZoomControllerTest {
         } finally { controller.clear(); scope.cancel() }
     }
 
+    @Test fun lateMatchingDeviceReportClearsZoomError(): Unit = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val peer = RobotSessionFixture()
+        val camera = object : RobotCameraService by peer.camera {
+            override suspend fun setZoom(hundredths: Int, smooth: Boolean) {
+                throw RobotRequestException(RequestProblem.TIMED_OUT)
+            }
+        }
+        val controller = CameraZoomController(scope)
+        try {
+            controller.attach(camera)
+            controller.setZoom(200)
+            assertNotNull(controller.state.value.error)
+            assertEquals(200, controller.state.value.targetHundredths)
+            // Once live camera telemetry reports the requested zoom, the stale timeout error clears automatically.
+            peer.cameraState.value = CameraState(zoomHundredths = 200, revision = 1)
+            assertNull(controller.state.value.error)
+            assertNull(controller.state.value.targetHundredths)
+            assertEquals(200, controller.state.value.hundredths)
+            assertTrue(controller.state.value.requiresOneX)
+        } finally { controller.clear(); scope.cancel() }
+    }
+
     @Test fun haltingRemoteCancelsItsOutstandingZoomOperation(): Unit = runBlocking {
         val model = testConsoleModel(); val peer = RobotSessionFixture()
         val entered = CompletableDeferred<Unit>(); val stopped = CompletableDeferred<Unit>()

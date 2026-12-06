@@ -8,8 +8,11 @@ import cn.elonzh.hanppie.robot.media.album.RobotMediaEntry
 import cn.elonzh.hanppie.robot.media.album.RobotMediaPart
 import cn.elonzh.hanppie.robot.session.RobotRequestException
 import cn.elonzh.hanppie.robot.session.RequestProblem
+import cn.elonzh.hanppie.ui.i18n.DateTimeStyle
 import cn.elonzh.hanppie.ui.i18n.UiText
+import cn.elonzh.hanppie.ui.i18n.formatLocalDateTime
 import cn.elonzh.hanppie.ui.i18n.uiText
+import io.github.oshai.kotlinlogging.KotlinLogging
 import io.github.vinceglb.filekit.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +27,8 @@ import kotlinx.io.readByteArray
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
+
+private val albumLogger = KotlinLogging.logger {}
 
 internal enum class MediaContent(val extension: String) { JPEG("jpg"), PNG("png"), VIDEO("mp4"), UNKNOWN("bin") }
 internal data class LocalRobotMedia(val file: PlatformFile, val content: MediaContent, val size: Long, val sourceIndex: Long, val downloadedAt: Long,
@@ -93,13 +98,8 @@ internal class RobotAlbumController(private val scope: CoroutineScope, private v
         try {
             val files = withContext(Dispatchers.IO) {
                 val root = directory().apply { createDirectories() }
-                val stored = root.list().filter { it.isRegularFile() && localName.matches(it.name) }.mapNotNull { file ->
-                    val fields = file.name.split('-')
-                    val captured = fields[0] == "capture"
-                    val index = if (captured) 0L else fields[2].toLongOrNull()?.takeIf { it in 1..0xffffffffL } ?: return@mapNotNull null
-                    val savedAt = fields[1].toLongOrNull() ?: return@mapNotNull null
-                    LocalRobotMedia(file, MediaContent.entries.first { it.extension == file.extension }, file.size(), index, savedAt, captured,
-                        file.createdAt()?.toEpochMilliseconds())
+                val stored = root.list().filter { it.isRegularFile() }.mapNotNull { file ->
+                    parseStoredLocalMedia(file)
                 }
                 (stored + additionalMedia()).distinctBy { it.file.path }.sortedWith(
                     compareByDescending<LocalRobotMedia> { it.createdAt ?: it.downloadedAt }
@@ -123,7 +123,9 @@ internal class RobotAlbumController(private val scope: CoroutineScope, private v
     fun captureDestination(content: MediaContent): PlatformFile {
         require(content != MediaContent.UNKNOWN)
         val root = directory().apply { createDirectories() }
-        return PlatformFile(root, "capture-${Clock.System.now().toEpochMilliseconds()}-${Uuid.random()}.${content.extension}")
+        val prefix = if (content == MediaContent.VIDEO) "VID" else "IMG"
+        val stamp = formatLocalDateTime(Clock.System.now().toEpochMilliseconds(), DateTimeStyle.FILE_STAMP)
+        return uniqueLocalFile(root, "${prefix}_$stamp", content.extension)
     }
 
     fun refresh() = work(AlbumOperation.REFRESH) { current ->
@@ -243,9 +245,10 @@ internal class RobotAlbumController(private val scope: CoroutineScope, private v
             val file = withContext(Dispatchers.IO) {
                 val prefix = partial.source().buffered().use { it.readByteArray(minOf(64, partial.size()).toInt()) }
                 val content = mediaContent(prefix)
-                val ready = PlatformFile(root, "$name.${content.extension}")
+                val ready = uniqueLocalFile(root, "SD_${entry.index}", content.extension)
                 partial.atomicMove(ready)
-                LocalRobotMedia(ready, content, ready.size(), entry.index, downloadedAt, createdAt = ready.createdAt()?.toEpochMilliseconds())
+                val createdAt = ready.createdAt()?.toEpochMilliseconds()
+                LocalRobotMedia(ready, content, ready.size(), entry.index, createdAt ?: downloadedAt, createdAt = createdAt)
             }
             localRevision.addAndFetch(1)
             update(current) { it.copy(downloads = it.downloads + (entry.index to file), local = listOf(file) + it.local) }
@@ -256,17 +259,38 @@ internal class RobotAlbumController(private val scope: CoroutineScope, private v
     fun deselect() { state.update { it.copy(selected = null) } }
     fun dismissError() { state.update { it.copy(error = null, localError = null) } }
 
-    fun removeLocal(file: LocalRobotMedia) {
-        if (file !in state.value.local) return
+    fun removeLocal(file: LocalRobotMedia) = removeLocalBatch(listOf(file))
+
+    fun removeLocalBatch(files: Collection<LocalRobotMedia>) {
+        val currentByPath = state.value.local.associateBy { it.file.path }
+        val targets = files.mapNotNull { currentByPath[it.file.path] }.distinctBy { it.file.path }
+        if (targets.isEmpty()) return
         scope.launch {
-            try {
-                withContext(Dispatchers.IO) { file.file.delete() }
+            val removedPaths = mutableSetOf<String>()
+            var anyFailed = false
+            withContext(Dispatchers.IO) {
+                for (file in targets) {
+                    try {
+                        file.file.delete()
+                        removedPaths += file.file.path
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        anyFailed = true
+                    }
+                }
+            }
+            if (removedPaths.isNotEmpty()) {
                 localRevision.addAndFetch(1)
-                state.update { old -> old.copy(local = old.local.filter { it.file.path != file.file.path },
-                    downloads = old.downloads.filterValues { it.file.path != file.file.path },
-                    localThumbnails = old.localThumbnails - file.file.path, localError = null) }
-            } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { state.update { it.copy(localError = uiText(Res.string.album_local_failed)) } }
+            }
+            state.update { old ->
+                old.copy(
+                    local = old.local.filter { it.file.path !in removedPaths },
+                    downloads = old.downloads.filterValues { it.file.path !in removedPaths },
+                    localThumbnails = old.localThumbnails - removedPaths,
+                    localError = if (anyFailed) uiText(Res.string.album_local_failed) else null,
+                )
+            }
         }
     }
 
@@ -281,7 +305,10 @@ internal class RobotAlbumController(private val scope: CoroutineScope, private v
         current.job = current.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try { current.transfer.withLock { action(current) } }
             catch (error: CancellationException) { throw error }
-            catch (_: Exception) { update(current) { it.copy(error = uiText(Res.string.album_request_failed)) } }
+            catch (error: Exception) {
+                albumLogger.warn(error) { "Robot album operation $operation failed" }
+                update(current) { it.copy(error = uiText(Res.string.album_request_failed)) }
+            }
             finally { update(current) { it.copy(operation = null, transferring = null) }; queueRemotePreviews(current) }
         }
     }
@@ -301,7 +328,40 @@ internal class RobotAlbumController(private val scope: CoroutineScope, private v
 private fun cn.elonzh.hanppie.robot.media.CameraDate.sortKey(): Long =
     (((((year.toLong() * 100L + month) * 100L + day) * 100L + hour) * 100L + minute) * 100L + second)
 
-private val localName = Regex("^(sd-[0-9]+-[0-9]+|capture-[0-9]+)-[0-9a-f-]+\\.(jpg|png|mp4|bin)$")
+private val captureName = Regex("^(IMG|VID)_([0-9]{8})_([0-9]{6})(?:_([0-9]+))?\\.(jpg|png|mp4)$")
+private val downloadedName = Regex("^SD_([0-9]+)(?:_([0-9]+))?\\.(jpg|png|mp4|bin)$")
+private val legacyLocalName = Regex("^(sd-[0-9]+-[0-9]+|capture-[0-9]+)-[0-9a-f-]+\\.(jpg|png|mp4|bin)$")
+
+private fun uniqueLocalFile(root: PlatformFile, baseName: String, extension: String): PlatformFile {
+    var suffix = 0
+    while (true) {
+        val stem = if (suffix == 0) baseName else "${baseName}_$suffix"
+        val candidate = PlatformFile(root, "$stem.$extension")
+        val part = PlatformFile(root, "$stem.$extension.part")
+        if (!candidate.exists() && !part.exists()) return candidate
+        suffix++
+    }
+}
+
+private fun parseStoredLocalMedia(file: PlatformFile): LocalRobotMedia? {
+    val content = MediaContent.entries.firstOrNull { it.extension == file.extension } ?: return null
+    val createdAt = file.createdAt()?.toEpochMilliseconds()
+    if (captureName.matches(file.name)) {
+        return LocalRobotMedia(file, content, file.size(), 0L, createdAt ?: 0L, captured = true, createdAt = createdAt)
+    }
+    downloadedName.matchEntire(file.name)?.let { match ->
+        val index = match.groupValues[1].toLongOrNull()?.takeIf { it in 1..0xffffffffL } ?: return null
+        return LocalRobotMedia(file, content, file.size(), index, createdAt ?: 0L, captured = false, createdAt = createdAt)
+    }
+    if (legacyLocalName.matches(file.name)) {
+        val fields = file.name.split('-')
+        val captured = fields[0] == "capture"
+        val index = if (captured) 0L else fields[2].toLongOrNull()?.takeIf { it in 1..0xffffffffL } ?: return null
+        val savedAt = fields[1].toLongOrNull() ?: return null
+        return LocalRobotMedia(file, content, file.size(), index, savedAt, captured, createdAt)
+    }
+    return null
+}
 
 internal fun mediaContent(bytes: ByteArray): MediaContent = when {
     bytes.size >= 3 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() && bytes[2] == 0xff.toByte() -> MediaContent.JPEG

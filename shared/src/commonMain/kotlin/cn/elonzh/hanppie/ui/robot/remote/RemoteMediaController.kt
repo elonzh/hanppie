@@ -25,6 +25,8 @@ internal data class RemoteMediaState(
     val sound: Boolean = false,
     val saving: Boolean = false,
     val notice: UiText? = null,
+    val noticeDanger: Boolean = false,
+    val noticeId: Long = 0,
     val videoReady: Boolean = false,
     val videoFrameAtEpochMillis: Long = 0,
     val videoFailed: Boolean = false,
@@ -36,11 +38,29 @@ internal class RemoteMediaController {
     val state = MutableStateFlow(RemoteMediaState())
     fun toggleVideo() = requests.update { it.copy(video = it.video + 1) }
     fun retryVideo() {
-        state.update { it.copy(videoFailed = false, notice = null) }
+        state.update { it.copy(videoFailed = false, notice = null, noticeDanger = false) }
         requests.update { it.copy(retryVideo = it.retryVideo + 1) }
     }
-    fun notice(message: UiText?) = state.update { it.copy(notice = message) }
-    fun videoFailed(message: UiText) = state.update { it.copy(videoReady = false, videoFailed = true, notice = message) }
+    fun notice(message: UiText?, danger: Boolean = false) = state.update {
+        it.copy(
+            notice = message,
+            noticeDanger = if (message != null) danger else false,
+            noticeId = if (message != null) it.noticeId + 1 else it.noticeId,
+        )
+    }
+    fun videoFailed(message: UiText) = state.update {
+        it.copy(
+            videoReady = false,
+            videoFailed = true,
+            notice = message,
+            noticeDanger = true,
+            noticeId = it.noticeId + 1,
+        )
+    }
+    fun saving(active: Boolean) = state.update { it.copy(saving = active) }
+    fun syncPlayback(playing: Boolean, sound: Boolean) = state.update {
+        if (it.playing == playing && it.sound == sound) it else it.copy(playing = playing, sound = sound)
+    }
     fun takePhoto() = requests.update { it.copy(photo = it.photo + 1) }
     fun toggleRecording() = requests.update { it.copy(recording = it.recording + 1) }
     fun toggleRobotMicrophone() = requests.update { it.copy(robotMicrophone = it.robotMicrophone + 1) }

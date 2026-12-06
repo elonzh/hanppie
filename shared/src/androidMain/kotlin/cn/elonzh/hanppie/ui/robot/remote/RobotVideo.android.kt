@@ -1,15 +1,9 @@
 package cn.elonzh.hanppie.ui.robot.remote
 
-import android.content.ContentValues
-import android.content.Context
 import android.graphics.Bitmap
 import android.media.*
-import android.net.Uri
-import android.os.Build
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.provider.MediaStore
 import android.view.PixelCopy
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -19,23 +13,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import cn.elonzh.hanppie.ui.i18n.uiText
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.robot.media.H264FrameAssembler
 import cn.elonzh.hanppie.robot.media.VideoResolution
 import cn.elonzh.hanppie.ui.app.ConsoleController
-import cn.elonzh.hanppie.ui.design.HanppieDesignTokens
-import cn.elonzh.hanppie.ui.design.WorkbenchGlyph
 import cn.elonzh.hanppie.ui.i18n.tr
+import cn.elonzh.hanppie.ui.robot.album.MediaContent
+import io.github.vinceglb.filekit.path
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -58,6 +47,7 @@ internal class RobotDecoder(
     private val report: (String, Boolean) -> Unit,
     private val onRecordingStopped: () -> Unit = {},
     private val onRecordingError: (String) -> Unit = {},
+    private val onRecordingSaved: () -> Unit = {},
     private val resolution: VideoResolution = VideoResolution.R720P,
 ) : AutoCloseable {
     val videoFrameAt = MutableStateFlow<TimeMark?>(null)
@@ -69,18 +59,21 @@ internal class RobotDecoder(
     fun video(bytes: ByteArray) { if (!videoQueue.offer(bytes)) resetStream() }
     fun resetStream() { videoQueue.clear(); discontinuity.set(true) }
     fun audio(bytes: ByteArray) { if (audio && !audioQueue.offer(bytes)) { audioQueue.poll(); audioQueue.offer(bytes) } }
-    @Synchronized fun startRecording(context: Context) {
+    @Synchronized fun startRecording(destination: File) {
         check(recorder.get() == null) { tr(Res.string.recording_already_running) }
-        val next = AndroidVideoRecorder(context, audio, resolution)
+        val next = AndroidVideoRecorder(destination, audio, resolution)
         recorder.set(next)
     }
     @Synchronized fun stopRecording(): String? = recorder.getAndSet(null)?.finish()
+    private var cleanRenderStamp = Long.MAX_VALUE
     private fun drainVideoOutput(decoder: MediaCodec, info: MediaCodec.BufferInfo) {
         var output = decoder.dequeueOutputBuffer(info, 0)
         while (output >= 0) {
-            val frameAt = if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && surface.isValid) {
-                TimeSource.Monotonic.markNow()
-            } else null
+            val ready = info.size > 0 &&
+                info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 &&
+                info.presentationTimeUs >= cleanRenderStamp &&
+                surface.isValid
+            val frameAt = if (ready) TimeSource.Monotonic.markNow() else null
             decoder.releaseOutputBuffer(output, frameAt != null)
             // Surface render callbacks can arrive late or be omitted by MediaCodec.
             if (frameAt != null) videoFrameAt.value = frameAt
@@ -96,6 +89,7 @@ internal class RobotDecoder(
             while (active.get()) {
                 if (discontinuity.getAndSet(false)) {
                     assembler.reset()
+                    cleanRenderStamp = Long.MAX_VALUE
                     codec?.let { activeCodec ->
                         runCatching { activeCodec.flush() }.onFailure {
                             runCatching { activeCodec.stop() }
@@ -125,6 +119,7 @@ internal class RobotDecoder(
                         codec = created
                         created.configure(format, surface, null, 0)
                         created.start()
+                        cleanRenderStamp = Long.MAX_VALUE
                         created
                     } else codec
                     recorder.get()?.let { activeRecorder ->
@@ -149,6 +144,9 @@ internal class RobotDecoder(
                         val buffer = requireNotNull(decoder.getInputBuffer(index)); buffer.clear()
                         check(frame.bytes.size <= buffer.remaining()) { tr(Res.string.video_frame_exceeds_decoder_buffer) }
                         buffer.put(frame.bytes)
+                        if (frame.refreshComplete && cleanRenderStamp == Long.MAX_VALUE) {
+                            cleanRenderStamp = stamp
+                        }
                         decoder.queueInputBuffer(index, 0, frame.bytes.size, stamp, 0)
                         stamp += 33333
                         drainVideoOutput(decoder, info)
@@ -215,80 +213,61 @@ internal class RobotDecoder(
     }, "hanppie-audio").apply { start() } else null
     override fun close() {
         active.set(false); videoThread.join(1000); audioThread?.join(1000)
-        recorder.getAndSet(null)?.let { runCatching { it.finish() }
-            .onFailure { error -> onRecordingError(tr(Res.string.recording_failed_value,
-                error.message ?: error.javaClass.simpleName)) } }
+        recorder.getAndSet(null)?.let {
+            runCatching { it.finish() }
+                .onSuccess { onRecordingSaved() }
+                .onFailure { error ->
+                    onRecordingError(tr(Res.string.recording_failed_value, error.message ?: error.javaClass.simpleName))
+                }
+        }
     }
 }
 
-private class AndroidVideoOutput(private val context: Context) {
-    private val resolver = context.contentResolver
-    private val name = androidMediaName("mp4")
-    private val uri: Uri?
-    private val file: File?
-    private val descriptor: android.os.ParcelFileDescriptor?
+private class AndroidVideoOutput(private val destination: File) {
+    private val temporary: File
     val muxer: MediaMuxer
-    val displayPath: String
+    val displayPath: String = destination.absolutePath
 
     init {
-        if (Build.VERSION.SDK_INT >= 29) {
-            val values = ContentValues().apply {
-                put(MediaStore.Video.Media.DISPLAY_NAME, name)
-                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Hanppie")
-                put(MediaStore.Video.Media.IS_PENDING, 1)
-            }
-            val insertedUri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values))
-            var openedDescriptor: android.os.ParcelFileDescriptor? = null
-            try {
-                openedDescriptor = checkNotNull(resolver.openFileDescriptor(insertedUri, "rw"))
-                val createdMuxer = MediaMuxer(openedDescriptor.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                uri = insertedUri
-                file = null
-                descriptor = openedDescriptor
-                muxer = createdMuxer
-                displayPath = "${Environment.DIRECTORY_MOVIES}/Hanppie/$name"
-            } catch (error: Throwable) {
-                runCatching { openedDescriptor?.close() }
-                runCatching { resolver.delete(insertedUri, null, null) }
-                throw error
-            }
-        } else {
-            uri = null
-            descriptor = null
-            val directory = checkNotNull(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)).resolve("Hanppie")
-            check(directory.mkdirs() || directory.isDirectory)
-            val createdFile = directory.resolve(name)
-            try {
-                muxer = MediaMuxer(createdFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                file = createdFile
-                displayPath = createdFile.absolutePath
-            } catch (error: Throwable) {
-                runCatching { createdFile.delete() }
-                throw error
-            }
+        val parent = destination.parentFile
+        check(parent == null || parent.mkdirs() || parent.isDirectory)
+        temporary = File(parent, "${destination.name}.part")
+        try {
+            muxer = MediaMuxer(temporary.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        } catch (error: Throwable) {
+            runCatching { temporary.delete() }
+            throw error
         }
     }
 
     fun complete(success: Boolean) {
-        val closeResult = runCatching { descriptor?.close() }
-        try {
-            if (uri != null) {
-                if (success) resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
-                else resolver.delete(uri, null, null)
-            } else if (!success) file?.delete()
-        } finally { closeResult.getOrThrow() }
+        if (success) {
+            if (destination.exists()) destination.delete()
+            if (!temporary.renameTo(destination)) {
+                try {
+                    temporary.copyTo(destination, overwrite = true)
+                    temporary.delete()
+                } catch (error: Throwable) {
+                    runCatching { destination.delete() }
+                    runCatching { temporary.delete() }
+                    throw error
+                }
+            }
+        } else {
+            runCatching { temporary.delete() }
+            runCatching { destination.delete() }
+        }
     }
 }
 
 private class AndroidVideoRecorder(
-    context: Context,
+    destination: File,
     private val withAudio: Boolean,
     private val resolution: VideoResolution = VideoResolution.R720P,
 ) {
     private data class Sample(val bytes: ByteArray, val timestamp: Long, val flags: Int)
 
-    private val output = AndroidVideoOutput(context.applicationContext)
+    private val output = AndroidVideoOutput(destination)
     private val muxer = output.muxer
     private val audioEncoder: MediaCodec? = if (withAudio) {
         var createdEncoder: MediaCodec? = null
@@ -316,6 +295,7 @@ private class AndroidVideoRecorder(
     private var audioTrack = -1
     private var started = false
     private var closed = false
+    private var waitingStartedAtMicros = -1L
     private var firstTimestamp = -1L
     private var lastVideoPts = -1L
     private var lastAudioPts = -1L
@@ -328,9 +308,13 @@ private class AndroidVideoRecorder(
         if (closed) return
         val sample = bytes.withoutNalTypes(setOf(7, 8))
         if (sample.isEmpty()) return
-        val keyFrame = sample.isIntraFrame()
+        val fullIntra = sample.isFullIntraFrame()
+        val keyFrame = fullIntra || sample.isIntraFrame()
         if (videoTrack < 0) {
-            if (!keyFrame || sps == null || pps == null) return
+            if (waitingStartedAtMicros < 0L) waitingStartedAtMicros = timestamp
+            val allowGdrFallback = timestamp - waitingStartedAtMicros >= 600_000L
+            val canStart = fullIntra || (allowGdrFallback && keyFrame)
+            if (!canStart || sps == null || pps == null) return
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, resolution.width, resolution.height).apply {
                 setByteBuffer("csd-0", ByteBuffer.wrap(sps))
                 setByteBuffer("csd-1", ByteBuffer.wrap(pps))
@@ -492,42 +476,30 @@ private class AndroidVideoRecorder(
     }
 }
 
-private fun androidMediaName(extension: String): String {
-    val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US).format(java.util.Date())
-    return "Hanppie-$stamp.$extension"
-}
-
-private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
-    val name = androidMediaName("jpg")
-    if (Build.VERSION.SDK_INT >= 29) {
-        val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, name)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Hanppie")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
+private fun saveAndroidPhoto(bitmap: Bitmap, destination: File): String {
+    val parent = destination.parentFile
+    check(parent == null || parent.mkdirs() || parent.isDirectory)
+    val temporary = File(parent, "${destination.name}.part")
+    try {
+        temporary.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+        if (destination.exists()) destination.delete()
+        if (!temporary.renameTo(destination)) {
+            temporary.copyTo(destination, overwrite = true)
+            temporary.delete()
         }
-        val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
-        var success = false
-        try {
-            resolver.openOutputStream(uri, "w")!!.use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-            success = true
-            return "${Environment.DIRECTORY_PICTURES}/Hanppie/$name"
-        } finally { if (!success) resolver.delete(uri, null, null) }
+        return destination.absolutePath
+    } catch (error: Throwable) {
+        runCatching { destination.delete() }
+        throw error
+    } finally {
+        runCatching { temporary.delete() }
     }
-    val directory = checkNotNull(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)).resolve("Hanppie")
-    check(directory.mkdirs() || directory.isDirectory)
-    val output = directory.resolve(name)
-    output.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
-    return output.absolutePath
 }
 
 @Composable internal actual fun RobotVideo(model: ConsoleController, controls: RemoteMediaController, modifier: Modifier) {
     val preview = LocalVideoPreview.current
     val streamEnabled = LocalVideoStreamEnabled.current
     val mediaState by controls.state.collectAsState()
-    val context = LocalContext.current.applicationContext
     val uiScope = rememberCoroutineScope()
     var surface by remember { mutableStateOf<Surface?>(null) }
     var surfaceView by remember { mutableStateOf<SurfaceView?>(null) }
@@ -537,53 +509,88 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
     var recording by remember { mutableStateOf(false) }
     var retryEpoch by remember { mutableStateOf(0L) }
     val state by model.state.collectAsState()
+    val foreground by model.foregroundState.collectAsState()
     val connectionRevision = model.currentConnectionRevision
     val cachedFrame = model.videoFrames.image(state.connectedAddress, connectionRevision)
     val display by model.displaySettings.collectAsState()
     val mediaSettings by model.mediaSettings.collectAsState()
     val resolution = mediaSettings.videoResolution
     fun takePhoto() {
-        val view = surfaceView ?: return
-        if (view.width <= 0 || view.height <= 0 || !state.connected || !playing) return
+        if (controls.state.value.saving) return
+        val view = surfaceView
+        if (view == null || view.width <= 0 || view.height <= 0 || !state.connected || !playing) {
+            controls.notice(uiText(Res.string.media_photo_failed), danger = true)
+            return
+        }
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        PixelCopy.request(view, bitmap, { result ->
-            if (result != PixelCopy.SUCCESS) {
-                bitmap.recycle()
-                controls.notice(uiText(Res.string.media_photo_failed))
-            } else uiScope.launch {
-                val saved = withContext(Dispatchers.IO) { runCatching { saveAndroidPhoto(context, bitmap) } }
-                bitmap.recycle()
-                saved.fold(
-                    { controls.notice(uiText(Res.string.media_photo_saved)) },
-                    { controls.notice(uiText(Res.string.media_photo_failed)) },
-                )
-            }
-        }, Handler(Looper.getMainLooper()))
+        controls.saving(true)
+        val requested = runCatching {
+            PixelCopy.request(view, bitmap, { result ->
+                if (result != PixelCopy.SUCCESS) {
+                    bitmap.recycle()
+                    controls.saving(false)
+                    controls.notice(uiText(Res.string.media_photo_failed), danger = true)
+                } else uiScope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching {
+                            saveAndroidPhoto(bitmap, File(model.robotAlbum.captureDestination(MediaContent.JPEG).path))
+                        }
+                    }
+                    bitmap.recycle()
+                    controls.saving(false)
+                    saved.fold(
+                        {
+                            model.robotAlbum.loadLocal()
+                            controls.notice(uiText(Res.string.media_photo_saved))
+                        },
+                        { controls.notice(uiText(Res.string.media_photo_failed), danger = true) },
+                    )
+                }
+            }, Handler(Looper.getMainLooper()))
+        }
+        if (requested.isFailure) {
+            bitmap.recycle()
+            controls.saving(false)
+            controls.notice(uiText(Res.string.media_photo_failed), danger = true)
+        }
     }
     fun toggleRecording() {
-        val activeDecoder = decoder ?: return
-        if (!state.connected || !playing) return
+        val activeDecoder = decoder
+        if (!recording && (activeDecoder == null || !state.connected || !playing || !controls.state.value.videoReady)) {
+            controls.notice(uiText(Res.string.media_record_failed), danger = true)
+            return
+        }
+        if (activeDecoder == null) return
         if (!recording) try {
-            activeDecoder.startRecording(context)
+            val destination = File(model.robotAlbum.captureDestination(MediaContent.VIDEO).path)
+            activeDecoder.startRecording(destination)
             recording = true
             controls.recording(true)
+            controls.notice(uiText(Res.string.media_local_recording_started))
             runCatching { model.robotCamera.requestKeyFrame() }
         } catch (error: Exception) {
             android.util.Log.w("HanppieVideo", "Local recording start failed: ${error.javaClass.simpleName}: ${error.message}")
             controls.recording(false)
-            controls.notice(uiText(Res.string.media_record_failed))
+            controls.notice(uiText(Res.string.media_record_failed), danger = true)
         } else {
             recording = false
             controls.recording(false)
-            controls.state.value = controls.state.value.copy(saving = true)
+            controls.saving(true)
             uiScope.launch {
                 val saved = withContext(Dispatchers.IO) { runCatching { activeDecoder.stopRecording() } }
-                controls.state.value = controls.state.value.copy(saving = false)
+                controls.saving(false)
                 saved.fold(
-                    { path -> controls.notice(uiText(if (path != null) Res.string.media_video_saved else Res.string.media_record_failed)) },
+                    { path ->
+                        if (path != null) {
+                            model.robotAlbum.loadLocal()
+                            controls.notice(uiText(Res.string.media_video_saved))
+                        } else {
+                            controls.notice(uiText(Res.string.media_record_failed), danger = true)
+                        }
+                    },
                     { error ->
                         android.util.Log.w("HanppieVideo", "Local recording stop failed: ${error.javaClass.simpleName}: ${error.message}")
-                        controls.notice(uiText(Res.string.media_record_failed))
+                        controls.notice(uiText(Res.string.media_record_failed), danger = true)
                     },
                 )
             }
@@ -603,7 +610,7 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
             previous = request
         }
     }
-    SideEffect { controls.state.value = controls.state.value.copy(playing = playing, sound = sound) }
+    SideEffect { controls.syncPlayback(playing = playing, sound = sound) }
 
     fun retainFrame() {
         val view = surfaceView ?: return
@@ -617,25 +624,26 @@ private fun saveAndroidPhoto(context: Context, bitmap: Bitmap): String {
             }, Handler(Looper.getMainLooper()))
         }.onFailure { bitmap.recycle() }
     }
-    DisposableEffect(surface, playing, streamEnabled, sound, state.connected, state.connectedAddress, connectionRevision, resolution, retryEpoch) {
+    DisposableEffect(surface, playing, streamEnabled, foreground, sound, state.connected, state.connectedAddress, connectionRevision, resolution, retryEpoch) {
         controls.videoReady(false)
-        if (!playing || !streamEnabled || !state.connected) {
+        if (!playing || !streamEnabled || !foreground || !state.connected) {
             model.videoFrames.clearFreshness()
         }
         if (!playing) { controls.discardPreview() }
         val decoderActive = AtomicBoolean(true)
         val connectedAddress = state.connectedAddress
         val connectedRevision = connectionRevision
-        val activeDecoder = if (surface != null && playing && streamEnabled && state.connected) RobotDecoder(surface!!, sound,
+        val activeDecoder = if (surface != null && playing && streamEnabled && foreground && state.connected) RobotDecoder(surface!!, sound,
             report = { message, isAudio ->
                 if (message.isNotBlank() && decoderActive.get()) uiScope.launch {
                     if (!decoderActive.get()) return@launch
-                    if (isAudio) controls.notice(uiText(Res.string.media_audio_failed))
+                    if (isAudio) controls.notice(uiText(Res.string.media_audio_failed), danger = true)
                     else { playing = false; controls.videoFailed(uiText(Res.string.media_video_failed)) }
                 }
             },
             onRecordingStopped = { if (decoderActive.get()) uiScope.launch { recording = false; controls.recording(false) } },
-            onRecordingError = { if (decoderActive.get()) uiScope.launch { controls.notice(uiText(Res.string.media_record_failed)) } },
+            onRecordingError = { if (decoderActive.get()) uiScope.launch { controls.notice(uiText(Res.string.media_record_failed), danger = true) } },
+            onRecordingSaved = { model.robotAlbum.loadLocal() },
             resolution = resolution) else null
         val frameObserver = activeDecoder?.let { source ->
             uiScope.launch {

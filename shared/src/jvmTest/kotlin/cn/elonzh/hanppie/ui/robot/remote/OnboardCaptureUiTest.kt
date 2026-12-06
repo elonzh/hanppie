@@ -104,8 +104,9 @@ class OnboardCaptureUiTest {
         try {
             rule.setContent { TestWorkbenchTheme { RemotePage(controller, videoContent = {}, manageSession = false) } }
             rule.onNodeWithTag("remote-record").performClick()
-            notice("拍录结果未确认，请检查当前状态；需要时停止录像。")
-            rule.onNodeWithTag("sd-record-force-stop").assertIsDisplayed().assertIsEnabled().performClick()
+            notice("拍录响应超时，请重试")
+            rule.onNodeWithTag("sd-record-force-stop").assertDoesNotExist()
+            rule.onNodeWithTag("remote-record").assertIsEnabled().performClick()
             notice("录像已保存到 SD 卡")
             rule.runOnIdle { model.robotCamera.clear(); model.state.value = model.state.value.copy(connected = false) }
             rule.waitUntil(3_000) { rule.onAllNodes(hasTestTag("sd-capture-notice")).fetchSemanticsNodes().isEmpty() }

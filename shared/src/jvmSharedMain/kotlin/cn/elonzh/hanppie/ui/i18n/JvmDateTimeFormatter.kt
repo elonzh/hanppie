@@ -15,6 +15,7 @@ internal fun formatJvmLocalDateTime(epochMillis: Long, style: DateTimeStyle): St
             locale,
         )
         DateTimeStyle.LOG_TIME -> DateTimeFormatter.ofPattern("HH:mm:ss.SSS", locale)
+        DateTimeStyle.FILE_STAMP -> DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.ROOT)
     }
     return formatter.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
 }

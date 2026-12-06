@@ -5,7 +5,7 @@
     <string name="gun_cooling_requesting">Requesting cooling…</string>
     <string name="gun_cooling_active">Cooling…</string>
     <string name="gun_cooling_resetting">Finishing cooling…</string>
-    <string name="gun_cooling_unconfirmed">Cooling unconfirmed</string>
+    <string name="gun_cooling_unconfirmed">Could not finish cooling</string>
     <string name="gun_cooling_rejected">Cooling request rejected</string>
     <string name="gun_overheated">Overheated; wait for cooling</string>
     <string name="gun_cooling_retry">Retry finishing cooling</string>

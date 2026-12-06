@@ -1,9 +1,13 @@
 package cn.elonzh.hanppie.ui.robot.remote
 
 import cn.elonzh.hanppie.robot.media.containsAnnexBNalType
+import cn.elonzh.hanppie.robot.media.isAnnexBFullIntraFrame
 import cn.elonzh.hanppie.robot.media.isAnnexBRecoveryFrame
 
 internal fun ByteArray.hasNalType(expected: Int): Boolean = containsAnnexBNalType(this, expected)
+
+/** True when an Annex-B access unit is a full self-contained intra frame (IDR or all-I slices). */
+internal fun ByteArray.isFullIntraFrame(): Boolean = isAnnexBFullIntraFrame(this)
 
 /**
  * True when an Annex-B access unit starts a clean decode/recovery point: an IDR (NAL type 5),

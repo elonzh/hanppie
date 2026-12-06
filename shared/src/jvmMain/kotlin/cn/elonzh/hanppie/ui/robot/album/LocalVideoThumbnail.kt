@@ -10,7 +10,7 @@ import kotlin.coroutines.resumeWithException
 internal actual suspend fun localVideoThumbnail(path: String): ByteArray = withTimeout(8_000) {
     suspendCancellableCoroutine { continuation ->
         val process = ProcessBuilder(desktopFfmpegExecutable(), "-hide_banner", "-nostdin", "-loglevel", "error",
-            "-i", path, "-an", "-frames:v", "1", "-vf", "scale=160:120:force_original_aspect_ratio=decrease",
+            "-i", path, "-an", "-frames:v", "1", "-vf", "thumbnail=n=15,scale=160:120:force_original_aspect_ratio=decrease",
             "-f", "image2pipe", "-vcodec", "png", "pipe:1").redirectError(ProcessBuilder.Redirect.DISCARD).start()
         continuation.invokeOnCancellation { process.destroyForcibly() }
         thread(name = "hanppie-media-thumbnail", isDaemon = true) {

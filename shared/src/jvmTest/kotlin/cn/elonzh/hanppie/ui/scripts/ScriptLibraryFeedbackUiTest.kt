@@ -16,6 +16,7 @@ import java.awt.image.BufferedImage
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.imageio.ImageIO
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
@@ -104,4 +105,76 @@ class ScriptLibraryFeedbackUiTest {
                 assertFalse(model.state.value.connected)
             } finally { model.close();Localization.initialize("zh",null) }
         }
+
+    @Test fun libraryQuickRunExecutesSavedAndPresetScriptsWithoutOpeningEditor() = runDesktopComposeUiTest(width = 1120, height = 658) {
+        Localization.initialize("zh", null)
+        val store = MemoryScriptRepository()
+        val clip = cn.elonzh.hanppie.robot.lab.LabAudioClip(0, "beep", 200, byteArrayOf(1, 2, 3))
+        val saved = StoredScript("patrol-1", "巡逻脚本", "def start():\n    pass\n", 1_700_000_000_000L, 1_700_000_000_000L)
+        runBlocking {
+            store.insert(saved)
+            store.insertAudio(saved.id, clip)
+        }
+        val model = testConsoleModel(scriptRepository = store)
+        val launched = mutableListOf<Triple<String, String, List<cn.elonzh.hanppie.robot.lab.LabAudioClip>>>()
+        var stopCalls = 0
+        val controller = object : ConsoleController by model {
+            override fun runScript(source: String, title: String, audio: List<cn.elonzh.hanppie.robot.lab.LabAudioClip>) {
+                launched += Triple(source, title, audio)
+                // Mirror ConsoleModel.runScript's async state transition so quickRunScriptId cannot race on IDLE -> RUNNING.
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                    kotlinx.coroutines.delay(40)
+                    model.state.value = model.state.value.copy(
+                        scriptTitle = title,
+                        scriptRunPhase = cn.elonzh.hanppie.robot.lab.ScriptRunPhase.RUNNING,
+                    )
+                }
+            }
+            override fun stop() {
+                stopCalls++
+                model.state.value = model.state.value.copy(
+                    scriptRunPhase = cn.elonzh.hanppie.robot.lab.ScriptRunPhase.IDLE,
+                )
+            }
+        }
+        val document = mutableStateOf(EditorDocument())
+        try {
+            waitUntil(timeoutMillis = 5_000) { model.scriptLibrary.state.value.initialized && !model.scriptLibrary.state.value.loading }
+            setContent {
+                WorkbenchTheme {
+                    ScriptPage(controller, document, compact = false, onImport = {}, onExport = {}, onHostError = {})
+                }
+            }
+            onNodeWithTag("script-library").assertIsDisplayed()
+            onNodeWithTag("script-editor").assertDoesNotExist()
+            // Disconnected: quick-run buttons are visible but disabled.
+            onNodeWithTag("script-quick-run-${saved.id}").assertIsDisplayed().assertIsNotEnabled()
+
+            // Connected: clicking quick-run executes the saved script with its audio without opening the editor.
+            runOnIdle { model.state.value = model.state.value.copy(connected = true) }
+            onNodeWithTag("script-quick-run-${saved.id}").assertIsEnabled().performClick()
+            waitUntil(timeoutMillis = 3_000) { launched.size == 1 && model.state.value.canStop }
+            assertEquals(Triple(saved.source, saved.name, listOf(clip)), launched.single())
+            onNodeWithTag("script-library").assertIsDisplayed()
+            onNodeWithTag("script-editor").assertDoesNotExist()
+
+            // Stop lives right on the running script's card, never duplicated in the top bar.
+            onNodeWithTag("script-quick-stop-${saved.id}").assertIsDisplayed().assertIsEnabled()
+            onNodeWithTag("script-library-stop").assertDoesNotExist()
+            val preset = model.scriptLibrary.state.value.presets.first()
+            onNodeWithTag("script-quick-run-${preset.id}").assertIsNotEnabled()
+
+            // Stopping from the card clears active run and re-enables quick-run on presets.
+            onNodeWithTag("script-quick-stop-${saved.id}").performClick()
+            waitUntil(timeoutMillis = 3_000) { stopCalls == 1 && !model.state.value.canStop }
+            onNodeWithTag("script-quick-run-${preset.id}").assertIsEnabled().performClick()
+            waitUntil(timeoutMillis = 3_000) { launched.size == 2 && model.state.value.canStop }
+            assertEquals(preset.name, launched[1].second)
+            onNodeWithTag("script-quick-stop-${preset.id}").assertIsDisplayed().assertIsEnabled()
+            onNodeWithTag("script-library-stop").assertDoesNotExist()
+            onNodeWithTag("script-editor").assertDoesNotExist()
+        } finally {
+            model.close()
+        }
+    }
 }

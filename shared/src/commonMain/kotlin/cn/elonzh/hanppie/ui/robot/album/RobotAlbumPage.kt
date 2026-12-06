@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +25,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -83,13 +86,39 @@ internal fun RobotAlbumPage(
     val localTab = pagerState.currentPage == 1
     var selectedLocal by remember { mutableStateOf<LocalRobotMedia?>(null) }
     var remove by remember { mutableStateOf<LocalRobotMedia?>(null) }
+    var selectingLocal by remember { mutableStateOf(false) }
+    var selectedLocalPaths by remember { mutableStateOf(emptySet<String>()) }
+    var removeBatch by remember { mutableStateOf<List<LocalRobotMedia>>(emptyList()) }
+    val storageReady = cameraState.storage?.let { it.inserted && !it.formatting && !it.hasError } == true
 
     LaunchedEffect(state.connection) {
         if (state.connected) controller.refresh()
         controller.loadLocal()
     }
-    LaunchedEffect(pagerState.currentPage) {
-        if (pagerState.currentPage == 1) controller.loadLocal()
+    LaunchedEffect(state.connection, storageReady) {
+        if (state.connected && storageReady && !state.listed && !state.busy && !state.nativeBusy) {
+            controller.refresh()
+        }
+    }
+    LaunchedEffect(pagerState.currentPage, state.connected, storageReady) {
+        if (pagerState.currentPage == 1) {
+            controller.loadLocal()
+        } else if (state.connected && !state.listed && !state.busy && !state.nativeBusy &&
+            (cameraState.storage == null || storageReady)
+        ) {
+            controller.refresh()
+        }
+    }
+    LaunchedEffect(localTab) {
+        if (!localTab) {
+            selectingLocal = false
+            selectedLocalPaths = emptySet()
+        }
+    }
+    LaunchedEffect(state.local) {
+        val valid = state.local.mapTo(mutableSetOf()) { it.file.path }
+        selectedLocalPaths = selectedLocalPaths.filterTo(mutableSetOf()) { it in valid }
+        if (state.local.isEmpty()) selectingLocal = false
     }
 
     WorkbenchDialog(
@@ -110,6 +139,37 @@ internal fun RobotAlbumPage(
                     if (selectedLocal == target) selectedLocal = null
                 },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("album-remove-confirm"),
+                colors = ButtonDefaults.buttonColors(
+                    color = MiuixTheme.colorScheme.errorContainer,
+                    contentColor = MiuixTheme.colorScheme.onErrorContainer,
+                ),
+            ) {
+                Text(tr(Res.string.delete))
+            }
+        }
+    }
+
+    WorkbenchDialog(
+        show = removeBatch.isNotEmpty(),
+        onDismissRequest = { removeBatch = emptyList() },
+        title = tr(Res.string.album_batch_remove_question, removeBatch.size),
+        summary = tr(Res.string.album_batch_remove_summary),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ removeBatch = emptyList() }, Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(tr(Res.string.cancel))
+            }
+            Button(
+                onClick = {
+                    val targets = removeBatch
+                    val targetPaths = targets.mapTo(mutableSetOf()) { it.file.path }
+                    controller.removeLocalBatch(targets)
+                    if (selectedLocal?.file?.path in targetPaths) selectedLocal = null
+                    removeBatch = emptyList()
+                    selectedLocalPaths = emptySet()
+                    selectingLocal = false
+                },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("album-batch-remove-confirm"),
                 colors = ButtonDefaults.buttonColors(
                     color = MiuixTheme.colorScheme.errorContainer,
                     contentColor = MiuixTheme.colorScheme.onErrorContainer,
@@ -151,7 +211,11 @@ internal fun RobotAlbumPage(
         val wide = maxWidth >= 720.dp * fontScale
         val local = selectedLocal?.takeIf { it in state.local }
         val selected = if (localTab) local != null else state.selected != null
-        val detailBackOnly = !wide && selected
+        val detailBackOnly = !wide && selected && !selectingLocal
+        cn.elonzh.hanppie.ui.app.PlatformBackHandler(enabled = selectingLocal) {
+            selectingLocal = false
+            selectedLocalPaths = emptySet()
+        }
         cn.elonzh.hanppie.ui.app.PlatformBackHandler(enabled = detailBackOnly, onBack = ::clearSelection)
         val topBarBack: (() -> Unit)? = when {
             detailBackOnly -> ::clearSelection
@@ -192,13 +256,29 @@ internal fun RobotAlbumPage(
                                 .fillMaxHeight(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            WorkbenchSegmentedTabs(
-                                tabs = tabLabels,
-                                selectedIndex = pagerState.currentPage,
-                                onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } },
-                                modifier = Modifier.testTag("album-tabs"),
-                                minTabWidth = 96.dp,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                WorkbenchSegmentedTabs(
+                                    tabs = tabLabels,
+                                    selectedIndex = pagerState.currentPage,
+                                    onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } },
+                                    modifier = Modifier.weight(1f).testTag("album-tabs"),
+                                    minTabWidth = 88.dp,
+                                )
+                                if (localTab && selectingLocal) {
+                                    CompactTextPillButton(
+                                        label = tr(Res.string.cancel),
+                                        onClick = {
+                                            selectingLocal = false
+                                            selectedLocalPaths = emptySet()
+                                        },
+                                        tag = "album-batch-cancel",
+                                    )
+                                }
+                            }
                             val pullRefreshTexts = listOf(
                                 tr(Res.string.pull_to_refresh),
                                 tr(Res.string.release_to_refresh),
@@ -254,10 +334,9 @@ internal fun RobotAlbumPage(
                                                     )
                                                 }
                                                 state.localLoadFailed -> AlbumEmptyState(
-                                                    glyph = WorkbenchGlyph.INFO,
+                                                    glyph = WorkbenchGlyph.MEDIA_LIBRARY,
                                                     message = tr(Res.string.album_local_failed),
                                                     modifier = Modifier.fillParentMaxSize(),
-                                                    isError = true,
                                                     messageTag = "album-local-error",
                                                     actionLabel = tr(Res.string.album_retry),
                                                     actionTag = "album-local-retry",
@@ -271,15 +350,29 @@ internal fun RobotAlbumPage(
                                             }
                                         }
                                         items(state.local, key = { it.file.path }) { file ->
+                                            val path = file.file.path
+                                            val checked = path in selectedLocalPaths
                                             AlbumRow(
                                                 title = localTitle(file),
                                                 subtitle = creationTime(file),
-                                                thumbnail = state.localThumbnails[file.file.path],
+                                                thumbnail = state.localThumbnails[path],
                                                 video = file.content == MediaContent.VIDEO,
-                                                selected = local == file,
+                                                selected = if (selectingLocal) checked else local == file,
                                                 downloaded = false,
+                                                selectionMode = selectingLocal,
+                                                checked = checked,
                                                 tag = "album-local-${file.file.hashCode()}",
-                                                onClick = { selectedLocal = file },
+                                                onClick = {
+                                                    if (selectingLocal) {
+                                                        selectedLocalPaths = if (checked) selectedLocalPaths - path else selectedLocalPaths + path
+                                                    } else {
+                                                        selectedLocal = file
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    selectingLocal = true
+                                                    selectedLocalPaths = selectedLocalPaths + path
+                                                },
                                             )
                                         }
                                     } else {
@@ -303,7 +396,7 @@ internal fun RobotAlbumPage(
                                             val storage = cameraState.storage
                                             when {
                                                 storage != null && !storage.inserted -> AlbumEmptyState(
-                                                    glyph = WorkbenchGlyph.INFO,
+                                                    glyph = WorkbenchGlyph.MEDIA_LIBRARY,
                                                     message = tr(Res.string.camera_storage_absent),
                                                     modifier = Modifier.fillParentMaxSize(),
                                                 )
@@ -313,10 +406,9 @@ internal fun RobotAlbumPage(
                                                     modifier = Modifier.fillParentMaxSize(),
                                                 )
                                                 storage != null && storage.hasError -> AlbumEmptyState(
-                                                    glyph = WorkbenchGlyph.INFO,
+                                                    glyph = WorkbenchGlyph.MEDIA_LIBRARY,
                                                     message = tr(Res.string.camera_storage_error),
                                                     modifier = Modifier.fillParentMaxSize(),
-                                                    isError = true,
                                                 )
                                                 state.listed -> AlbumEmptyState(
                                                     glyph = WorkbenchGlyph.MEDIA_LIBRARY,
@@ -324,10 +416,9 @@ internal fun RobotAlbumPage(
                                                     modifier = Modifier.fillParentMaxSize(),
                                                 )
                                                 else -> AlbumEmptyState(
-                                                    glyph = WorkbenchGlyph.INFO,
+                                                    glyph = WorkbenchGlyph.MEDIA_LIBRARY,
                                                     message = tr(Res.string.album_request_failed),
                                                     modifier = Modifier.fillParentMaxSize(),
-                                                    isError = true,
                                                     actionLabel = tr(Res.string.album_retry),
                                                     actionTag = "album-remote-retry",
                                                     onAction = controller::refresh,
@@ -349,6 +440,23 @@ internal fun RobotAlbumPage(
                                     }
                                 }
                                 }
+                            }
+                            if (localTab && selectingLocal && state.local.isNotEmpty()) {
+                                val allSelected = selectedLocalPaths.size == state.local.size
+                                AlbumBatchBar(
+                                    selectedCount = selectedLocalPaths.size,
+                                    allSelected = allSelected,
+                                    onToggleAll = {
+                                        selectedLocalPaths = if (allSelected) {
+                                            emptySet()
+                                        } else {
+                                            state.local.mapTo(mutableSetOf()) { it.file.path }
+                                        }
+                                    },
+                                    onDelete = {
+                                        removeBatch = state.local.filter { it.file.path in selectedLocalPaths }
+                                    },
+                                )
                             }
                         }
                     }
@@ -483,25 +591,15 @@ private fun RemoteMediaDetailPane(
             ) {
                 if (downloaded == null) {
                     val downloadEnabled = state.connected && !state.busy
-                    val colors = MiuixTheme.colorScheme
-                    Button(
+                    MediaActionButton(
+                        label = tr(Res.string.album_download_original),
+                        glyph = WorkbenchGlyph.DOWNLOAD,
                         onClick = onDownload,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("album-download"),
                         enabled = downloadEnabled,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) {
-                        if (downloadingThis) {
-                            CircularProgressIndicator(size = 16.dp, strokeWidth = 2.dp)
-                        } else {
-                            WorkbenchIcon(
-                                WorkbenchGlyph.DOWNLOAD,
-                                if (downloadEnabled) colors.onPrimary else colors.disabledOnPrimaryButton,
-                                Modifier.size(18.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text(tr(Res.string.album_download_original), fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
+                        primary = true,
+                        loading = downloadingThis,
+                        tag = "album-download",
+                    )
                 } else {
                     MediaFileActions(
                         file = downloaded,
@@ -657,10 +755,10 @@ private fun MediaInspectorCard(
     val colors = MiuixTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth(),
-        insideMargin = PaddingValues(if (compactSide) 14.dp else 16.dp),
+        insideMargin = PaddingValues(horizontal = if (compactSide) 12.dp else 14.dp, vertical = 10.dp),
         colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
     ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -779,44 +877,111 @@ private fun AlbumEmptyState(
     val colors = MiuixTheme.colorScheme
     Box(modifier.padding(horizontal = 24.dp, vertical = 24.dp), contentAlignment = Alignment.Center) {
         Column(
-            modifier = Modifier.widthIn(max = 260.dp),
+            modifier = Modifier.widthIn(max = 300.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                Modifier
-                    .size(48.dp)
-                    .background(
-                        if (isError) colors.errorContainer.copy(alpha = 0.72f) else colors.surfaceContainerHigh,
-                        CircleShape,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                WorkbenchIcon(
-                    glyph,
-                    if (isError) colors.onErrorContainer else colors.onSurfaceVariantSummary,
-                    Modifier.size(22.dp),
-                )
-            }
+            WorkbenchIcon(
+                glyph,
+                if (isError) colors.error.copy(alpha = 0.8f) else colors.onSurfaceVariantSummary.copy(alpha = 0.65f),
+                Modifier.size(28.dp),
+            )
             Text(
                 message,
                 modifier = if (messageTag != null) Modifier.testTag(messageTag) else Modifier,
                 style = HanppieTheme.typography.bodySecondary,
-                color = if (isError) colors.error else colors.onSurfaceVariantSummary,
+                color = colors.onSurfaceVariantSummary,
                 textAlign = TextAlign.Center,
             )
             if (actionLabel != null && onAction != null) {
-                Button(
+                MediaActionButton(
+                    label = actionLabel,
+                    glyph = WorkbenchGlyph.REFRESH,
                     onClick = onAction,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .then(if (actionTag != null) Modifier.testTag(actionTag) else Modifier),
                     enabled = actionEnabled,
-                    insideMargin = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
-                ) {
-                    Text(actionLabel, style = HanppieTheme.typography.body)
-                }
+                    tag = actionTag ?: "album-empty-action",
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun AlbumBatchBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onToggleAll: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("album-batch-bar"),
+        colors = CardDefaults.defaultColors(color = colors.surfaceContainerHigh),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CompactTextPillButton(
+                label = tr(if (allSelected) Res.string.album_batch_clear_all else Res.string.album_batch_select_all),
+                onClick = onToggleAll,
+                tag = "album-batch-select-all",
+            )
+            Text(
+                text = tr(Res.string.album_batch_selected_count, selectedCount),
+                modifier = Modifier.weight(1f),
+                style = HanppieTheme.typography.caption,
+                color = colors.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            MediaActionButton(
+                label = tr(Res.string.delete),
+                glyph = WorkbenchGlyph.DELETE,
+                onClick = onDelete,
+                enabled = selectedCount > 0,
+                danger = true,
+                tag = "album-batch-delete",
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactTextPillButton(
+    label: String,
+    onClick: () -> Unit,
+    tag: String,
+) {
+    val colors = MiuixTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .heightIn(min = HanppieTheme.sizes.touchTarget)
+            .testTag(tag)
+            .clip(shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { role = Role.Button },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .heightIn(min = 36.dp)
+                .clip(shape)
+                .background(colors.surfaceContainer)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = HanppieTheme.typography.bodySecondary,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }
@@ -829,16 +994,24 @@ private fun AlbumRow(
     video: Boolean,
     selected: Boolean,
     downloaded: Boolean,
+    selectionMode: Boolean = false,
+    checked: Boolean = false,
     tag: String,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val thumbShape = RoundedCornerShape(10.dp)
+    val rowClick = if (onLongClick != null) {
+        Modifier.combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(role = Role.Button, onClick = onClick)
+    }
     Card(
         modifier = Modifier.fillMaxWidth()
             .testTag(tag)
             .semantics { this.selected = selected }
-            .clickable(role = Role.Button, onClick = onClick),
+            .then(rowClick),
         colors = CardDefaults.defaultColors(
             color = if (selected) colors.primaryVariant else colors.surfaceContainer,
         ),
@@ -848,6 +1021,24 @@ private fun AlbumRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (selectionMode) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(if (checked) colors.primary else Color.Transparent)
+                        .border(
+                            width = 1.5.dp,
+                            color = if (checked) colors.primary else colors.onSurfaceVariantSummary.copy(alpha = 0.45f),
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (checked) {
+                        WorkbenchIcon(WorkbenchGlyph.CHECK, colors.onPrimary, Modifier.size(13.dp))
+                    }
+                }
+            }
             Box(
                 Modifier.size(56.dp)
                     .clip(thumbShape)
@@ -897,8 +1088,8 @@ private fun AlbumRow(
                         style = HanppieTheme.typography.body,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (selected) colors.onPrimaryVariant else colors.onSurface,
-                        minLines = 2,
-                        maxLines = 2,
+                        minLines = 1,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (downloaded) {
@@ -959,6 +1150,7 @@ private fun LocalPhotoPreview(file: LocalRobotMedia, modifier: Modifier) = key(f
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MediaFileActions(
     file: LocalRobotMedia,
@@ -967,68 +1159,99 @@ private fun MediaFileActions(
     onRemove: (() -> Unit)? = null,
     removeLabel: String = tr(Res.string.album_remove_local),
 ) {
-    val colors = MiuixTheme.colorScheme
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         if (file.content != MediaContent.VIDEO) {
-            val openEnabled = onOpen != null
-            Button(
+            MediaActionButton(
+                label = tr(Res.string.album_open),
+                glyph = WorkbenchGlyph.OPEN,
                 onClick = { onOpen?.invoke(file) },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("album-open"),
-                enabled = openEnabled,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-                insideMargin = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
-            ) {
-                WorkbenchIcon(
-                    WorkbenchGlyph.OPEN,
-                    if (openEnabled) colors.onPrimary else colors.disabledOnPrimaryButton,
-                    Modifier.size(17.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    tr(Res.string.album_open),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        val exportEnabled = onExport != null
-        Button(
-            onClick = { onExport?.invoke(file) },
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("album-export"),
-            enabled = exportEnabled,
-            insideMargin = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
-        ) {
-            WorkbenchIcon(
-                WorkbenchGlyph.EXPORT,
-                if (exportEnabled) colors.onSecondary else colors.disabledOnSecondary,
-                Modifier.size(17.dp),
+                enabled = onOpen != null,
+                primary = true,
+                tag = "album-open",
             )
-            Spacer(Modifier.width(6.dp))
+        }
+        MediaActionButton(
+            label = tr(Res.string.album_export),
+            glyph = WorkbenchGlyph.EXPORT,
+            onClick = { onExport?.invoke(file) },
+            enabled = onExport != null,
+            tag = "album-export",
+        )
+        if (onRemove != null) {
+            MediaActionButton(
+                label = removeLabel,
+                glyph = WorkbenchGlyph.DELETE,
+                onClick = onRemove,
+                danger = true,
+                tag = "album-remove",
+            )
+        }
+    }
+}
+
+/** Compact 36dp visual action pill inside a 48dp touch target, matching DESIGN.md button ergonomics. */
+@Composable
+private fun MediaActionButton(
+    label: String,
+    glyph: WorkbenchGlyph,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    danger: Boolean = false,
+    loading: Boolean = false,
+    tag: String,
+) {
+    val colors = MiuixTheme.colorScheme
+    val background = when {
+        danger -> colors.errorContainer
+        primary -> colors.primary
+        else -> colors.surfaceContainerHigh
+    }.copy(alpha = if (enabled) 1f else 0.42f)
+    val ink = when {
+        danger -> colors.onErrorContainer
+        primary -> colors.onPrimary
+        else -> colors.onSurface
+    }.copy(alpha = if (enabled) 1f else 0.45f)
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .heightIn(min = HanppieTheme.sizes.touchTarget)
+            .testTag(tag)
+            .clip(shape)
+            .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                if (!enabled) disabled()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 36.dp)
+                .clip(shape)
+                .background(background)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (loading) {
+                CircularProgressIndicator(size = 15.dp, strokeWidth = 2.dp)
+            } else {
+                WorkbenchIcon(glyph, ink, Modifier.size(16.dp))
+            }
             Text(
-                tr(Res.string.album_export),
+                text = label,
+                style = HanppieTheme.typography.bodySecondary,
+                fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
+                color = ink,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        if (onRemove != null) {
-            Button(
-                onClick = onRemove,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("album-remove"),
-                colors = ButtonDefaults.buttonColors(
-                    color = colors.errorContainer,
-                    contentColor = colors.onErrorContainer,
-                ),
-                insideMargin = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
-            ) {
-                WorkbenchIcon(WorkbenchGlyph.DELETE, colors.onErrorContainer, Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    removeLabel,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }

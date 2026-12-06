@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import cn.elonzh.hanppie.resources.*
+import cn.elonzh.hanppie.robot.media.VideoResolution
 import cn.elonzh.hanppie.ui.app.ConsoleController
 import cn.elonzh.hanppie.ui.i18n.tr
 import cn.elonzh.hanppie.ui.i18n.uiText
@@ -26,7 +27,7 @@ import kotlinx.coroutines.withContext
     var playing by remember { mutableStateOf(true) }
     var sound by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
-    val latestFrame = remember { AtomicReference<ByteArray?>(null) }
+    val latestFrame = remember { AtomicReference<Pair<ByteArray, VideoResolution>?>(null) }
     val recorder = remember { AtomicReference<DesktopVideoRecorder?>(null) }
     val uiScope = rememberCoroutineScope()
     val state by model.state.collectAsState()
@@ -42,37 +43,73 @@ import kotlinx.coroutines.withContext
         val active = recorder.getAndSet(null) ?: return
         recording = false
         controls.recording(false)
-        controls.state.value = controls.state.value.copy(saving = true)
+        controls.saving(true)
         uiScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { active.finish() } }
-            controls.state.value = controls.state.value.copy(saving = false)
-            controls.notice(uiText(if (result.isSuccess) Res.string.media_video_saved else Res.string.media_record_failed))
+            controls.saving(false)
+            if (result.isSuccess) {
+                model.robotAlbum.loadLocal()
+                controls.notice(uiText(Res.string.media_video_saved))
+            } else {
+                controls.notice(uiText(Res.string.media_record_failed), danger = true)
+            }
         }
     }
     fun takePhoto() {
-        val snapshot = latestFrame.get()?.copyOf() ?: return
-        if (!state.connected) return
         if (controls.state.value.saving) return
-        controls.state.value = controls.state.value.copy(saving = true)
+        val captured = latestFrame.get()?.let { it.first.copyOf() to it.second }
+        if (captured == null || !state.connected) {
+            controls.notice(uiText(Res.string.media_photo_failed), danger = true)
+            return
+        }
+        val (snapshot, frameResolution) = captured
+        controls.saving(true)
         uiScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { saveDesktopPhoto(snapshot, resolution, Path.of(model.robotAlbum.captureDestination(MediaContent.JPEG).path)) } }
-            controls.state.value = controls.state.value.copy(saving = false)
-            controls.notice(uiText(if (result.isSuccess) Res.string.media_photo_saved else Res.string.media_photo_failed))
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    saveDesktopPhoto(snapshot, frameResolution, Path.of(model.robotAlbum.captureDestination(MediaContent.JPEG).path))
+                }
+            }
+            controls.saving(false)
+            if (result.isSuccess) {
+                model.robotAlbum.loadLocal()
+                controls.notice(uiText(Res.string.media_photo_saved))
+            } else {
+                controls.notice(uiText(Res.string.media_photo_failed), danger = true)
+            }
         }
     }
     fun toggleRecording() {
-        if (!state.connected || !playing) return
-        if (recording) finishRecording() else try {
-            recorder.set(DesktopVideoRecorder(output = Path.of(model.robotAlbum.captureDestination(MediaContent.VIDEO).path), withAudio = sound, resolution = resolution))
+        if (recording) {
+            finishRecording()
+            return
+        }
+        if (!state.connected || !playing || !controls.state.value.videoReady) {
+            controls.notice(uiText(Res.string.media_record_failed), danger = true)
+            return
+        }
+        val currentResolution = latestFrame.get()?.second ?: model.mediaSettings.value.videoResolution
+        try {
+            recorder.set(
+                DesktopVideoRecorder(
+                    output = Path.of(model.robotAlbum.captureDestination(MediaContent.VIDEO).path),
+                    withAudio = sound,
+                    resolution = currentResolution,
+                ),
+            )
             recording = true
             controls.recording(true)
-        } catch (error: Exception) {
+            controls.notice(uiText(Res.string.media_local_recording_started))
+        } catch (_: Exception) {
             controls.recording(false)
-            controls.notice(uiText(Res.string.media_record_failed))
+            controls.notice(uiText(Res.string.media_record_failed), danger = true)
         }
     }
     LaunchedEffect(preview) {
         if (preview) { finishRecording(); sound = false; playing = true }
+    }
+    LaunchedEffect(resolution) {
+        if (recording) finishRecording()
     }
     LaunchedEffect(controls) {
         var previous = controls.requests.value
@@ -85,7 +122,7 @@ import kotlinx.coroutines.withContext
             previous = request
         }
     }
-    SideEffect { controls.state.value = controls.state.value.copy(playing = playing, sound = sound) }
+    SideEffect { controls.syncPlayback(playing = playing, sound = sound) }
 
     LaunchedEffect(playing, state.connected) {
         if (!playing || !state.connected) finishRecording()
@@ -93,7 +130,11 @@ import kotlinx.coroutines.withContext
     DisposableEffect(Unit) {
         onDispose {
             controls.recording(false)
-            recorder.getAndSet(null)?.let { active -> thread(name = "hanppie-recorder-finish", isDaemon = true) { runCatching { active.finish() } } }
+            recorder.getAndSet(null)?.let { active ->
+                thread(name = "hanppie-recorder-finish", isDaemon = true) {
+                    if (runCatching { active.finish() }.isSuccess) model.robotAlbum.loadLocal()
+                }
+            }
         }
     }
     DisposableEffect(playing, streamEnabled, state.connected, state.connectedAddress, connectionRevision, resolution, retryEpoch) {
@@ -115,14 +156,14 @@ import kotlinx.coroutines.withContext
             val started = DesktopMedia(false, onVideo = { bytes ->
                 if (!decoderActive.get()) return@DesktopMedia
                 val decodedAt = kotlin.time.TimeSource.Monotonic.markNow()
-                latestFrame.set(bytes)
+                latestFrame.set(bytes to resolution)
                 recorder.get()?.let { active -> runCatching { active.frame(bytes) }.onFailure { error ->
                     if (recorder.compareAndSet(active, null)) {
                         active.discard()
                         uiScope.launch {
                             recording = false
                             controls.recording(false)
-                            controls.notice(uiText(Res.string.media_record_failed))
+                            controls.notice(uiText(Res.string.media_record_failed), danger = true)
                         }
                     }
                 } }
@@ -198,11 +239,11 @@ import kotlinx.coroutines.withContext
     DisposableEffect(playing, sound, streamEnabled, state.connected) {
         var audio: DesktopMedia? = null
         if (playing && streamEnabled && sound && state.connected) try {
-            audio = DesktopMedia(true, {}, { message -> if (message.isNotBlank()) uiScope.launch { sound = false; controls.notice(uiText(Res.string.media_audio_failed)) } },
+            audio = DesktopMedia(true, {}, { message -> if (message.isNotBlank()) uiScope.launch { sound = false; controls.notice(uiText(Res.string.media_audio_failed), danger = true) } },
                 pcmSink = { bytes, size -> recorder.get()?.audio(bytes, size) }, playAudio = true, videoEnabled = false)
             model.audioSink = audio::audio
             model.startMedia(true)
-        } catch (e: Exception) { sound = false; controls.notice(uiText(Res.string.media_audio_failed)) }
+        } catch (e: Exception) { sound = false; controls.notice(uiText(Res.string.media_audio_failed), danger = true) }
         onDispose {
             model.audioSink = null
             if (playing && streamEnabled && state.connected) model.startMedia(false)

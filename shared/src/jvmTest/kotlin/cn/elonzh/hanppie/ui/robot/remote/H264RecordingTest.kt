@@ -36,6 +36,11 @@ class H264RecordingTest {
         assertTrue(iSlice7.isIntraFrame())
         assertTrue(multiSliceI.isIntraFrame())
         assertTrue(gdrStart.isIntraFrame())
+
+        assertTrue(iSlice2.isFullIntraFrame())
+        assertTrue(iSlice7.isFullIntraFrame())
+        assertTrue(multiSliceI.isFullIntraFrame())
+        assertFalse(gdrStart.isFullIntraFrame())
     }
 
     @Test fun interAndMidGdrFramesAreNotRecognizedAsSyncSamples() {

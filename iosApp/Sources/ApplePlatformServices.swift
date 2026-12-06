@@ -28,8 +28,8 @@ final class ApplePlatformServices: NSObject, IosPlatformServices {
         }
     }
     func stopVideo() { video.stop(); DispatchQueue.main.async { [weak self] in self?.stream.stop() } }
-    func takePhoto(completion: @escaping (String?, String?) -> Void) { DispatchQueue.main.async { self.video.photo(completion) } }
-    func setRecording(enabled: Bool, completion: @escaping (String?, String?) -> Void) { video.record(enabled, completion: completion) }
+    func takePhoto(destinationPath: String, completion: @escaping (String?, String?) -> Void) { DispatchQueue.main.async { self.video.photo(destinationPath: destinationPath, completion: completion) } }
+    func setRecording(enabled: Bool, destinationPath: String?, completion: @escaping (String?, String?) -> Void) { video.record(enabled, destinationPath: destinationPath, completion: completion) }
     func encodeAudio(name: String, bytes: Data, completion: @escaping (Data?, KotlinLong, String?) -> Void) {
         let data = bytes
         mediaQueue.async {

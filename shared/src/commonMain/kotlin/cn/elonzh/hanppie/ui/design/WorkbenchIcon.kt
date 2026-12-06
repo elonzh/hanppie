@@ -28,6 +28,7 @@ import com.composables.icons.lucide.BatteryMedium
 import com.composables.icons.lucide.Bot
 import com.composables.icons.lucide.BookOpen
 import com.composables.icons.lucide.Camera
+import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Signal
 import com.composables.icons.lucide.SignalLow
 import com.composables.icons.lucide.SignalMedium
@@ -83,12 +84,13 @@ internal enum class WorkbenchGlyph {
     FILE, FILE_TEXT, FOLDER, REFRESH, MORE, OPEN, VIDEO, VIDEO_OFF, SPEAKER, MUTED, CAMERA, RECORD, RECORD_STOP,
     CROSSHAIR, SEARCH, CONNECT, WIFI, ROUTER, BATTERY, SIGNAL, SIGNAL_LOW, SIGNAL_MEDIUM, SIGNAL_UNKNOWN, PACKETS, MICROPHONE, SEND, ROBOT, CODE, CHAT, SETTINGS,
     PLAY, PAUSE, GRIP_VERTICAL, INFO, COPY, PASTE, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, GUIDE, WRAP_TEXT,
-    GYROSCOPE, TRACKING, VISION, CHALLENGE, MEDIA_LIBRARY, ROBOT_ARM, RECENTER_GIMBAL, CLOSE,
+    GYROSCOPE, TRACKING, VISION, CHALLENGE, MEDIA_LIBRARY, ROBOT_ARM, RECENTER_GIMBAL, CLOSE, CHECK,
 }
 
 internal val WorkbenchGlyph.icon: ImageVector get() = when (this) {
     WorkbenchGlyph.BACK -> Lucide.ArrowLeft
     WorkbenchGlyph.CLOSE -> Lucide.X
+    WorkbenchGlyph.CHECK -> Lucide.Check
     WorkbenchGlyph.GYROSCOPE -> HanppieIcons.GyroscopeMotion
     WorkbenchGlyph.TRACKING -> HanppieIcons.ObjectTracking
     WorkbenchGlyph.VISION -> HanppieIcons.VisionScan

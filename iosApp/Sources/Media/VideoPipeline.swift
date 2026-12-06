@@ -1,7 +1,6 @@
 import UIKit
 import VideoToolbox
 import AVFoundation
-import Photos
 import CoreImage
 
 final class VideoPipeline {
@@ -32,6 +31,7 @@ final class VideoPipeline {
     private var audioInput: AVAssetWriterInput?
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
     private var recordingURL: URL?
+    private var recordingDestinationURL: URL?
     private var recordingStart = 0.0
     private var recordingRequested = false
     init() { view.contentMode = .scaleAspectFit; view.backgroundColor = .clear }
@@ -155,7 +155,7 @@ final class VideoPipeline {
         recordingRequested = false
         writer?.cancelWriting()
         if let recordingURL { try? FileManager.default.removeItem(at: recordingURL) }
-        writer = nil; writerInput = nil; audioInput = nil; adaptor = nil; recordingURL = nil
+        writer = nil; writerInput = nil; audioInput = nil; adaptor = nil; recordingURL = nil; recordingDestinationURL = nil
     }
     private func drainPendingDisplay() {
         while true {
@@ -194,7 +194,10 @@ final class VideoPipeline {
         }
     }
     private func beginWriter(_ pixel: CVPixelBuffer) throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Hanppie-\(UUID().uuidString).mp4")
+        guard let destination = recordingDestinationURL else { throw MediaError.noFrame }
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let url = destination.deletingLastPathComponent().appendingPathComponent("\(destination.lastPathComponent).part")
+        if FileManager.default.fileExists(atPath: url.path) { try? FileManager.default.removeItem(at: url) }
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: CVPixelBufferGetWidth(pixel), AVVideoHeightKey: CVPixelBufferGetHeight(pixel)])
@@ -233,49 +236,68 @@ final class VideoPipeline {
             if !input.append(sample) { self.abortRecordingWriter() }
         }
     }
-    func record(_ enabled: Bool, completion: @escaping (String?, String?) -> Void) {
+    func record(_ enabled: Bool, destinationPath: String?, completion: @escaping (String?, String?) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
             self.recordingGeneration += 1
-            let token = self.recordingGeneration
             if enabled {
-                DispatchQueue.main.async {
-                    self.authorizePhotos { allowed in
-                        self.queue.async {
-                            guard self.recordingGeneration == token else { return }
-                            guard allowed else { DispatchQueue.main.async { completion(nil, MediaError.permissionDenied.localizedDescription) }; return }
-                            self.recordingRequested = true
-                            DispatchQueue.main.async { completion(nil, nil) }
-                        }
-                    }
+                guard let destinationPath, !destinationPath.isEmpty else {
+                    DispatchQueue.main.async { completion(nil, MediaError.noFrame.localizedDescription) }
+                    return
                 }
+                self.recordingDestinationURL = URL(fileURLWithPath: destinationPath)
+                self.recordingRequested = true
+                DispatchQueue.main.async { completion(destinationPath, nil) }
             } else { self.finishRecording(completion) }
         }
     }
     private func finishRecording(_ completion: @escaping (String?, String?) -> Void) {
         recordingRequested = false
-        guard let writer, let url = recordingURL else { DispatchQueue.main.async { completion(nil, MediaError.noFrame.localizedDescription) }; return }
+        guard let writer, let url = recordingURL, let destination = recordingDestinationURL else {
+            recordingDestinationURL = nil
+            DispatchQueue.main.async { completion(nil, MediaError.noFrame.localizedDescription) }
+            return
+        }
         writerInput?.markAsFinished(); audioInput?.markAsFinished()
-        self.writer = nil; writerInput = nil; audioInput = nil; adaptor = nil; recordingURL = nil
+        self.writer = nil; writerInput = nil; audioInput = nil; adaptor = nil; recordingURL = nil; recordingDestinationURL = nil
         writer.finishWriting {
-            guard writer.status == .completed else { DispatchQueue.main.async { completion(nil, writer.error?.localizedDescription ?? MediaError.noFrame.localizedDescription) }; return }
-            PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url) }) { success, error in
-                if success { try? FileManager.default.removeItem(at: url) }
-                DispatchQueue.main.async { completion(success ? NSLocalizedString("Saved to Photos", comment: "") : nil, error?.localizedDescription ?? (success ? nil : MediaError.permissionDenied.localizedDescription)) }
+            guard writer.status == .completed else {
+                try? FileManager.default.removeItem(at: url)
+                DispatchQueue.main.async { completion(nil, writer.error?.localizedDescription ?? MediaError.noFrame.localizedDescription) }
+                return
+            }
+            do {
+                let fm = FileManager.default
+                try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+                try fm.moveItem(at: url, to: destination)
+                DispatchQueue.main.async { completion(destination.path, nil) }
+            } catch {
+                try? FileManager.default.removeItem(at: url)
+                DispatchQueue.main.async { completion(nil, error.localizedDescription) }
             }
         }
     }
-    func photo(_ completion: @escaping (String?, String?) -> Void) {
-        guard let latest else { completion(nil, MediaError.noFrame.localizedDescription); return }
-        authorizePhotos { allowed in
-            guard allowed else { completion(nil, MediaError.permissionDenied.localizedDescription); return }
-            PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.creationRequestForAsset(from: latest) }) { success, error in
-                DispatchQueue.main.async { completion(success ? NSLocalizedString("Saved to Photos", comment: "") : nil, error?.localizedDescription ?? (success ? nil : MediaError.permissionDenied.localizedDescription)) }
+    func photo(destinationPath: String, completion: @escaping (String?, String?) -> Void) {
+        guard let latest, let jpeg = latest.jpegData(compressionQuality: 0.95) else {
+            completion(nil, MediaError.noFrame.localizedDescription)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let destination = URL(fileURLWithPath: destinationPath)
+            let temporary = destination.deletingLastPathComponent().appendingPathComponent("\(destination.lastPathComponent).part")
+            do {
+                let fm = FileManager.default
+                try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try jpeg.write(to: temporary, options: .atomic)
+                if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+                try fm.moveItem(at: temporary, to: destination)
+                DispatchQueue.main.async { completion(destination.path, nil) }
+            } catch {
+                try? FileManager.default.removeItem(at: temporary)
+                DispatchQueue.main.async { completion(nil, error.localizedDescription) }
             }
         }
-    }
-    private func authorizePhotos(_ completion: @escaping (Bool) -> Void) {
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in DispatchQueue.main.async { completion(status == .authorized || status == .limited) } }
     }
     private func report(_ error: Error) {
         lifecycleLock.lock()

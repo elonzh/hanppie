@@ -93,6 +93,10 @@ internal class ScriptAudioLibrary(
         }
     }
 
+    /** Loads saved audio clips for one script without disturbing the editor's active binding. */
+    suspend fun clipsFor(scriptId: String): List<LabAudioClip> =
+        repository.audio(scriptId).distinctBy { it.id }.sortedBy { it.id }
+
     /** Persists clips for a newly saved script and updates the bound state. */
     suspend fun saveClipsFor(scriptId: String, clips: List<LabAudioClip>) = mutex.withLock {
         val uniqueClips = clips.distinctBy { it.id }.sortedBy { it.id }

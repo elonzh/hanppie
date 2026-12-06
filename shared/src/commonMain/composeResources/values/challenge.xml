@@ -30,10 +30,10 @@
     <string name="challenge_input_lost">Control input was interrupted. Start again when ready.</string>
     <string name="challenge_vision_failed">Recognition was interrupted. Check the live video before trying again.</string>
     <string name="challenge_cancelled">Challenge ended</string>
-    <string name="challenge_cleanup_unknown">Cleanup is unconfirmed. Retry stopping before starting another round.</string>
+    <string name="challenge_cleanup_unknown">Could not end challenge</string>
     <string name="challenge_calibration_failed">Could not read the robot sights. Check the connection and try again.</string>
     <string name="challenge_rules_rejected">The robot rejected the challenge rules.</string>
-    <string name="challenge_rules_timed_out">Challenge rules were not confirmed. Check the connection before retrying.</string>
+    <string name="challenge_rules_timed_out">Challenge setup timed out. Try again.</string>
     <string name="challenge_score">%1$s points</string>
     <string name="challenge_checkpoint">Target %1$s · %2$s</string>
     <string name="challenge_name">Player name</string>

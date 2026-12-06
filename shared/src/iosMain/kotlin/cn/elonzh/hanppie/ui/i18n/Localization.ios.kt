@@ -41,10 +41,11 @@ internal actual fun localizedResource(resource: StringResource, languageTag: Str
 }
 
 internal actual fun formatLocalDateTime(epochMillis: Long, style: DateTimeStyle): String = NSDateFormatter().apply {
-    locale = NSLocale(Localization.languageTag)
+    locale = NSLocale(if (style == DateTimeStyle.FILE_STAMP) "en_US_POSIX" else Localization.languageTag)
     dateFormat = when (style) {
         DateTimeStyle.SHORT -> "yyyy-MM-dd HH:mm"
         DateTimeStyle.LOG_TIME -> "HH:mm:ss"
+        DateTimeStyle.FILE_STAMP -> "yyyyMMdd_HHmmss"
         else -> "yyyy-MM-dd HH:mm:ss"
     }
 }.stringFromDate(NSDate.dateWithTimeIntervalSince1970(epochMillis / 1000.0))

@@ -61,7 +61,7 @@ class CameraCaptureProtocolTest {
 
     @Test fun modeAckAloneNeverTriggersCaptureAndCardChangesAreCheckedAgain(): Unit = runBlocking {
         val sent = mutableListOf<Int>()
-        val missing = CameraCommands({ _, _, id, _ -> sent += id; byteArrayOf(0) }) { 1 }
+        val missing = CameraCommands({ _, _, id, _ -> sent += id; byteArrayOf(0) }, captureStatusTimeoutMillis = 250) { 1 }
         missing.receive(frame(mode = 1))
         assertEquals(RequestProblem.NOT_APPLIED, assertFailsWith<RobotRequestException> { missing.takePhoto() }.problem)
         assertEquals(listOf(0x10), sent)
@@ -76,7 +76,7 @@ class CameraCaptureProtocolTest {
     }
 
     @Test fun recordingAckNeedsANewMatchingPushAndClosingTerminatesTheWait(): Unit = runBlocking {
-        val noPush = CameraCommands({ _, _, _, _ -> byteArrayOf(0) }) { 1 }
+        val noPush = CameraCommands({ _, _, _, _ -> byteArrayOf(0) }, captureStatusTimeoutMillis = 250) { 1 }
         noPush.receive(frame(mode = 1))
         assertEquals(RequestProblem.NOT_APPLIED, assertFailsWith<RobotRequestException> { noPush.setRecording(true) }.problem)
         assertEquals(RequestProblem.NOT_APPLIED, assertFailsWith<RobotRequestException> { noPush.setRecording(false) }.problem)
@@ -85,6 +85,20 @@ class CameraCaptureProtocolTest {
         assertEquals(RequestProblem.DISCONNECTED, (pending.await().exceptionOrNull() as RobotRequestException).problem)
         noPush.receive(frame(mode = 1, recording = true))
         assertNull(noPush.state.value.workMode); assertNull(noPush.state.value.storage)
+    }
+
+    @Test fun recordingSucceedsWhenCommandAckTimesOutButDeviceStatusConfirmsTransition(): Unit = runBlocking {
+        lateinit var camera: CameraCommands
+        camera = CameraCommands({ _, _, id, p ->
+            assertEquals(2, id)
+            camera.receive(frame(mode = 1, recording = p.u8(0) == 1))
+            throw RobotRequestException(RequestProblem.TIMED_OUT)
+        }, captureStatusTimeoutMillis = 500) { 1 }
+        camera.receive(frame(mode = 1, recording = false))
+        camera.setRecording(true)
+        assertTrue(assertNotNull(camera.state.value.storage).recording)
+        camera.setRecording(false)
+        assertFalse(assertNotNull(camera.state.value.storage).recording)
     }
 
     @Test fun storageTasksShareOneLockAndFailuresNeverReplayOrLeakIt(): Unit = runBlocking {

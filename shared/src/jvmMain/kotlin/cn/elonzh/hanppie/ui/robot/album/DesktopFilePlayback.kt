@@ -23,8 +23,11 @@ internal class DesktopFilePlayback(path: String, startAt: Double, playing: Boole
         require(File(path).isFile)
         require(startAt.isFinite() && startAt >= 0)
         try {
-            val input = (if (playing) listOf("-re") else emptyList()) + listOf("-ss", startAt.toString(), "-i", path)
-            val video = launch(input + listOf("-an", "-vf", "scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2,fps=30") +
+            val probeArgs = listOf("-probesize", "131072", "-analyzeduration", "200000") +
+                (if (playing) listOf("-fflags", "nobuffer") else emptyList())
+            val input = (if (playing) listOf("-re") else emptyList()) + probeArgs + listOf("-ss", startAt.toString(), "-i", path)
+            val previewFilter = if (!playing && startAt == 0.0) "thumbnail=n=15," else ""
+            val video = launch(input + listOf("-an", "-vf", "${previewFilter}scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2,fps=30") +
                 (if (playing) emptyList() else listOf("-frames:v", "1")) + listOf("-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"))
             thread(name = "hanppie-file-video", isDaemon = true) {
                 try {

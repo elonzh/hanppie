@@ -66,7 +66,7 @@ class RobotPowerUiTest {
             rule.onNodeWithTag("power-cancel-read").assertDoesNotExist()
             rule.runOnIdle { gate.complete(Unit) }
             rule.waitUntil(3000) { !model.state.value.connected && !model.robotPower.state.value.busy }
-            rule.onNodeWithTag("power-result").performScrollTo().assertIsDisplayed().assertTextContains("设备已应答电源请求", substring = true)
+            rule.onNodeWithTag("power-result").performScrollTo().assertIsDisplayed().assertTextContains("已发送电源指令", substring = true)
             assertTrue(session.closed); assertEquals(1, service.actions)
         } finally { model.close() }
     }

@@ -48,6 +48,7 @@ class MediaProtocolTest {
         assertEquals(2, initial.size)
         assertTrue(initial[0].keyFrame)
         assertTrue(initial[0].configChanged)
+        assertTrue(initial[0].refreshComplete)
         assertContentEquals(sps1, initial[0].sps)
         assertContentEquals(pps1, initial[0].pps)
         assertContentEquals(sps1 + pps1 + idr, initial[0].withParameterSets())
@@ -95,15 +96,18 @@ class MediaProtocolTest {
         // Inter-frames and mid-GDR frames before GDR wave start must be suppressed.
         assertTrue(assembler.accept(pFrame + sps + pps + pFrame + gdrMid).isEmpty())
 
-        // GDR wave start (leading I-slice) opens decoding, followed by mid-GDR and normal P-frames.
+        // GDR wave start (leading I-slice) opens decoding; refreshComplete becomes true only once all slices refresh.
         val initial = assembler.accept(gdrStart + gdrMid + pFrame + aud)
         assertEquals(3, initial.size)
         assertTrue(initial[0].keyFrame)
         assertTrue(initial[0].configChanged)
+        assertFalse(initial[0].refreshComplete)
         assertContentEquals(sps + pps + aud + iSlice0 + pSlice1, initial[0].withParameterSets())
         assertFalse(initial[1].keyFrame)
         assertFalse(initial[1].configChanged)
+        assertTrue(initial[1].refreshComplete)
         assertFalse(initial[2].keyFrame)
+        assertTrue(initial[2].refreshComplete)
 
         // Discontinuity recovery ignores mid-GDR frames and resumes cleanly on the next GDR wave start.
         assembler.reset()
@@ -111,6 +115,7 @@ class MediaProtocolTest {
         assertEquals(1, recovered.size)
         assertTrue(recovered[0].keyFrame)
         assertFalse(recovered[0].configChanged)
+        assertFalse(recovered[0].refreshComplete)
         assertContentEquals(sps + pps + aud + iSlice0 + pSlice1, recovered[0].withParameterSets())
     }
 

@@ -236,10 +236,31 @@ class RobotAlbumControllerTest {
             controller.clear(); controller.loadLocal()
             withTimeout(3_000) { controller.state.first { !it.localLoading } }
             assertEquals(1, controller.state.value.local.size)
+            assertTrue(Regex("^SD_1(?:_[0-9]+)?\\.jpg$").matches(saved.file.name))
             controller.removeLocal(saved)
             withTimeout(3_000) { controller.state.first { it.local.isEmpty() } }
             assertFalse(saved.file.exists()); assertTrue(root.resolve("unrelated.jpg").exists())
             assertEquals(listOf(RobotMediaPart.ORIGINAL), service.downloads.toList())
+        } finally { scope.cancel(); scope.coroutineContext[Job]?.join(); root.deleteRecursively() }
+    }
+
+    @Test fun captureDestinationsUseShortReadableNamesAndDisambiguateCollisions(): Unit = runBlocking {
+        val root = Files.createTempDirectory("hanppie-readable-names").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val controller = RobotAlbumController(scope, { PlatformFile(root) }, { emptyList() })
+            val firstPhoto = controller.captureDestination(MediaContent.JPEG)
+            assertTrue(Regex("^IMG_[0-9]{8}_[0-9]{6}\\.jpg$").matches(firstPhoto.name), firstPhoto.name)
+            java.io.File(firstPhoto.path).writeBytes(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte()))
+            val secondPhoto = controller.captureDestination(MediaContent.JPEG)
+            assertTrue(Regex("^IMG_[0-9]{8}_[0-9]{6}(?:_[0-9]+)?\\.jpg$").matches(secondPhoto.name), secondPhoto.name)
+            assertNotEquals(firstPhoto.name, secondPhoto.name)
+            val video = controller.captureDestination(MediaContent.VIDEO)
+            assertTrue(Regex("^VID_[0-9]{8}_[0-9]{6}\\.mp4$").matches(video.name), video.name)
+            java.io.File(video.path).writeBytes(byteArrayOf(0, 0, 0, 16) + "ftypisom".encodeToByteArray())
+            controller.loadLocal()
+            withTimeout(3_000) { controller.state.first { it.localLoaded && !it.localLoading } }
+            assertEquals(setOf(firstPhoto.name, video.name), controller.state.value.local.map { it.file.name }.toSet())
         } finally { scope.cancel(); scope.coroutineContext[Job]?.join(); root.deleteRecursively() }
     }
 

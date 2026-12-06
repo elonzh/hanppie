@@ -820,4 +820,144 @@ class ConsoleArchitectureRegressionTest {
             model.close()
         }
     }
+
+    @Test
+    fun enterBackgroundHaltsRemoteControlWithoutDisconnectingSession(): Unit = runBlocking {
+        Localization.initialize("en", "en")
+        val openCount = AtomicInteger(0)
+        val pausedResources = AtomicInteger(0)
+        val haltCount = AtomicInteger(0)
+        val baseSession = RobotSessionFixture()
+        val session = object : RobotSession by baseSession {
+            override fun halt() {
+                haltCount.incrementAndGet()
+                baseSession.halt()
+            }
+        }
+        val runtime = object : RobotRuntime {
+            override suspend fun discover(timeoutMillis: Long) = listOf(DiscoveredRobot("192.168.2.1", "AA:BB:CC:DD:EE:FF", "12345678", pairing = false))
+            override suspend fun waitForRouterPairing(appId: String): RouterPairing = error("unused")
+            override suspend fun acknowledgeRouterPairing(pairing: RouterPairing, appId: String) = Unit
+            override fun open(
+                target: RobotTarget,
+                onFrame: (DussFrame) -> Unit,
+                onLog: (String) -> Unit,
+                onLost: (RobotSession, String) -> Unit,
+            ): RobotSession {
+                openCount.incrementAndGet()
+                return session
+            }
+        }
+        val model = testConsoleModel(robotRuntime = runtime)
+        val tempDir = Files.createTempDirectory("hanppie-bg-keepalive-")
+        val storage = WorkbenchStorage(
+            settings = MemorySettingsStore(),
+            scripts = MemoryScriptRepository(),
+            skills = CompletableDeferred(cn.elonzh.hanppie.agent.skills.SkillLibrary(emptyList()) { _, _ -> "" }),
+            agentRuntime = cn.elonzh.hanppie.agent.runtime.openAgentRuntimeStorage(tempDir.resolve("runtime.db"), tempDir.resolve("events")),
+            scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default),
+        )
+        val vm = WorkbenchViewModel(model, storage, "en", pausePlatformResources = { pausedResources.incrementAndGet() })
+        try {
+            model.discover()
+            withTimeout(5_000) { while (!model.state.value.connected || model.state.value.busy) delay(10) }
+            model.enableRemote()
+            withTimeout(5_000) { while (!model.remoteEnabled.value || model.state.value.busy) delay(10) }
+            val revisionBefore = model.currentConnectionRevision
+
+            vm.enterBackground()
+            assertEquals(1, pausedResources.get())
+            assertFalse(model.isForeground)
+            assertFalse(model.windowActive.value)
+            assertFalse(model.remoteEnabled.value)
+            assertTrue(haltCount.get() > 0)
+            assertTrue(model.state.value.connected, "Backgrounding must keep the active UDP session alive")
+            assertFalse(baseSession.closed)
+
+            vm.enterForeground()
+            delay(150)
+            assertTrue(model.isForeground)
+            assertTrue(model.state.value.connected)
+            assertEquals(revisionBefore, model.currentConnectionRevision)
+            assertEquals(1, openCount.get(), "Returning to foreground while still connected must not reconnect")
+
+            // Explicit user disconnect shortly after returning must never be overridden by thaw recovery.
+            model.disconnect()
+            withTimeout(5_000) { while (model.state.value.connected || model.state.value.busy) delay(10) }
+            delay(250)
+            assertFalse(model.state.value.connected)
+            assertEquals(1, openCount.get())
+        } finally {
+            vm.shutdown()
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun enterForegroundRecoversLinkLossDuringOrImmediatelyAfterBackground(): Unit = runBlocking {
+        Localization.initialize("en", "en")
+        val openCount = AtomicInteger(0)
+        var currentSession: RobotSessionFixture? = null
+        var currentOnLost: ((RobotSession, String) -> Unit)? = null
+        val runtime = object : RobotRuntime {
+            override suspend fun discover(timeoutMillis: Long) = listOf(DiscoveredRobot("192.168.2.1", "AA:BB:CC:DD:EE:FF", "12345678", pairing = false))
+            override suspend fun waitForRouterPairing(appId: String): RouterPairing = error("unused")
+            override suspend fun acknowledgeRouterPairing(pairing: RouterPairing, appId: String) = Unit
+            override fun open(
+                target: RobotTarget,
+                onFrame: (DussFrame) -> Unit,
+                onLog: (String) -> Unit,
+                onLost: (RobotSession, String) -> Unit,
+            ): RobotSession {
+                openCount.incrementAndGet()
+                return RobotSessionFixture().also {
+                    currentSession = it
+                    currentOnLost = onLost
+                }
+            }
+        }
+        val model = testConsoleModel(robotRuntime = runtime)
+        val tempDir = Files.createTempDirectory("hanppie-bg-recover-")
+        val storage = WorkbenchStorage(
+            settings = MemorySettingsStore(),
+            scripts = MemoryScriptRepository(),
+            skills = CompletableDeferred(cn.elonzh.hanppie.agent.skills.SkillLibrary(emptyList()) { _, _ -> "" }),
+            agentRuntime = cn.elonzh.hanppie.agent.runtime.openAgentRuntimeStorage(tempDir.resolve("runtime.db"), tempDir.resolve("events")),
+            scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default),
+        )
+        val vm = WorkbenchViewModel(model, storage, "en")
+        try {
+            model.discover()
+            withTimeout(5_000) { while (!model.state.value.connected || model.state.value.busy) delay(10) }
+            assertEquals(1, openCount.get())
+
+            // 1. Link times out while in background -> recovers once on foreground return.
+            vm.enterBackground()
+            currentOnLost!!.invoke(currentSession!!, "连接超时，已断开")
+            withTimeout(5_000) { while (model.state.value.connected) delay(10) }
+            vm.enterForeground()
+            withTimeout(5_000) { while (!model.state.value.connected || model.state.value.busy) delay(10) }
+            assertEquals(2, openCount.get())
+
+            // 2. Link timeout arrives milliseconds after foreground thaw -> recovers once without stranding UI.
+            vm.enterBackground()
+            vm.enterForeground()
+            delay(50)
+            currentOnLost.invoke(currentSession, "连接超时，已断开")
+            withTimeout(5_000) { while (openCount.get() < 3 || !model.state.value.connected || model.state.value.busy) delay(10) }
+            assertEquals(3, openCount.get())
+
+            // 3. Explicit disconnect before backgrounding never auto-reconnects on foreground return.
+            model.disconnect()
+            withTimeout(5_000) { while (model.state.value.connected || model.state.value.busy) delay(10) }
+            vm.enterBackground()
+            vm.enterForeground()
+            delay(200)
+            assertFalse(model.state.value.connected)
+            assertEquals(3, openCount.get())
+        } finally {
+            vm.shutdown()
+            tempDir.toFile().deleteRecursively()
+        }
+    }
 }

@@ -472,6 +472,91 @@ class RobotAlbumLocalMediaTest {
                 assertPhoto(colors[1])
             } finally { model.close(); root.deleteRecursively(); Localization.initialize("zh", null) }
         }
+
+    @Test fun localBatchSelectionDeletesSelectedMediaAndPhoneEmptyStateIsClean() =
+        runDesktopComposeUiTest(width = 390, height = 844) {
+            Localization.initialize("zh", null)
+            val root = Files.createTempDirectory("hanppie-album-batch-phone-").toFile()
+            val photo = AlbumFixture().photo
+            val f1 = File(root, "IMG_20261206_120001.jpg").apply { writeBytes(photo) }
+            val f2 = File(root, "IMG_20261206_120002.jpg").apply { writeBytes(photo) }
+            val f3 = File(root, "IMG_20261206_120003.jpg").apply { writeBytes(photo) }
+            val model = testConsoleModel(albumDirectory = { PlatformFile(root) })
+            var listAttempts = 0
+            val service = object : cn.elonzh.hanppie.robot.media.album.RobotAlbumService {
+                override val busy = kotlinx.coroutines.flow.MutableStateFlow(false)
+                override suspend fun list(): List<cn.elonzh.hanppie.robot.media.album.RobotMediaEntry> {
+                    listAttempts++
+                    if (listAttempts == 1) error("storage status not ready yet")
+                    return listOf(cn.elonzh.hanppie.robot.media.album.RobotMediaEntry(1, photo.size.toLong(), 0))
+                }
+                override suspend fun download(
+                    entry: cn.elonzh.hanppie.robot.media.album.RobotMediaEntry,
+                    part: cn.elonzh.hanppie.robot.media.album.RobotMediaPart,
+                    destination: kotlinx.io.Sink,
+                    onProgress: (Long, Long) -> Unit,
+                ) = Unit
+            }
+            model.robotAlbum.attach(service)
+            try {
+                setContent {
+                    TestWorkbenchTheme {
+                        RobotAlbumPage(model, Modifier.fillMaxSize().padding(16.dp), onBack = {})
+                    }
+                }
+                waitUntil(timeoutMillis = 3_000) { model.robotAlbum.state.value.local.size == 3 && listAttempts == 1 }
+                // Enter multi-select via long-press on a row, select a second item, verify batch bar & delete.
+                onNodeWithTag("album-batch-toggle").assertDoesNotExist()
+                onNodeWithTag("album-local-${f1.hashCode()}").performTouchInput { longClick() }
+                onNodeWithTag("album-batch-bar").assertIsDisplayed()
+                onNodeWithTag("album-batch-delete").assertIsEnabled()
+                onNodeWithTag("album-local-${f2.hashCode()}").performClick()
+                onNodeWithTag("album-batch-delete").assertIsEnabled()
+                snapshot("album-batch-phone", onNodeWithTag("robot-album-page"))
+                onNodeWithTag("album-batch-delete").performClick()
+                onNodeWithTag("album-batch-remove-confirm").performClick()
+                waitUntil(timeoutMillis = 3_000) { model.robotAlbum.state.value.local.size == 1 }
+                assertFalse(f1.exists())
+                assertFalse(f2.exists())
+                assertTrue(f3.exists())
+                onNodeWithTag("album-batch-bar").assertDoesNotExist()
+
+                // Switch to SD card tab where initial pre-0xE4 list failed; once storage becomes ready it auto-refreshes.
+                onNodeWithText(tr(Res.string.album_onboard), useUnmergedTree = true).performClick()
+                waitUntil(timeoutMillis = 3_000) { model.robotAlbum.state.value.entries.size == 1 }
+                assertTrue(listAttempts >= 2, "Switching to SD tab or storage readiness must auto-refresh after an initial failure")
+            } finally { model.close(); root.deleteRecursively(); Localization.initialize("zh", null) }
+        }
+
+    @Test fun sdCardErrorStateOnPhoneIsCompactAndHarmonious() =
+        runDesktopComposeUiTest(width = 390, height = 844) {
+            Localization.initialize("zh", null)
+            val root = Files.createTempDirectory("hanppie-album-error-phone-").toFile()
+            val model = testConsoleModel(albumDirectory = { PlatformFile(root) })
+            model.mediaSettings.value = model.mediaSettings.value.copy(captureStorage = CaptureStorage.ROBOT_SD)
+            val failingService = object : cn.elonzh.hanppie.robot.media.album.RobotAlbumService {
+                override val busy = kotlinx.coroutines.flow.MutableStateFlow(false)
+                override suspend fun list(): List<cn.elonzh.hanppie.robot.media.album.RobotMediaEntry> = error("sd busy")
+                override suspend fun download(
+                    entry: cn.elonzh.hanppie.robot.media.album.RobotMediaEntry,
+                    part: cn.elonzh.hanppie.robot.media.album.RobotMediaPart,
+                    destination: kotlinx.io.Sink,
+                    onProgress: (Long, Long) -> Unit,
+                ) = Unit
+            }
+            model.robotAlbum.attach(failingService)
+            try {
+                setContent {
+                    TestWorkbenchTheme {
+                        RobotAlbumPage(model, Modifier.fillMaxSize().padding(16.dp), onBack = {})
+                    }
+                }
+                waitUntil(timeoutMillis = 3_000) { onAllNodesWithTag("album-remote-retry").fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithText("无法读取 SD 卡媒体").assertIsDisplayed()
+                onNodeWithTag("album-remote-retry").assertIsDisplayed().assertIsEnabled()
+                snapshot("album-sd-error-phone", onNodeWithTag("robot-album-page"))
+            } finally { model.close(); root.deleteRecursively(); Localization.initialize("zh", null) }
+        }
 }
 
 private fun snapshot(name: String, node: SemanticsNodeInteraction) {

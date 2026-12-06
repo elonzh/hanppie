@@ -2,7 +2,9 @@ package cn.elonzh.hanppie.ui.robot.remote
 
 import cn.elonzh.hanppie.ui.media.desktopFfmpegExecutable
 import cn.elonzh.hanppie.resources.*
+import cn.elonzh.hanppie.robot.media.H264FrameAssembler
 import cn.elonzh.hanppie.robot.media.VideoResolution
+import cn.elonzh.hanppie.robot.media.countAnnexBSlices
 import cn.elonzh.hanppie.ui.i18n.tr
 import java.io.EOFException
 import java.nio.file.Files
@@ -33,10 +35,11 @@ internal class DesktopMedia(
     private val audioQueue = ArrayBlockingQueue<ByteArray>(64)
     private val processes = java.util.concurrent.CopyOnWriteArrayList<Process>()
     private val health = DecodedFrameHealth()
+    private val videoDiscontinuity = AtomicBoolean(false)
     @Volatile private var line: SourceDataLine? = null
     val running: Boolean get() = active.get() && processes.all { it.isAlive }
     fun video(bytes: ByteArray) { if (active.get() && !videoQueue.offer(bytes)) fail(tr(Res.string.video_queue_overflow_restart_video)) }
-    fun noteDiscontinuity() { health.markDiscontinuity() }
+    fun noteDiscontinuity() { videoDiscontinuity.set(true); health.markDiscontinuity() }
     fun audio(bytes: ByteArray) { if (active.get() && !audioQueue.offer(bytes)) fail(tr(Res.string.audio_queue_overflow_restart_listening)) }
 
     init {
@@ -52,7 +55,7 @@ internal class DesktopMedia(
                         if (!frameHealth.offer(it)) fail("Video frame metadata overflow")
                     }
                 })
-                writer(video, videoQueue)
+                videoWriter(video, videoQueue)
                 threads += thread(name = "hanppie-video-output", isDaemon = true) {
                     try {
                         var count = 0
@@ -108,6 +111,26 @@ internal class DesktopMedia(
         }
         return process
     }
+    private fun videoWriter(process: Process, queue: ArrayBlockingQueue<ByteArray>) {
+        threads += thread(name = "hanppie-codec-input", isDaemon = true) {
+            val assembler = H264FrameAssembler()
+            try {
+                while (active.get()) {
+                    if (videoDiscontinuity.getAndSet(false)) assembler.reset()
+                    val bytes = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                    if (videoDiscontinuity.getAndSet(false)) assembler.reset()
+                    for (frame in assembler.accept(bytes)) {
+                        if (frame.keyFrame && !frame.refreshComplete) {
+                            health.noteGdrWaveStart(countAnnexBSlices(frame.bytes).coerceAtLeast(2))
+                        }
+                        val payload = if (frame.configChanged || frame.keyFrame) frame.withParameterSets() else frame.bytes
+                        process.outputStream.write(payload)
+                        process.outputStream.flush()
+                    }
+                }
+            } catch (e: Exception) { if (active.get()) fail(e.message ?: tr(Res.string.media_transport_failed)) }
+        }
+    }
     private fun writer(process: Process, queue: ArrayBlockingQueue<ByteArray>, transform: (ByteArray) -> ByteArray = { it }) {
         threads += thread(name = "hanppie-codec-input", isDaemon = true) {
             try {
@@ -141,8 +164,16 @@ internal fun saveDesktopPhoto(frame: ByteArray, resolution: VideoResolution = Vi
         org.jetbrains.skia.ImageInfo(resolution.width, resolution.height, org.jetbrains.skia.ColorType.BGRA_8888,
             org.jetbrains.skia.ColorAlphaType.OPAQUE), frame, resolution.width * 4)
     val encoded = checkNotNull(image.encodeToData(org.jetbrains.skia.EncodedImageFormat.JPEG, 95))
-    try { Files.write(output, encoded.bytes) }
-    finally { encoded.close(); image.close() }
+    val temporary = output.resolveSibling("${output.fileName}.part")
+    try {
+        output.parent?.let { Files.createDirectories(it) }
+        Files.write(temporary, encoded.bytes)
+        Files.move(temporary, output, StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+        runCatching { Files.deleteIfExists(temporary) }
+        encoded.close()
+        image.close()
+    }
     return output.toString()
 }
 
@@ -266,8 +297,14 @@ private fun desktopMediaPath(folder: String, extension: String): Path {
 internal class DecodedFrameHealth {
     private var referencesDamaged = true
     private var frameError = false
+    private var gdrFramesRemaining = 0
     @Synchronized fun markDiscontinuity() {
         referencesDamaged = true
+        gdrFramesRemaining = 0
+    }
+    @Synchronized fun noteGdrWaveStart(waveFrames: Int) {
+        referencesDamaged = true
+        gdrFramesRemaining = waveFrames.coerceAtLeast(1)
     }
     @Synchronized fun accept(line: String): Boolean? {
         val message = line.lowercase()
@@ -275,10 +312,18 @@ internal class DecodedFrameHealth {
         if (decoderMessage && ("error" in message || "corrupt" in message || "concealing" in message ||
             "invalid" in message || "missing picture" in message || "reference picture missing" in message)) {
             referencesDamaged = true
+            gdrFramesRemaining = 0
             frameError = true
         }
         if ("showinfo" !in line || "iskey:" !in line || " n:" !in line) return null
-        if (("iskey:1" in line || "type:I" in line) && !frameError) referencesDamaged = false
+        if (gdrFramesRemaining > 0) {
+            if (!frameError) {
+                gdrFramesRemaining--
+                if (gdrFramesRemaining == 0) referencesDamaged = false
+            }
+        } else if (("iskey:1" in line || "type:I" in line) && !frameError) {
+            referencesDamaged = false
+        }
         val usable = !referencesDamaged && !frameError
         frameError = false
         return usable

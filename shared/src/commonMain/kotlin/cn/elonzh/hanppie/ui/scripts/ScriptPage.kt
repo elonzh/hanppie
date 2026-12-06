@@ -162,6 +162,9 @@ internal fun ScriptPage(
     var audioRename by remember { mutableStateOf<LabAudioClip?>(null) }
     var audioNameDraft by remember { mutableStateOf("") }
     var audioDelete by remember { mutableStateOf<LabAudioClip?>(null) }
+    var quickRunScriptId by rememberSaveable { mutableStateOf<String?>(null) }
+    var quickRunPreparing by remember { mutableStateOf(false) }
+    var quickRunObservedActive by remember { mutableStateOf(false) }
     var editorGeneration by remember { mutableStateOf(0) }
     val editorField = remember {
         mutableStateOf(TextFieldValue(document.value.source, TextRange(document.value.source.length)))
@@ -169,6 +172,14 @@ internal fun ScriptPage(
 
     val editorHistory = remember(editorGeneration, document.value.path) { CodeHistory(editorField.value) }
 
+    LaunchedEffect(robotState.scriptRunPhase, robotState.busy, robotState.connected, quickRunPreparing) {
+        if (robotState.scriptRunPhase.active || robotState.busy) {
+            quickRunObservedActive = true
+        } else if (!quickRunPreparing && (quickRunObservedActive || !robotState.connected)) {
+            quickRunScriptId = null
+            quickRunObservedActive = false
+        }
+    }
     LaunchedEffect(document.value) {
         if (!editorOpen && document.value != EditorDocument()) editorOpen = true
     }
@@ -536,12 +547,50 @@ internal fun ScriptPage(
         keyboard?.hide()
         consoleExpanded = true
         codeCollapsed = true
+        quickRunScriptId = document.value.scriptId
+        quickRunObservedActive = false
         model.runScript(
             document.value.source,
             document.value.displayName ?: "Hanppie Script",
             audioState.clips,
         )
     }
+    val onQuickRunSaved: (StoredScript) -> Unit = { script ->
+        if (!quickRunPreparing && !libraryState.busy && robotState.canRun(script.source)) {
+            quickRunPreparing = true
+            quickRunScriptId = script.id
+            quickRunObservedActive = false
+            scope.launch {
+                try {
+                    val clips = model.scriptAudio.clipsFor(script.id)
+                    if (model.state.value.canRun(script.source)) {
+                        model.runScript(script.source, script.name, clips)
+                    } else {
+                        quickRunScriptId = null
+                    }
+                } catch (error: Exception) {
+                    quickRunScriptId = null
+                    report(error)
+                } finally {
+                    quickRunPreparing = false
+                }
+            }
+        }
+    }
+    val onQuickRunPreset: (StoredScript) -> Unit = { preset ->
+        if (!quickRunPreparing && robotState.canRun(preset.source)) {
+            quickRunScriptId = preset.id
+            quickRunObservedActive = false
+            model.runScript(preset.source, preset.name, preset.audioClips)
+        }
+    }
+    val activeLibraryScriptId = if (robotState.canStop || quickRunPreparing || (quickRunScriptId != null && robotState.busy)) {
+        quickRunScriptId
+            ?: robotState.scriptTitle?.let { title ->
+                libraryState.scripts.firstOrNull { it.name == title }?.id
+                    ?: libraryState.presets.firstOrNull { it.name == title }?.id
+            }
+    } else null
     val lineCount = remember(document.value.source) {
         document.value.source.count { it == '\n' } + 1
     }
@@ -588,23 +637,38 @@ internal fun ScriptPage(
                     compactBar = compactBar,
                     showConnectionChip = !shortWindow,
                     onProgramPanel = if (hasProgramUi && !programPanelOpen) ({ programPanelOpen = true }) else null,
-                    inlineEditorActions = if (mergeActionsIntoTopBar) {
-                        {
-                            ScriptEditorActionButtons(
-                                document = document.value,
-                                robotState = robotState,
-                                disabled = editorDisabled,
-                                libraryReady = libraryReady,
-                                onSave = onSaveAction,
-                                onAudio = onAudioAction,
-                                onMonitor = onMonitorAction,
-                                onMore = { moreOpen = true },
-                                onCollapseCode = toggleCodeCollapsed.takeIf { topBarMonitoring && !topBarCodeCollapsed },
-                                onRun = onRunAction,
-                                onStop = model::stop,
-                            )
+                    inlineEditorActions = when {
+                        mergeActionsIntoTopBar -> {
+                            {
+                                ScriptEditorActionButtons(
+                                    document = document.value,
+                                    robotState = robotState,
+                                    disabled = editorDisabled,
+                                    libraryReady = libraryReady,
+                                    onSave = onSaveAction,
+                                    onAudio = onAudioAction,
+                                    onMonitor = onMonitorAction,
+                                    onMore = { moreOpen = true },
+                                    onCollapseCode = toggleCodeCollapsed.takeIf { topBarMonitoring && !topBarCodeCollapsed },
+                                    onRun = onRunAction,
+                                    onStop = model::stop,
+                                )
+                            }
                         }
-                    } else null,
+                        !editorOpen && robotState.canStop && activeLibraryScriptId == null -> {
+                            {
+                                WorkbenchIconButton(
+                                    label = tr(Res.string.stop_script),
+                                    glyph = WorkbenchGlyph.STOP,
+                                    onClick = model::stop,
+                                    danger = true,
+                                    tag = "script-library-stop",
+                                )
+                                Spacer(Modifier.width(4.dp))
+                            }
+                        }
+                        else -> null
+                    },
                 )
             }
             libraryState.error?.let { error ->
@@ -664,11 +728,17 @@ internal fun ScriptPage(
                 val library: @Composable (Modifier) -> Unit = { libraryModifier ->
                     ScriptLibraryView(
                         state = libraryState,
+                        robotState = robotState,
+                        runningScriptId = activeLibraryScriptId,
+                        quickRunBusy = quickRunPreparing,
                         compact = compact,
                         onNew = { showEditor(EditorDocument(title = tr(Res.string.new_script))) },
                         onImport = onImport,
                         onOpen = { showEditor(EditorDocument.from(it)) },
                         onManage = { scriptMenu = it },
+                        onQuickRunSaved = onQuickRunSaved,
+                        onQuickRunPreset = onQuickRunPreset,
+                        onStop = model::stop,
                         onPreset = {
                             showEditor(EditorDocument(source = it.source, title = it.name, initialAudio = it.audioClips))
                         },
@@ -784,11 +854,17 @@ internal fun ScriptPage(
 @OptIn(ExperimentalLayoutApi::class)
 private fun ScriptLibraryView(
     state: ScriptLibraryState,
+    robotState: ConsoleState,
+    runningScriptId: String?,
+    quickRunBusy: Boolean,
     compact: Boolean,
     onNew: () -> Unit,
     onImport: () -> Unit,
     onOpen: (StoredScript) -> Unit,
     onManage: (StoredScript) -> Unit,
+    onQuickRunSaved: (StoredScript) -> Unit,
+    onQuickRunPreset: (StoredScript) -> Unit,
+    onStop: () -> Unit,
     onPreset: (StoredScript) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -836,7 +912,17 @@ private fun ScriptLibraryView(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     state.scripts.forEach { script ->
-                        StoredScriptCard(script, compact, state.busy, onOpen, onManage)
+                        StoredScriptCard(
+                            script = script,
+                            compact = compact,
+                            busy = state.busy,
+                            canRun = !state.busy && !quickRunBusy && robotState.canRun(script.source),
+                            running = robotState.canStop && runningScriptId == script.id,
+                            onOpen = onOpen,
+                            onManage = onManage,
+                            onRun = { onQuickRunSaved(script) },
+                            onStop = onStop,
+                        )
                     }
                 }
             }
@@ -849,7 +935,17 @@ private fun ScriptLibraryView(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    state.presets.forEach { preset -> PresetScriptCard(preset, compact, onPreset) }
+                    state.presets.forEach { preset ->
+                        PresetScriptCard(
+                            preset = preset,
+                            compact = compact,
+                            canRun = !quickRunBusy && robotState.canRun(preset.source),
+                            running = robotState.canStop && runningScriptId == preset.id,
+                            onOpen = onPreset,
+                            onRun = { onQuickRunPreset(preset) },
+                            onStop = onStop,
+                        )
+                    }
                 }
             }
         }
@@ -918,41 +1014,107 @@ private fun StoredScriptCard(
     script: StoredScript,
     compact: Boolean,
     busy: Boolean,
+    canRun: Boolean,
+    running: Boolean,
     onOpen: (StoredScript) -> Unit,
     onManage: (StoredScript) -> Unit,
+    onRun: () -> Unit,
+    onStop: () -> Unit,
 ) {
     ProgramCardModifier(compact).let { modifier ->
-        // The card carries no action buttons: tapping the row opens the program, and management
-        // (rename, delete) lives behind a long press or a secondary click, so the list reads as a list.
-        Card(modifier.testTag("script-card-${script.id}")
-            .combinedClickable(
-                enabled = !busy,
-                role = Role.Button,
-                onClick = { onOpen(script) },
-                onLongClickLabel = tr(Res.string.more_actions),
-                onLongClick = { onManage(script) },
-            )
-            .then(Modifier.secondaryClick { onManage(script) })) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(script.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-                Text(formatUpdatedTime(script.createdAtEpochMillis), fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        // Keep the open/manage target and trailing quick-run button as sibling interactive nodes
+        // so accessibility services and pointer input never conflate the two actions.
+        Card(modifier) {
+            Row(
+                Modifier.fillMaxWidth().padding(end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Column(
+                    Modifier.weight(1f)
+                        .testTag("script-card-${script.id}")
+                        .combinedClickable(
+                            enabled = !busy,
+                            role = Role.Button,
+                            onClick = { onOpen(script) },
+                            onLongClickLabel = tr(Res.string.more_actions),
+                            onLongClick = { onManage(script) },
+                        )
+                        .then(Modifier.secondaryClick { onManage(script) })
+                        .padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(script.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(formatUpdatedTime(script.createdAtEpochMillis), fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+                ScriptQuickRunButton(script.id, canRun, running, onRun, onStop)
             }
         }
     }
 }
 
 @Composable
-private fun PresetScriptCard(preset: StoredScript, compact: Boolean, onOpen: (StoredScript) -> Unit) {
-    Card(ProgramCardModifier(compact).testTag("script-preset-${preset.id}")
-        .clickable(role = Role.Button) { onOpen(preset) }) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(preset.name, Modifier.fillMaxWidth(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            preset.summary?.takeIf { it.isNotBlank() }?.let {
-                Text(it, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+private fun PresetScriptCard(
+    preset: StoredScript,
+    compact: Boolean,
+    canRun: Boolean,
+    running: Boolean,
+    onOpen: (StoredScript) -> Unit,
+    onRun: () -> Unit,
+    onStop: () -> Unit,
+) {
+    Card(ProgramCardModifier(compact)) {
+        Row(
+            Modifier.fillMaxWidth().padding(end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Column(
+                Modifier.weight(1f)
+                    .testTag("script-preset-${preset.id}")
+                    .clickable(role = Role.Button) { onOpen(preset) }
+                    .padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(preset.name, Modifier.fillMaxWidth(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                preset.summary?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
+            ScriptQuickRunButton(preset.id, canRun, running, onRun, onStop)
         }
+    }
+}
+
+@Composable
+private fun ScriptQuickRunButton(
+    scriptId: String,
+    canRun: Boolean,
+    running: Boolean,
+    onRun: () -> Unit,
+    onStop: () -> Unit,
+) {
+    if (running) {
+        WorkbenchIconButton(
+            label = tr(Res.string.stop_script),
+            glyph = WorkbenchGlyph.STOP,
+            onClick = onStop,
+            danger = true,
+            tag = "script-quick-stop-$scriptId",
+        )
+    } else {
+        WorkbenchIconButton(
+            label = tr(Res.string.run_script),
+            glyph = WorkbenchGlyph.PLAY,
+            onClick = onRun,
+            enabled = canRun,
+            quiet = true,
+            tag = "script-quick-run-$scriptId",
+        )
     }
 }
 

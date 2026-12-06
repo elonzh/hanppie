@@ -44,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -146,6 +147,7 @@ import cn.elonzh.hanppie.resources.cockpit_tools
 import cn.elonzh.hanppie.resources.cockpit_tools_needs_one_x
 import cn.elonzh.hanppie.resources.cockpit_waiting_video
 import cn.elonzh.hanppie.resources.challenge_not_ready
+import cn.elonzh.hanppie.resources.media_local_recording_badge
 import cn.elonzh.hanppie.resources.media_sd_photo_saved
 import cn.elonzh.hanppie.resources.media_sd_recording_started
 import cn.elonzh.hanppie.resources.media_sd_recording_stopped
@@ -193,8 +195,8 @@ internal fun RemotePage(
     val vision by model.vision.collectAsState()
     val challenge by model.challenge.collectAsState()
     val gunCooling by model.gunCooling.collectAsState()
-    var challengeSoundEnabled by remember { mutableStateOf(true) }
     var challengeChoosing by remember { mutableStateOf(false) }
+    var challengeSoundEnabled by remember { mutableStateOf(true) }
     val display by model.displaySettings.collectAsState()
     val displayDevice by model.robotDisplay.state.collectAsState()
     val zoom by model.cameraZoom.state.collectAsState()
@@ -233,8 +235,14 @@ internal fun RemotePage(
             CameraRequest.Idle, CameraRequest.Loading -> Unit
         }
     }
-    LaunchedEffect(sdNotice, sdAllowForceStop) {
-        if (sdNotice != null && !sdAllowForceStop) {
+    LaunchedEffect(onboardRecording) {
+        if (onboardRecording) {
+            sdAllowForceStop = false
+            if (sdNoticeDanger) sdNotice = null
+        }
+    }
+    LaunchedEffect(sdNotice) {
+        if (sdNotice != null) {
             delay(3_000)
             sdNotice = null
         }
@@ -245,6 +253,7 @@ internal fun RemotePage(
         val currentCamera = model.robotCamera.state.value
         val currentZoomBusy = model.cameraZoom.state.value.busy
         if (currentStorage == CaptureStorage.ROBOT_SD) {
+            mediaControls.notice(null)
             if (currentZoomBusy) {
                 sdNotice = uiText(Res.string.camera_zoom_changing); sdNoticeDanger = false; sdAllowForceStop = false
                 return
@@ -259,6 +268,7 @@ internal fun RemotePage(
                 sdAllowForceStop = false
             }
         } else {
+            sdNotice = null; sdAllowForceStop = false
             mediaControls.takePhoto()
         }
     }
@@ -268,10 +278,12 @@ internal fun RemotePage(
         val currentCamera = model.robotCamera.state.value
         val currentZoomBusy = model.cameraZoom.state.value.busy
         val currentOnboardRecording = currentCamera.storage?.recording == true
-        if (currentOnboardRecording) {
+        if (currentOnboardRecording || sdAllowForceStop) {
+            mediaControls.notice(null)
             sdNotice = null; sdAllowForceStop = false
             model.robotCamera.capture(CaptureAction.STOP_RECORDING)
         } else if (currentStorage == CaptureStorage.ROBOT_SD) {
+            mediaControls.notice(null)
             if (currentZoomBusy) {
                 sdNotice = uiText(Res.string.camera_zoom_changing); sdNoticeDanger = false; sdAllowForceStop = false
                 return
@@ -286,6 +298,7 @@ internal fun RemotePage(
                 sdAllowForceStop = false
             }
         } else {
+            sdNotice = null; sdAllowForceStop = false
             mediaControls.toggleRecording()
         }
     }
@@ -325,6 +338,16 @@ internal fun RemotePage(
     }
     fun releaseTalk() { talkPresses = emptySet(); (onPushToTalkStop ?: model::endPushToTalk)() }
     val mediaState by mediaControls.state.collectAsState()
+    var localRecordingSeconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(mediaState.recording) {
+        localRecordingSeconds = 0
+        if (!mediaState.recording) return@LaunchedEffect
+        val startedAt = TimeSource.Monotonic.markNow()
+        while (true) {
+            delay(250)
+            localRecordingSeconds = startedAt.elapsedNow().inWholeSeconds.toInt()
+        }
+    }
     var left by remember { mutableStateOf(Offset.Zero) }
     var right by remember { mutableStateOf(Offset.Zero) }
     var pageFocused by remember { mutableStateOf(false) }
@@ -676,7 +699,7 @@ internal fun RemotePage(
             toolError = null
             overlay = next
         }
-        LaunchedEffect(mediaState.notice) {
+        LaunchedEffect(mediaState.noticeId, mediaState.notice) {
             if (mediaState.notice != null) { delay(3_000); mediaControls.notice(null) }
         }
         LaunchedEffect(toolError) {
@@ -803,6 +826,8 @@ internal fun RemotePage(
                         enabled = toolbarEnabled && !challenge.ownsRound && !challengeChoosing,
                         storage = captureStorage,
                         camera = cameraState,
+                        localRecordingSeconds = localRecordingSeconds,
+                        forceStopOnboard = sdAllowForceStop,
                         onPhoto = { triggerPhoto() },
                         onRecord = { triggerRecord() },
                         spacing = topControlSpacing,
@@ -1002,26 +1027,24 @@ internal fun RemotePage(
                         fontSize = 12.sp,
                     )
                 }
+            } else if (mediaState.recording) {
+                HudNoticePill(Modifier.testTag("local-recording-badge"), danger = true) {
+                    Text(
+                        tr(Res.string.media_local_recording_badge, localRecordingSeconds),
+                        Modifier.padding(vertical = 4.dp),
+                        color = HanppieDesignTokens.RemoteHudDanger,
+                        fontSize = 12.sp,
+                    )
+                }
             }
             sdNotice?.resolve()?.let { notice ->
                 HudNoticePill(Modifier.testTag("sd-capture-notice"), danger = sdNoticeDanger) {
                     Text(notice, Modifier.padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
                         color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp)
-                    if (sdAllowForceStop) {
-                        CockpitPillButton(tr(Res.string.stop_recording), toolbarEnabled && !cameraState.storageBusy,
-                            "sd-record-force-stop", danger = true) {
-                            sdAllowForceStop = false
-                            model.robotCamera.capture(CaptureAction.STOP_RECORDING)
-                        }
-                        CockpitPillButton(tr(Res.string.close), true, "sd-notice-dismiss") {
-                            sdNotice = null
-                            sdAllowForceStop = false
-                        }
-                    }
                 }
             }
             mediaState.notice?.resolve()?.let { notice ->
-                HudNoticePill(Modifier.testTag("workbench-toast")) {
+                HudNoticePill(Modifier.testTag("workbench-toast"), danger = mediaState.noticeDanger) {
                     Text(notice, Modifier.padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
                         color = HanppieDesignTokens.RemoteHudContent, fontSize = 12.sp)
                 }

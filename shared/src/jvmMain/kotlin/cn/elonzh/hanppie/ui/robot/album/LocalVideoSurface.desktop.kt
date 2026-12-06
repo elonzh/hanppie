@@ -1,13 +1,16 @@
 package cn.elonzh.hanppie.ui.robot.album
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,5 +40,14 @@ internal actual fun LocalVideoSurface(path: String, playing: Boolean, startAt: D
         catch (_: Exception) { error() }
         finally { active = false; frames.close(); player?.close() }
     }
-    Box(modifier.background(Color.Black)) { image?.let { Image(it, null, Modifier.fillMaxSize().testTag("local-media-video-frame"), contentScale = ContentScale.Fit) } }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        image?.let {
+            Image(
+                it,
+                null,
+                Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).testTag("local-media-video-frame"),
+                contentScale = ContentScale.Fit,
+            )
+        }
+    }
 }

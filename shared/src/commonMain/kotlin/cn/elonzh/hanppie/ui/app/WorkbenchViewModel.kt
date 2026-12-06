@@ -56,9 +56,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.buffered
 
 private val workbenchLogger = KotlinLogging.logger {}
@@ -102,11 +104,12 @@ internal class WorkbenchViewModel(
     )
 
     private val closed = AtomicBoolean(false)
-    private var transition: Job? = null
+    private var thawReconnectJob: Job? = null
     private var fileAction: Job? = null
     private val fileActionBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
     private var pendingUpload: PendingRobotUpload? = null
     private var foreground = true
+    private var backgroundReconnectEligible = false
     private var systemLanguage = systemLanguage
     private val persistLanguage: (String) -> Unit = { language ->
         viewModelScope.launch { persistUi("language") { storage.settings.saveLanguage(language) } }
@@ -213,7 +216,6 @@ internal class WorkbenchViewModel(
         // Firmware package selection inspects the archive locally; actual installation is
         // independently guarded by RobotFirmwareController's connection & manifest checks (R2-ARCH-8).
         val file = FileKit.openFilePicker(FileKitType.File("tar")) ?: return@launchFileAction
-        transition?.join()
         model.robotFirmware.selectPackage(file.name, { file.size() }) { file.source().buffered() }
     }
 
@@ -235,7 +237,6 @@ internal class WorkbenchViewModel(
         var handedOff = false
         try {
             withContext(Dispatchers.IO) { file.copyTo(staged) }
-            transition?.join()
             val sameSession = model.state.value.connected && model.currentConnectionRevision == originRevision
             val sameVerifiedRobot = model.state.value.connected &&
                 originVerifiedMac != null && model.currentVerifiedRobotMac == originVerifiedMac
@@ -368,7 +369,12 @@ internal class WorkbenchViewModel(
     }
 
     fun exportRobotMedia(file: LocalRobotMedia) = launchFileAction("export downloaded robot media") {
-        val destination = FileKit.openFileSaver(suggestedName = "SD_${file.sourceIndex}", defaultExtension = file.content.extension)
+        val suggestedName = if (!file.captured && file.file.name.startsWith("sd-")) {
+            "SD_${file.sourceIndex}"
+        } else {
+            file.file.name.substringBeforeLast('.')
+        }
+        val destination = FileKit.openFileSaver(suggestedName = suggestedName, defaultExtension = file.content.extension)
             ?: return@launchFileAction
         file.file.copyTo(destination)
     }
@@ -377,34 +383,55 @@ internal class WorkbenchViewModel(
         model.setWindowActive(active)
     }
 
-    fun pauseConnection() {
+    fun enterBackground() {
         foreground = false
+        thawReconnectJob?.cancel()
+        thawReconnectJob = null
+        if (model.state.value.connected || model.state.value.connecting) {
+            backgroundReconnectEligible = true
+        }
         model.setWindowActive(false)
         model.setForeground(false)
-        val previous = transition
-        transition = viewModelScope.launch {
-            previous?.join()
-            try {
-                withContext(Dispatchers.IO) { model.pauseConnection() }
-            } finally {
-                pausePlatformResources()
-            }
+        pausePlatformResources()
+    }
+
+    fun enterForeground() {
+        foreground = true
+        model.setForeground(true)
+        if (!backgroundReconnectEligible) return
+        backgroundReconnectEligible = false
+        if (tryRecoverBackgroundDrop()) return
+        // If the OS suspended the process while backgrounded, AppSession.receiveLoop() may
+        // report its 5s link timeout milliseconds after ON_START thaws execution.
+        thawReconnectJob?.cancel()
+        thawReconnectJob = viewModelScope.launch {
+            withTimeoutOrNull(1_500) {
+                model.state.first { !it.connected && !it.connecting }
+            } ?: return@launch
+            if (foreground) tryRecoverBackgroundDrop()
         }
     }
 
-    fun resumeConnection() {
-        foreground = true
-        val pending = transition
-        viewModelScope.launch {
-            pending?.join()
-            if (foreground) model.setForeground(true)
-        }
+    private fun tryRecoverBackgroundDrop(): Boolean {
+        val snapshot = model.state.value
+        if (snapshot.connected || snapshot.connecting || snapshot.busy) return false
+        if (snapshot.error == null) return false
+        if (model.chat.state.value.running) return false
+        if (hasManagedRecoveryFlow()) return false
+        model.discover()
+        return true
     }
+
+    private fun hasManagedRecoveryFlow(): Boolean =
+        model.robotWifi.state.value.recovery != null ||
+            model.robotSdr.state.value.recovery != null ||
+            model.robotFirmware.state.value.recovery != null
 
     fun shutdown(onComplete: () -> Unit = {}) {
         if (!closed.compareAndSet(expectedValue = false, newValue = true)) return
+        thawReconnectJob?.cancel()
+        thawReconnectJob = null
         viewModelScope.cancel()
-        transition?.cancel()
         val staged = pendingUpload
         pendingUpload = null
         // Release robot sockets and platform resources immediately without waiting on chat I/O (R2-AGENT-9).

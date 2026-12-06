@@ -67,7 +67,7 @@ class CameraStorageUiTest {
             rule.onNodeWithTag("camera-storage-format").performClick()
             rule.onNodeWithTag("camera-storage-format-confirm").performClick()
             rule.waitUntil(3_000) { camera.formats == 1 }
-            rule.onNodeWithTag("workbench-toast").assertTextEquals("格式化请求已确认")
+            rule.onNodeWithTag("workbench-toast").assertTextEquals("正在格式化存储卡")
             rule.onNodeWithTag("camera-storage-format-result").assertDoesNotExist()
             rule.onNodeWithTag("camera-storage-status").performScrollTo().assertTextEquals("存储卡可用")
             rule.runOnIdle { camera.state.value = camera.state.value.copy(storage = camera.card.copy(stateCode = 5)) }
@@ -113,7 +113,7 @@ class CameraStorageUiTest {
             rule.onNodeWithTag("camera-storage-format-confirm").performClick()
             rule.waitUntil(3_000) { camera.formats == 1 }
             rule.onNodeWithTag("camera-storage-format-result").performScrollTo()
-                .assertTextEquals("未确认格式化请求的结果，请先检查存储卡状态。")
+                .assertTextEquals("格式化响应超时，请刷新存储卡状态")
             rule.runOnIdle { camera.state.value = camera.state.value.copy(storage = camera.card.copy(stateCode = 8)) }
             waitForStatus("存储卡已满")
             rule.onNodeWithTag("camera-storage-status").performScrollTo().assertTextEquals("存储卡已满")

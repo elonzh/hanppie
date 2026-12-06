@@ -44,8 +44,13 @@ internal class CameraZoomController(private val scope: CoroutineScope) {
                 mutableState.update { previous ->
                     if (previous.connection != current.id || binding.load() !== current) previous else {
                         val zoom = value.zoomHundredths
-                        previous.copy(hundredths = zoom,
-                            requiresOneX = if (!previous.busy && zoom != null) zoom != 100 else previous.requiresOneX)
+                        val targetReached = !previous.busy && zoom != null && previous.error != null && previous.targetHundredths == zoom
+                        previous.copy(
+                            hundredths = zoom,
+                            error = if (targetReached) null else previous.error,
+                            targetHundredths = if (targetReached) null else previous.targetHundredths,
+                            requiresOneX = if (!previous.busy && zoom != null) zoom != 100 else previous.requiresOneX,
+                        )
                     }
                 }
             }

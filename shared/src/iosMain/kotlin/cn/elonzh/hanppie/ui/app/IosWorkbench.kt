@@ -75,8 +75,8 @@ private fun IosWorkbench(platform: IosPlatformServices) {
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> holder.setWindowActive(false)
                 Lifecycle.Event.ON_RESUME -> holder.setWindowActive(true)
-                Lifecycle.Event.ON_STOP -> holder.pauseConnection()
-                Lifecycle.Event.ON_START -> holder.resumeConnection()
+                Lifecycle.Event.ON_STOP -> holder.enterBackground()
+                Lifecycle.Event.ON_START -> holder.enterForeground()
                 else -> Unit
             }
         }

@@ -179,10 +179,10 @@ fun AndroidWorkbench(autoConnectOnStart: Boolean = true) {
                     resumed = true
                     holder.setWindowActive(windowInfo.isWindowFocused)
                 }
-                Lifecycle.Event.ON_STOP -> if ((context as? Activity)?.isChangingConfigurations != true) {
-                    holder.pauseConnection()
+                Lifecycle.Event.ON_STOP -> if (context.activity()?.isChangingConfigurations != true) {
+                    holder.enterBackground()
                 }
-                Lifecycle.Event.ON_START -> holder.resumeConnection()
+                Lifecycle.Event.ON_START -> holder.enterForeground()
                 else -> Unit
             }
         }

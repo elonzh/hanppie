@@ -36,6 +36,17 @@ class DesktopMediaTest {
         assertEquals(true, frame(true), "Clean keyframe restores display after discontinuity")
     }
 
+    @Test fun gdrWaveHidesPartialStartupFramesUntilAllSlicesRefresh() {
+        val health = DecodedFrameHealth()
+        fun showinfo(n: Int) = health.accept("[Parsed_showinfo_1] n: $n pts: ${n * 3000} iskey:0 type:P")
+        health.noteGdrWaveStart(5)
+        repeat(4) { index ->
+            assertEquals(false, showinfo(index), "Partial GDR frame $index must stay hidden")
+        }
+        assertEquals(true, showinfo(4), "Fifth frame completes the 5-slice GDR refresh wave")
+        assertEquals(true, showinfo(5), "Subsequent P-frames remain usable once refreshed")
+    }
+
     @Test fun opusPagesHaveValidHeadersLacingAndChecksum() {
         val ogg = OpusOgg()
         val headers = ogg.headers()
