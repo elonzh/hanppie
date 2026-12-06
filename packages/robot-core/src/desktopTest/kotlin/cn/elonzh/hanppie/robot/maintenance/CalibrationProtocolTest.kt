@@ -40,7 +40,7 @@ class CalibrationProtocolTest {
         val p = ByteArray(62).apply { this[1] = 1; this[12] = 3; this[13] = 67; this[14] = 42; this[15] = 2; this[16] = 9 }
         val frame = DussFrame(0, 9, 2, 71, 0, 0x48, 8, p, true)
         val result = assertNotNull(imuCalibrationReport(frame))
-        assertEquals(ImuCalibrationReport(3, 67, 42, 2, 9), result)
+        assertEquals(ImuCalibrationReport(3, 67, 2, 9), result)
         assertEquals(ImuCalibrationStatus.IN_PROGRESS, result.status); assertEquals(67, result.progress)
         assertEquals(ImuCalibrationSide.RIGHT, result.side)
         assertEquals(setOf(ImuCalibrationSide.HORIZONTAL, ImuCalibrationSide.BACK), result.finishedSides)
@@ -51,7 +51,7 @@ class CalibrationProtocolTest {
     }
 
     @Test fun imuWireSidesAreNotThePublicBitMaskAndUnknownsNeverBecomeSuccess() {
-        fun report(state: Int = 0, progress: Int = 0, side: Int = 4, mask: Int = 0) = ImuCalibrationReport(state, progress, 0, side, mask)
+        fun report(state: Int = 0, progress: Int = 0, side: Int = 4, mask: Int = 0) = ImuCalibrationReport(state, progress, side, mask)
         assertEquals(listOf(ImuCalibrationSide.FRONT, ImuCalibrationSide.BACK, ImuCalibrationSide.RIGHT,
             ImuCalibrationSide.LEFT, ImuCalibrationSide.HORIZONTAL), (0..4).map { report(side = it).side })
         assertEquals(ImuCalibrationStatus.FINISHED, report(0x51).status)

@@ -43,7 +43,6 @@ class LabController internal constructor(private val session: LabChannel,
     private var soundStopTaskId = 0x20
     @Volatile private var modeToken = Any()
     private val stopFence = AtomicLong(0L)
-    private var uploadedStopFence = -1L
     private var startRequested = false
     fun invalidateMode() {
         stopGateLock.withLock {
@@ -54,7 +53,6 @@ class LabController internal constructor(private val session: LabChannel,
             program = null
             digest = null
             runId = null
-            uploadedStopFence = -1L
             audioDigests = emptyMap()
         }
     }
@@ -83,7 +81,7 @@ class LabController internal constructor(private val session: LabChannel,
             val digests = clips.associate { it.id to labAudioDigest(it.packets) }
             checkCurrent(token)
             log("Lab 上传开始；guid=$candidateGuid audio=${clips.size}")
-            program = null; digest = null; runId = null; uploadedStopFence = -1L
+            program = null; digest = null; runId = null
             session.setLabRun(null)
             audioDigests = emptyMap()
             if (!entered) {
@@ -126,7 +124,6 @@ class LabController internal constructor(private val session: LabChannel,
             checkCurrent(token)
             val hash = robotMd5(bytes)
             program = candidate; digest = hash; runId = candidateGuid
-            uploadedStopFence = fenceBeforeUpload
             audioDigests = digests
             log("Lab 文件已传输；guid=$candidateGuid bytes=${bytes.size} md5=${hash.hex()}；启动前核对机内资源")
             LabUpload(hash.hex(), candidateGuid, candidateSign, fenceBeforeUpload)

@@ -140,8 +140,8 @@ class AppSession(private val target: RobotTarget,
         }
         override fun beginControl(): ArmControlLease = txLock.withLock { checkArmControl(); armCommands.beginControl() }
         override fun move(lease: ArmControlLease, x: Double, y: Double, claw: Double) = txLock.withLock {
-            try { checkArmControl(); armCommands.move(lease, x, y, claw) }
-            catch (error: Exception) { armCommands.stopControl(); throw error }
+            try { checkArmControl() } catch (error: Exception) { armCommands.stopControl(); throw error }
+            armCommands.move(lease, x, y, claw)
         }
     }
     private val addressingCommands = cn.elonzh.hanppie.robot.maintenance.AddressingCommands(txLock, { healthStore.state.value }, ::request,
@@ -297,19 +297,26 @@ class AppSession(private val target: RobotTarget,
     }
     private val active = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
+    private var connectStarted = false
     private var socket: RobotDatagram? = null
     private val receiverScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private var receiver: Job? = null
     // Channel 2 carries ~1 KB H.264 Annex-B UDP fragments; a single IDR frame bursts dozens of packets.
     private val videoDispatch = Channel<ByteArray>(capacity = VIDEO_DISPATCH_CAPACITY)
     private val videoDiscontinuityMarker = ByteArray(0)
     private val audioDispatch = Channel<ByteArray>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val frameDispatch = Channel<DussFrame>(capacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val outboundDispatch = Channel<ByteArray>(
-        capacity = 512,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-        onUndeliveredElement = { pendingOutbound.addAndFetch(-1) },
+    private class OutboundPacket(
+        val bytes: ByteArray,
+        val motionEpoch: Long? = null,
+        val critical: Boolean = false,
+        val onSent: (() -> Unit)? = null,
+        val onFailed: ((Throwable) -> Unit)? = null,
     )
+    private val outboundLock = RobotLock()
+    private val urgentOutbound = ArrayDeque<OutboundPacket>()
+    private val normalOutbound = ArrayDeque<OutboundPacket>()
+    private var outboundClosed = false
+    private val outboundSignal = Channel<Unit>(Channel.CONFLATED)
     private val outboundStarted = AtomicBoolean(false)
     private val pendingOutbound = AtomicInt(0)
     @Volatile private var mode = Protocol.MODE_NORMAL
@@ -493,8 +500,10 @@ class AppSession(private val target: RobotTarget,
                 try {
                     for (c in remoteSetup + remoteEffects) {
                         currentCoroutineContext().ensureActive()
-                        txLock.withLock { check(!closed.load() && active.load() && controlEpoch == startEpoch) { "遥控进入已被停止或关闭" } }
-                        if (c.control) sendNeutral() else send(c.receiver, c.attr, c.set, c.id, c.payload.hexBytes(), flags = c.flags.hexBytes())
+                        txLock.withLock {
+                            check(!closed.load() && active.load() && controlEpoch == startEpoch) { "遥控进入已被停止或关闭" }
+                            if (c.control) sendNeutral() else send(c.receiver, c.attr, c.set, c.id, c.payload.hexBytes(), flags = c.flags.hexBytes())
+                        }
                         delay(10)
                     }
                     txLock.withLock {
@@ -565,6 +574,7 @@ class AppSession(private val target: RobotTarget,
         require(repetitions in 1..10)
         txLock.withLock {
             controlEpoch++
+            purgeStaleMotionOutbound(controlEpoch)
             remote = false
             cameraViewRevision++
             runCatching { objectTracking.stop() }
@@ -679,18 +689,29 @@ class AppSession(private val target: RobotTarget,
                     else send(c.receiver, c.attr, c.set, c.id, c.payload.hexBytes(), flags = c.flags.hexBytes())
                     delay(10)
                 }
-                if (connected) txLock.withLock {
-                    if (active.load()) {
-                        send(Protocol.HOST_CHASSIS, Protocol.ATTR_NEED_ACK, Protocol.CMDSET_RM, Protocol.CMD_RM_WORK_MODE_SET, byteArrayOf(0))
-                        remoteWorkModeActive = false
-                    }
-                }
             } finally {
                 withContext(NonCancellable) {
                     txLock.withLock {
                         remote = false
                         clearMotionInput()
                         gunCoolingControl.retire()
+                        if (active.load() && remoteWorkModeActive) {
+                            runCatching { sendNeutral(forceActuatorStop = true) }
+                            runCatching {
+                                sendInternal(
+                                    Protocol.HOST_CHASSIS,
+                                    Protocol.ATTR_NEED_ACK,
+                                    Protocol.CMDSET_RM,
+                                    Protocol.CMD_RM_WORK_MODE_SET,
+                                    byteArrayOf(0),
+                                    urgent = true,
+                                    critical = true,
+                                )
+                                remoteWorkModeActive = false
+                            }
+                        } else {
+                            remoteWorkModeActive = false
+                        }
                     }
                     normalMode()
                 }
@@ -739,16 +760,14 @@ class AppSession(private val target: RobotTarget,
                     val deadline = robotNanoTime() + timeoutMillis * 1_000_000
                     while (robotNanoTime() < deadline) {
                         coroutineContext.ensureActive()
-                                try {
-                            val packet = socket.receive(2048) ?: continue
-                            Protocol.broadcast(packet.bytes)?.let { decoded ->
-                                // The official App routes by the UDP source. The embedded address may still
-                                // contain the previous router lease while the robot changes network mode.
-                                val sourceIp = packet.ip
-                                val robot = decoded.copy(ip = sourceIp)
-                                found["${robot.mac}/${robot.appId}"] = robot
-                            }
-                        } catch (_: RobotReceiveTimeout) { /* bounded passive discovery */ }
+                        val packet = socket.receive(2048) ?: continue
+                        Protocol.broadcast(packet.bytes)?.let { decoded ->
+                            // The official App routes by the UDP source. The embedded address may still
+                            // contain the previous router lease while the robot changes network mode.
+                            val sourceIp = packet.ip
+                            val robot = decoded.copy(ip = sourceIp)
+                            found["${robot.mac}/${robot.appId}"] = robot
+                        }
                     }
                 }
                 found.values.toList()
@@ -772,15 +791,13 @@ class AppSession(private val target: RobotTarget,
                 val deadline = robotNanoTime() + timeoutMillis * 1_000_000
                 while (robotNanoTime() < deadline) {
                     coroutineContext.ensureActive()
-                        try {
-                        val packet = socket.receive(2048) ?: continue
-                        val decoded = Protocol.broadcast(packet.bytes) ?: continue
-                        val sourceIp = packet.ip
-                        val robot = decoded.copy(ip = sourceIp)
-                        if (!robot.pairing) continue
-                        if (!robot.appId.equals(normalizedAppId, ignoreCase = true)) continue
-                        return@withContext RouterPairing(robot, packet.port)
-                    } catch (_: RobotReceiveTimeout) { /* keep the bounded pairing window open */ }
+                    val packet = socket.receive(2048) ?: continue
+                    val decoded = Protocol.broadcast(packet.bytes) ?: continue
+                    val sourceIp = packet.ip
+                    val robot = decoded.copy(ip = sourceIp)
+                    if (!robot.pairing) continue
+                    if (!robot.appId.equals(normalizedAppId, ignoreCase = true)) continue
+                    return@withContext RouterPairing(robot, packet.port)
                 }
             }
             error("扫码配网超时，请重试")
@@ -808,7 +825,8 @@ class AppSession(private val target: RobotTarget,
     suspend fun connect() = withContext(Dispatchers.IO) {
         txLock.withLock {
             check(!closed.load()) { "会话已关闭，请创建新会话" }
-            check(socket == null) { "会话已经打开" }
+            check(!connectStarted && socket == null) { "会话已经打开" }
+            connectStarted = true
         }
         product = RobotProduct()
         var openedUdp: RobotDatagram? = null
@@ -830,17 +848,15 @@ class AppSession(private val target: RobotTarget,
                 coroutineContext.ensureActive()
                 check(!closed.load()) { "会话已关闭" }
                 sendPacket(envelope.preconnect())
-                try {
-                    val packet = udp.receive() ?: throw RobotReceiveTimeout()
-                    val data = packet.bytes
-                    if (packet.ip != destination || packet.port != target.remotePort || !isValidOuterPacket(data, preconnect = true)) continue
-                    val incomingSession = data.u16(2)
-                    if (incomingSession == 0) continue
-                    if (incomingSession == envelope.session) {
-                        txLock.withLock { envelope.observe(data) }
-                        acknowledged = true
-                    } else envelope.session = ((incomingSession + 1) and 65535).coerceAtLeast(1)
-                } catch (_: RobotReceiveTimeout) { /* retry preconnect only */ }
+                val packet = udp.receive() ?: continue
+                val data = packet.bytes
+                if (packet.ip != destination || packet.port != target.remotePort || !isValidOuterPacket(data, preconnect = true)) continue
+                val incomingSession = data.u16(2)
+                if (incomingSession == 0) continue
+                if (incomingSession == envelope.session) {
+                    txLock.withLock { envelope.observe(data) }
+                    acknowledged = true
+                } else envelope.session = ((incomingSession + 1) and 65535).coerceAtLeast(1)
             }
             check(acknowledged) { "机器人未响应，请检查连接或重试" }
             udp.soTimeout = 5
@@ -851,7 +867,7 @@ class AppSession(private val target: RobotTarget,
                 lastReceivedNanos = robotNanoTime()
                 active.store(true)
             }
-            receiver = receiverScope.launch { receiveLoop() }
+            receiverScope.launch { receiveLoop() }
             for (command in connectionSetup) {
                 coroutineContext.ensureActive()
                 check(connected && !closed.load()) { "连接中断，请重试" }
@@ -892,14 +908,12 @@ class AppSession(private val target: RobotTarget,
                         nextSend = robotNanoTime() + 250_000_000
                     }
                 }
-                try {
-                    val packet = udp.receive() ?: continue
-                    if (packet.ip != destination) continue
-                    val robot = Protocol.broadcast(packet.bytes) ?: continue
-                    if (robot.appId.equals(target.appId, true)) return
-                    // A robot switching from the official App can still advertise its previous AppID.
-                    // Keep claiming our stable identity, then let the App-session handshake decide reachability.
-                } catch (_: RobotReceiveTimeout) { /* established robots may stop broadcasting */ }
+                val packet = udp.receive() ?: continue
+                if (packet.ip != destination) continue
+                val robot = Protocol.broadcast(packet.bytes) ?: continue
+                if (robot.appId.equals(target.appId, true)) return
+                // A robot switching from the official App can still advertise its previous AppID.
+                // Keep claiming our stable identity, then let the App-session handshake decide reachability.
             }
             if (!claimSent) {
                 throw RobotRouteException(
@@ -912,31 +926,57 @@ class AppSession(private val target: RobotTarget,
     }
 
     override fun send(receiver: Int, attr: Int, set: Int, id: Int, payload: ByteArray,
-             sender: Int, flags: ByteArray): Int = txLock.withLock {
+             sender: Int, flags: ByteArray): Int =
+        sendInternal(receiver, attr, set, id, payload, sender, flags)
+
+    private fun sendInternal(
+        receiver: Int,
+        attr: Int,
+        set: Int,
+        id: Int,
+        payload: ByteArray = byteArrayOf(),
+        sender: Int = Protocol.HOST_MOBILE,
+        flags: ByteArray = byteArrayOf(attr.toByte(), 0),
+        motionEpoch: Long? = null,
+        urgent: Boolean = false,
+        critical: Boolean = false,
+        onSent: (() -> Unit)? = null,
+        onFailed: ((Throwable) -> Unit)? = null,
+    ): Int = txLock.withLock {
         check(active.load()) { "机器人未连接" }
         val seq = sequence
         sequence = (sequence + 1) and 65535
-        sendPacket(envelope.direct(Protocol.duss(sender, receiver, attr, set, id, payload, seq), flags))
+        sendPacket(
+            envelope.direct(Protocol.duss(sender, receiver, attr, set, id, payload, seq), flags),
+            motionEpoch = motionEpoch,
+            urgent = urgent,
+            critical = critical,
+            onSent = onSent,
+            onFailed = onFailed,
+        )
         seq
     }
 
     private suspend fun request(receiver: Int, set: Int, id: Int, payload: ByteArray): ByteArray =
-        requestChecked(receiver, set, id, payload) {}
+        checkReply(requestRaw(receiver, set, id, payload, beforeSend = {}))
 
-    private suspend fun requestAfterSend(receiver: Int, set: Int, id: Int, payload: ByteArray, afterSend: () -> Unit): ByteArray {
-        val reply = requestRaw(receiver, set, id, payload, beforeSend = {}, afterSend = afterSend)
-        if (reply.isEmpty()) throw RobotRequestException(RequestProblem.INVALID_RESPONSE)
-        if (reply.u8(0) != 0) throw RobotRequestException(RequestProblem.REJECTED, reply.u8(0))
-        return reply
-    }
+    private suspend fun requestAfterSend(receiver: Int, set: Int, id: Int, payload: ByteArray, afterSend: () -> Unit): ByteArray =
+        checkReply(requestRaw(receiver, set, id, payload, beforeSend = {}, afterSend = afterSend))
 
     override suspend fun requestLab(id: Int, payload: ByteArray): ByteArray {
         require(id == Protocol.CMD_RM_SCRIPT_CTRL || id == Protocol.CMD_RM_SCRIPT_DOWNLOAD_FINSH)
         return requestRaw(Protocol.HOST_SCRATCH_SYS, Protocol.CMDSET_RM, id, payload, beforeSend = {})
     }
 
-    private suspend fun requestChecked(receiver: Int, set: Int, id: Int, payload: ByteArray, beforeSend: () -> Unit): ByteArray {
-        val reply = requestRaw(receiver, set, id, payload, beforeSend = beforeSend)
+    private suspend fun requestChecked(
+        receiver: Int,
+        set: Int,
+        id: Int,
+        payload: ByteArray,
+        beforeSend: () -> Unit,
+    ): ByteArray = checkReply(requestRaw(receiver, set, id, payload, beforeSend = beforeSend))
+
+    private fun checkReply(reply: ByteArray): ByteArray {
         if (reply.isEmpty()) throw RobotRequestException(RequestProblem.INVALID_RESPONSE)
         if (reply.u8(0) != 0) throw RobotRequestException(RequestProblem.REJECTED, reply.u8(0))
         return reply
@@ -950,20 +990,41 @@ class AppSession(private val target: RobotTarget,
         beforeSend: () -> Unit,
         afterSend: () -> Unit = {},
     ): ByteArray {
+        currentCoroutineContext().ensureActive()
         val pending = PendingRequest(receiver, set, id)
-        val seq = txLock.withLock {
-            if (!connected) throw RobotRequestException(RequestProblem.DISCONNECTED)
-            beforeSend()
-            val next = send(receiver, Protocol.ATTR_NEED_ACK, set, id, payload)
-            check(pendingRequests.put(next, pending) == null)
-            afterSend()
-            next
-        }
+        var seq = -1
         try {
+            txLock.withLock {
+                if (!connected) throw RobotRequestException(RequestProblem.DISCONNECTED)
+                beforeSend()
+                val next = sequence
+                sequence = (sequence + 1) and 65535
+                check(pendingRequests.put(next, pending) == null)
+                seq = next
+                sendPacket(
+                    envelope.direct(
+                        Protocol.duss(Protocol.HOST_MOBILE, receiver, Protocol.ATTR_NEED_ACK, set, id, payload, next),
+                        byteArrayOf(Protocol.ATTR_NEED_ACK.toByte(), 0),
+                    ),
+                    critical = true,
+                    onSent = {
+                        try {
+                            afterSend()
+                        } catch (error: Throwable) {
+                            pending.reply.completeExceptionally(error)
+                        }
+                    },
+                    onFailed = {
+                        pending.reply.completeExceptionally(RobotRequestException(RequestProblem.DISCONNECTED))
+                    },
+                )
+            }
             return withTimeoutOrNull(1_500) { pending.reply.await() }
                 ?: throw RobotRequestException(RequestProblem.TIMED_OUT)
         } finally {
-            txLock.withLock { if (pendingRequests[seq] === pending) pendingRequests.remove(seq) }
+            if (seq >= 0) {
+                txLock.withLock { if (pendingRequests[seq] === pending) pendingRequests.remove(seq) }
+            }
         }
     }
 
@@ -1004,14 +1065,14 @@ class AppSession(private val target: RobotTarget,
 
     private fun sendNeutral(forceActuatorStop: Boolean = false) = txLock.withLock {
         if (forceActuatorStop) {
-            // Emergency / forced stop bypasses routine subsystem ticks so no non-actuator failure can
-            // skip any of the three independent stop packets (R5-CORE P1-7).
+            // Emergency / forced stop preempts queued normal traffic and bypasses routine ticks
+            // so no non-actuator failure can skip any of the three independent stop packets.
             val seq = sequence
             sequence = (sequence + 1) and 65535
             val controlPacket = envelope.control(Protocol.duss(Protocol.HOST_MOBILE, Protocol.HOST_HDVT_UAV, Protocol.ATTR_NO_ACK, Protocol.CMDSET_SPECIAL, Protocol.CMD_SPECIAL_RM_CONTROL, Protocol.neutral, seq))
-            runCatching { sendPacket(controlPacket) }
-            runCatching { send(Protocol.HOST_CHASSIS, Protocol.ATTR_NEED_ACK, Protocol.CMDSET_RM, Protocol.CMD_RM_WHEEL_SPEED_SET, ByteArray(8)) }
-            runCatching { send(Protocol.HOST_GIMBAL, Protocol.ATTR_NO_ACK, Protocol.CMDSET_GIMBAL, Protocol.CMD_GIMBAL_EXT_CTRL_ACCEL, RemoteControl.gimbalVelocity(0.0, 0.0)) }
+            runCatching { sendPacket(controlPacket, urgent = true, critical = true) }
+            runCatching { sendInternal(Protocol.HOST_CHASSIS, Protocol.ATTR_NEED_ACK, Protocol.CMDSET_RM, Protocol.CMD_RM_WHEEL_SPEED_SET, ByteArray(8), urgent = true, critical = true) }
+            runCatching { sendInternal(Protocol.HOST_GIMBAL, Protocol.ATTR_NO_ACK, Protocol.CMDSET_GIMBAL, Protocol.CMD_GIMBAL_EXT_CTRL_ACCEL, RemoteControl.gimbalVelocity(0.0, 0.0), urgent = true, critical = true) }
             return@withLock
         }
         if (gunCoolingAllowed()) gunCoolingControl.tick() else gunCoolingControl.retire()
@@ -1043,17 +1104,11 @@ class AppSession(private val target: RobotTarget,
         if (challenge.value.blocksControl) clearChallengeMotion()
         val linkFresh = robotNanoTime() - lastReceivedNanos < 500_000_000
         if (!linkFresh) triggerDeadline = 0
-        val payload = if (!forceActuatorStop && remote && linkFresh && !challenge.value.blocksControl && robotNanoTime() < triggerDeadline)
+        val payload = if (remote && linkFresh && !challenge.value.blocksControl && robotNanoTime() < triggerDeadline)
             "0000042000010840000230".hexBytes()
             else Protocol.neutral
+        val epoch = controlEpoch
         val controlPacket = envelope.control(Protocol.duss(Protocol.HOST_MOBILE, Protocol.HOST_HDVT_UAV, Protocol.ATTR_NO_ACK, Protocol.CMDSET_SPECIAL, Protocol.CMD_SPECIAL_RM_CONTROL, payload, seq))
-        if (forceActuatorStop) {
-            // Isolate every actuator stop transmission so one send failure never skips remaining stops (R3-CORE P1-7).
-            runCatching { sendPacket(controlPacket) }
-            runCatching { send(Protocol.HOST_CHASSIS, Protocol.ATTR_NEED_ACK, Protocol.CMDSET_RM, Protocol.CMD_RM_WHEEL_SPEED_SET, ByteArray(8)) }
-            runCatching { send(Protocol.HOST_GIMBAL, Protocol.ATTR_NO_ACK, Protocol.CMDSET_GIMBAL, Protocol.CMD_GIMBAL_EXT_CTRL_ACCEL, RemoteControl.gimbalVelocity(0.0, 0.0)) }
-            return@withLock
-        }
         sendPacket(controlPacket)
         if (remote && !tracking.value.blocksManualControl) {
             val manualFresh = fresh && linkFresh && !vision.value.blocksManualControl && !challenge.value.blocksControl
@@ -1073,32 +1128,104 @@ class AppSession(private val target: RobotTarget,
             // S1 ChassisCtrl.stop uses wheel RPM zero, not body velocity zero.
             // Ignore the sign bit of each float so -0.0 also enters the stop path.
             if (velocity.indices.all { index -> velocity[index] == 0.toByte() || (index % 4 == 3 && velocity[index] == 0x80.toByte()) })
-                send(Protocol.HOST_CHASSIS, Protocol.ATTR_NEED_ACK, Protocol.CMDSET_RM, Protocol.CMD_RM_WHEEL_SPEED_SET, ByteArray(8))
-            else send(Protocol.HOST_CHASSIS, Protocol.ATTR_NO_ACK, Protocol.CMDSET_RM, Protocol.CMD_RM_SPEED_SET, velocity)
+                sendInternal(Protocol.HOST_CHASSIS, Protocol.ATTR_NEED_ACK, Protocol.CMDSET_RM, Protocol.CMD_RM_WHEEL_SPEED_SET, ByteArray(8))
+            else sendInternal(Protocol.HOST_CHASSIS, Protocol.ATTR_NO_ACK, Protocol.CMDSET_RM, Protocol.CMD_RM_SPEED_SET, velocity, motionEpoch = epoch)
             if (!vision.value.ownsGimbal)
-                send(Protocol.HOST_GIMBAL, Protocol.ATTR_NO_ACK, Protocol.CMDSET_GIMBAL, Protocol.CMD_GIMBAL_EXT_CTRL_ACCEL, gimbal)
+                sendInternal(Protocol.HOST_GIMBAL, Protocol.ATTR_NO_ACK, Protocol.CMDSET_GIMBAL, Protocol.CMD_GIMBAL_EXT_CTRL_ACCEL, gimbal, motionEpoch = epoch)
         }
     }
 
-    private fun sendPacket(data: ByteArray) {
+    private fun purgeStaleMotionOutbound(validEpoch: Long) {
+        val dropped = mutableListOf<OutboundPacket>()
+        outboundLock.withLock {
+            val iterator = normalOutbound.iterator()
+            while (iterator.hasNext()) {
+                val item = iterator.next()
+                if (item.motionEpoch != null && item.motionEpoch != validEpoch) {
+                    iterator.remove()
+                    pendingOutbound.addAndFetch(-1)
+                    dropped += item
+                }
+            }
+        }
+        dropped.forEach { it.onFailed?.invoke(IllegalStateException("运动指令已被停止撤销")) }
+    }
+
+    private fun sendPacket(
+        data: ByteArray,
+        motionEpoch: Long? = null,
+        urgent: Boolean = false,
+        critical: Boolean = false,
+        onSent: (() -> Unit)? = null,
+        onFailed: ((Throwable) -> Unit)? = null,
+    ) {
         val udp = checkNotNull(socket) { "会话已关闭" }
         if (!outboundStarted.load()) {
-            udp.send(data, destination, target.remotePort)
+            try {
+                udp.send(data, destination, target.remotePort)
+            } catch (error: Throwable) {
+                onFailed?.invoke(error)
+                throw error
+            }
+            onSent?.invoke()
             return
         }
-        pendingOutbound.addAndFetch(1)
-        if (outboundDispatch.trySend(data).isFailure) {
-            pendingOutbound.addAndFetch(-1)
-            error("发送队列不可用")
+        val item = OutboundPacket(data, motionEpoch, critical, onSent, onFailed)
+        val accepted = outboundLock.withLock {
+            if (outboundClosed) return@withLock false
+            if (urgent) {
+                urgentOutbound.addLast(item)
+                pendingOutbound.addAndFetch(1)
+                true
+            } else {
+                if (normalOutbound.size >= 512) {
+                    val dropIndex = normalOutbound.indexOfFirst { !it.critical }
+                    if (dropIndex < 0) return@withLock false
+                    normalOutbound.removeAt(dropIndex)
+                    pendingOutbound.addAndFetch(-1)
+                }
+                normalOutbound.addLast(item)
+                pendingOutbound.addAndFetch(1)
+                true
+            }
         }
+        if (!accepted) {
+            val failure = IllegalStateException("发送队列不可用")
+            onFailed?.invoke(failure)
+            throw failure
+        }
+        outboundSignal.trySend(Unit)
+    }
+
+    private fun nextOutboundPacket(): OutboundPacket? = outboundLock.withLock {
+        if (urgentOutbound.isNotEmpty()) urgentOutbound.removeFirst()
+        else if (normalOutbound.isNotEmpty()) normalOutbound.removeFirst()
+        else null
     }
 
     private fun drainOutbound() {
-        outboundDispatch.close()
-        if (!outboundStarted.load()) return
-        val deadline = robotNanoTime() + 100_000_000L
-        while (pendingOutbound.load() > 0 && robotNanoTime() < deadline) {
-            robotSleep(2)
+        outboundLock.withLock { outboundClosed = true }
+        outboundSignal.close()
+        if (outboundStarted.load()) {
+            val deadline = robotNanoTime() + 100_000_000L
+            while (pendingOutbound.load() > 0 && robotNanoTime() < deadline) {
+                robotSleep(2)
+            }
+        }
+        val undelivered = mutableListOf<OutboundPacket>()
+        outboundLock.withLock {
+            while (urgentOutbound.isNotEmpty()) {
+                undelivered += urgentOutbound.removeFirst()
+                pendingOutbound.addAndFetch(-1)
+            }
+            while (normalOutbound.isNotEmpty()) {
+                undelivered += normalOutbound.removeFirst()
+                pendingOutbound.addAndFetch(-1)
+            }
+        }
+        if (undelivered.isNotEmpty()) {
+            val closedError = IllegalStateException("会话已关闭")
+            undelivered.forEach { it.onFailed?.invoke(closedError) }
         }
     }
 
@@ -1115,7 +1242,7 @@ class AppSession(private val target: RobotTarget,
         modeMutex.withLock {
             txLock.withLock {
                 check(
-                    connected && !remote && !powerTransition &&
+                    connected && !remote && !remoteWorkModeActive && !powerTransition &&
                         (labOwner == null || labOwner === owner) &&
                         !addressing.state.value.blocksControl && !calibration.state.value.blocksControl &&
                         !firmware.state.value.blocksControl && !vision.value.ownsPipeline &&
@@ -1137,7 +1264,7 @@ class AppSession(private val target: RobotTarget,
 
     override fun labMode(running: Boolean) {
         txLock.withLock {
-            check(!remote && !modeMutex.isLocked && !powerTransition && !addressing.state.value.blocksControl && !calibration.state.value.blocksControl && !firmware.state.value.blocksControl && !vision.value.ownsPipeline && !challenge.value.ownsRound && !arm.state.value.busy && !extensions.state.value.busy) { "请先退出遥控、挑战、电源、编址、校准、固件或扩展任务" }
+            check(!remote && !remoteWorkModeActive && !modeMutex.isLocked && !powerTransition && !addressing.state.value.blocksControl && !calibration.state.value.blocksControl && !firmware.state.value.blocksControl && !vision.value.ownsPipeline && !challenge.value.ownsRound && !arm.state.value.busy && !extensions.state.value.busy) { "请先退出遥控、挑战、电源、编址、校准、固件或扩展任务" }
             mode = Protocol.MODE_LAB; labRunning = running
             if (!running) {
                 mobileInfo.reset()
@@ -1201,15 +1328,28 @@ class AppSession(private val target: RobotTarget,
     private fun startCallbackDispatchers() {
         if (outboundStarted.compareAndSet(false, true)) {
             receiverScope.launch(Dispatchers.IO) {
-                for (packet in outboundDispatch) {
-                    try {
-                        socket?.send(packet, destination, target.remotePort)
-                    } catch (_: Exception) {
-                        // Link health and pending command timeouts handle transport errors off the caller thread.
-                    } finally {
-                        pendingOutbound.addAndFetch(-1)
+                fun flushAvailable() {
+                    while (true) {
+                        val item = nextOutboundPacket() ?: return
+                        try {
+                            if (item.motionEpoch != null) {
+                                val stillValid = txLock.withLock { controlEpoch == item.motionEpoch && remote && active.load() }
+                                if (!stillValid) continue
+                            }
+                            val udp = socket ?: throw IllegalStateException("会话已关闭")
+                            udp.send(item.bytes, destination, target.remotePort)
+                            item.onSent?.invoke()
+                        } catch (error: Exception) {
+                            item.onFailed?.invoke(error)
+                        } finally {
+                            pendingOutbound.addAndFetch(-1)
+                        }
                     }
                 }
+                for (signal in outboundSignal) {
+                    flushAvailable()
+                }
+                flushAvailable()
             }
         }
         receiverScope.launch(Dispatchers.Default) {
@@ -1244,8 +1384,8 @@ class AppSession(private val target: RobotTarget,
         try {
             while (active.load()) {
                 val udp = socket ?: break
-                try {
-                    val packet = udp.receive() ?: throw RobotReceiveTimeout()
+                val packet = udp.receive()
+                if (packet != null) {
                     val data = packet.bytes
                     if (packet.ip == destination && packet.port == target.remotePort &&
                         isValidOuterPacket(data, preconnect = false) && data.u16(2) == envelope.session) {
@@ -1309,7 +1449,7 @@ class AppSession(private val target: RobotTarget,
                         }
                         }
                     }
-                } catch (_: RobotReceiveTimeout) { /* control ticker */ }
+                }
                 val now = robotNanoTime()
                 check(now - lastReceivedNanos < 5_000_000_000) { "连接超时，已断开" }
                 if (now >= nextControl) { sendNeutral(); nextControl = now + 20_000_000 }
@@ -1324,7 +1464,23 @@ class AppSession(private val target: RobotTarget,
             firmwareCommands.close()
             txLock.withLock { calibrationCommands.close(); addressingCommands.close() }
             if (active.exchange(false)) onLost(error.message ?: error::class.simpleName.orEmpty())
-        } finally { failRequests(); drainOutbound(); socket?.close() }
+        } finally {
+            closed.store(true)
+            failRequests()
+            drainOutbound()
+            val toClose = txLock.withLock {
+                active.store(false)
+                val s = socket
+                socket = null
+                s
+            }
+            videoDispatch.close()
+            audioDispatch.close()
+            frameDispatch.close()
+            logDispatch.close()
+            toClose?.close()
+            receiverScope.cancel()
+        }
     }
 
     private fun updateProduct(frame: DussFrame) {
@@ -1379,7 +1535,6 @@ class AppSession(private val target: RobotTarget,
         failRequests()
         toClose?.close()
         receiverScope.cancel()
-        receiver = null
         product = RobotProduct()
     }
 }

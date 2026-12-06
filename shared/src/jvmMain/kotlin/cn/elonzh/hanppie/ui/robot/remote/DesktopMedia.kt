@@ -158,7 +158,7 @@ internal class DesktopMedia(
     }
 }
 
-internal fun saveDesktopPhoto(frame: ByteArray, resolution: VideoResolution = VideoResolution.R720P, output: Path = desktopMediaPath("Pictures", "jpg")): String {
+internal fun saveDesktopPhoto(frame: ByteArray, resolution: VideoResolution = VideoResolution.R720P, output: Path): String {
     require(frame.size == resolution.width * resolution.height * 4)
     val image = org.jetbrains.skia.Image.makeRaster(
         org.jetbrains.skia.ImageInfo(resolution.width, resolution.height, org.jetbrains.skia.ColorType.BGRA_8888,
@@ -180,7 +180,7 @@ internal fun saveDesktopPhoto(frame: ByteArray, resolution: VideoResolution = Vi
 /** Records already decoded frames, so recording can start at any displayed frame. */
 internal class DesktopVideoRecorder(
     private val executable: String = desktopFfmpegExecutable(),
-    private val output: Path = desktopMediaPath("Movies", "mp4"),
+    private val output: Path,
     private val withAudio: Boolean = false,
     private val resolution: VideoResolution = VideoResolution.R720P,
 ) {
@@ -188,12 +188,26 @@ internal class DesktopVideoRecorder(
     private val videoTemporary = output.resolveSibling("${output.fileName}.video.part")
     private val audioTemporary = output.resolveSibling("${output.fileName}.audio.pcm")
     private val closing = AtomicBoolean(false)
+    private val writeLock = java.util.concurrent.locks.ReentrantLock()
+    private val audioLock = java.util.concurrent.locks.ReentrantLock()
     private val errors = StringBuilder()
-    private val process = ProcessBuilder(executable, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-        "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "${resolution.width}x${resolution.height}", "-r", "30", "-i", "pipe:0", "-an",
-        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-        "-f", "mp4", videoTemporary.toString()).start()
-    private val audioOutput = if (withAudio) Files.newOutputStream(audioTemporary) else null
+    private val audioOutput = try {
+        output.parent?.let { Files.createDirectories(it) }
+        if (withAudio) Files.newOutputStream(audioTemporary) else null
+    } catch (error: Exception) {
+        cleanupTemporaryFiles()
+        throw error
+    }
+    private val process = try {
+        ProcessBuilder(executable, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+            "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "${resolution.width}x${resolution.height}", "-r", "30", "-i", "pipe:0", "-an",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            "-f", "mp4", videoTemporary.toString()).start()
+    } catch (error: Exception) {
+        runCatching { audioOutput?.close() }
+        cleanupTemporaryFiles()
+        throw error
+    }
     private val errorThread = thread(name = "hanppie-recorder-errors", isDaemon = true) {
         process.errorStream.bufferedReader().useLines { lines ->
             lines.forEach { line -> synchronized(errors) { if (errors.length < 4096) errors.appendLine(line) } }
@@ -202,29 +216,57 @@ internal class DesktopVideoRecorder(
     private var frames = 0
     private var audioBytes = 0L
 
-    @Synchronized fun frame(bytes: ByteArray) {
+    fun frame(bytes: ByteArray) {
         if (closing.get()) return
         require(bytes.size == resolution.width * resolution.height * 4)
-        process.outputStream.write(bytes)
-        frames++
+        writeLock.lock()
+        try {
+            if (closing.get()) return
+            process.outputStream.write(bytes)
+            frames++
+        } finally {
+            writeLock.unlock()
+        }
     }
 
-    @Synchronized fun audio(bytes: ByteArray, size: Int = bytes.size) {
+    fun audio(bytes: ByteArray, size: Int = bytes.size) {
         if (closing.get() || !withAudio) return
         require(size in 0..bytes.size && size % 2 == 0)
-        audioOutput?.write(bytes, 0, size)
-        audioBytes += size
+        audioLock.lock()
+        try {
+            if (closing.get()) return
+            audioOutput?.write(bytes, 0, size)
+            audioBytes += size
+        } finally {
+            audioLock.unlock()
+        }
     }
 
     fun finish(): String {
         check(closing.compareAndSet(false, true)) { "Recording already finished" }
-        synchronized(this) {
-            process.outputStream.close()
-            audioOutput?.close()
+        var timedOutWaitingWriter = false
+        if (writeLock.tryLock(15, TimeUnit.SECONDS)) {
+            try {
+                runCatching { process.outputStream.close() }
+            } finally {
+                writeLock.unlock()
+            }
+        } else {
+            timedOutWaitingWriter = true
+            process.destroyForcibly()
+            runCatching { process.outputStream.close() }
         }
-        if (!process.waitFor(15, TimeUnit.SECONDS)) {
+        audioLock.lock()
+        try {
+            audioOutput?.close()
+        } finally {
+            audioLock.unlock()
+        }
+        if (timedOutWaitingWriter || !process.waitFor(15, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             check(process.waitFor(2, TimeUnit.SECONDS)) { "FFmpeg recorder did not stop" }
+            cleanupTemporaryFiles()
+            error("FFmpeg recorder did not stop")
         }
         errorThread.join(1000)
         val detail = synchronized(errors) { errors.toString().trim() }
@@ -251,11 +293,17 @@ internal class DesktopVideoRecorder(
 
     fun discard() {
         if (!closing.compareAndSet(false, true)) return
-        synchronized(this) {
-            runCatching { process.outputStream.close() }
+        process.destroyForcibly()
+        runCatching { process.outputStream.close() }
+        if (audioLock.tryLock(2, TimeUnit.SECONDS)) {
+            try {
+                runCatching { audioOutput?.close() }
+            } finally {
+                audioLock.unlock()
+            }
+        } else {
             runCatching { audioOutput?.close() }
         }
-        process.destroyForcibly()
         process.waitFor(2, TimeUnit.SECONDS)
         cleanupTemporaryFiles()
     }
@@ -284,13 +332,6 @@ internal class DesktopVideoRecorder(
         Files.deleteIfExists(videoTemporary)
         Files.deleteIfExists(audioTemporary)
     }
-}
-
-private fun desktopMediaPath(folder: String, extension: String): Path {
-    val directory = Path.of(System.getProperty("user.home"), folder, "Hanppie")
-    Files.createDirectories(directory)
-    val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))
-    return directory.resolve("Hanppie-$stamp.$extension")
 }
 
 /** FFmpeg showinfo describes each output frame; decode errors invalidate dependent P/B frames. */

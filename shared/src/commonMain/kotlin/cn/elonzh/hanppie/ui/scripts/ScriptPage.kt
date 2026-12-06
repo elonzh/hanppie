@@ -57,8 +57,11 @@ import cn.elonzh.hanppie.resources.cancel
 import cn.elonzh.hanppie.resources.close
 import cn.elonzh.hanppie.resources.delete
 import cn.elonzh.hanppie.resources.delete_script
+import cn.elonzh.hanppie.resources.delete_script_question
+import cn.elonzh.hanppie.resources.delete_script_summary
 import cn.elonzh.hanppie.resources.discard_changes
 import cn.elonzh.hanppie.resources.export_py
+import cn.elonzh.hanppie.resources.host_file_failed
 import cn.elonzh.hanppie.resources.import_py
 import cn.elonzh.hanppie.resources.more_actions
 import cn.elonzh.hanppie.resources.my_scripts
@@ -158,6 +161,7 @@ internal fun ScriptPage(
     var monitorOpen by rememberSaveable { mutableStateOf(false) }
     var moreOpen by rememberSaveable { mutableStateOf(false) }
     var scriptMenu by remember { mutableStateOf<StoredScript?>(null) }
+    var pendingDeleteScript by remember { mutableStateOf<StoredScript?>(null) }
     var audioOpen by rememberSaveable { mutableStateOf(false) }
     var audioRename by remember { mutableStateOf<LabAudioClip?>(null) }
     var audioNameDraft by remember { mutableStateOf("") }
@@ -213,9 +217,9 @@ internal fun ScriptPage(
 
     fun report(error: Throwable) {
         if (error is CancellationException) throw error
-        // Library failures have a live, localized owner; file/audio persistence failures may not.
+        // Library failures have a live, localized owner; file/audio persistence failures use generic localized copy.
         onHostError(if (model.scriptLibrary.state.value.error != null) null else cn.elonzh.hanppie.ui.i18n.uiText(
-            Res.string.host_file_failed_value, error.message ?: error::class.simpleName.orEmpty()))
+            Res.string.host_file_failed))
     }
 
     fun deleteScript(target: StoredScript) {
@@ -419,10 +423,8 @@ internal fun ScriptPage(
                 }
                 WorkbenchActionRow(tr(Res.string.delete_script), WorkbenchGlyph.DELETE,
                     "script-delete-${target.id}", danger = true) {
-                    // Managing a script is explicit twice over (long press, then the menu row), so deleting
-                    // acts at once instead of stacking another dialog on top of the menu.
                     scriptMenu = null
-                    deleteScript(target)
+                    pendingDeleteScript = target
                 }
             }
             Button({ scriptMenu = null }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -449,11 +451,31 @@ internal fun ScriptPage(
                 WorkbenchActionRow(tr(Res.string.delete_script), WorkbenchGlyph.DELETE, "script-delete",
                     danger = true) {
                     moreOpen = false
-                    libraryState.scripts.firstOrNull { it.id == id }?.let(::deleteScript)
+                    libraryState.scripts.firstOrNull { it.id == id }?.let { pendingDeleteScript = it }
                 }
             }
             Button({ moreOpen = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(tr(Res.string.close))
+            }
+        }
+    }
+
+    WorkbenchDialog(
+        show = pendingDeleteScript != null,
+        onDismissRequest = { pendingDeleteScript = null },
+        title = tr(Res.string.delete_script_question),
+        summary = pendingDeleteScript?.let { tr(Res.string.delete_script_summary, it.name) },
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ pendingDeleteScript = null }, Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(tr(Res.string.cancel))
+            }
+            Button({
+                val target = pendingDeleteScript ?: return@Button
+                pendingDeleteScript = null
+                deleteScript(target)
+            }, Modifier.weight(1f).heightIn(min = 48.dp).testTag("script-delete-confirm"), colors = ButtonDefaults.buttonColorsPrimary()) {
+                Text(tr(Res.string.delete))
             }
         }
     }
@@ -529,6 +551,8 @@ internal fun ScriptPage(
 
     val editorDisabled = document.value.busy || libraryState.busy
     val libraryReady = libraryState.initialized && !libraryState.loading
+    val audioReadyForDocument = audioState.scriptId == document.value.scriptId && !audioState.loading && audioState.error == null
+    val canRunEditor = robotState.canRun(document.value.source) && audioReadyForDocument
     val onSaveAction = {
         if (libraryReady && !editorDisabled) {
             if (document.value.scriptId == null) {
@@ -543,17 +567,19 @@ internal fun ScriptPage(
         Unit
     }
     val onRunAction = {
-        focus.clearFocus()
-        keyboard?.hide()
-        consoleExpanded = true
-        codeCollapsed = true
-        quickRunScriptId = document.value.scriptId
-        quickRunObservedActive = false
-        model.runScript(
-            document.value.source,
-            document.value.displayName ?: "Hanppie Script",
-            audioState.clips,
-        )
+        if (canRunEditor) {
+            focus.clearFocus()
+            keyboard?.hide()
+            consoleExpanded = true
+            codeCollapsed = true
+            quickRunScriptId = document.value.scriptId
+            quickRunObservedActive = false
+            model.runScript(
+                document.value.source,
+                document.value.displayName ?: "Hanppie Script",
+                audioState.clips,
+            )
+        }
     }
     val onQuickRunSaved: (StoredScript) -> Unit = { script ->
         if (!quickRunPreparing && !libraryState.busy && robotState.canRun(script.source)) {
@@ -651,6 +677,7 @@ internal fun ScriptPage(
                                     onMore = { moreOpen = true },
                                     onCollapseCode = toggleCodeCollapsed.takeIf { topBarMonitoring && !topBarCodeCollapsed },
                                     onRun = onRunAction,
+                                    canRun = canRunEditor,
                                     onStop = model::stop,
                                 )
                             }
@@ -708,6 +735,7 @@ internal fun ScriptPage(
                         disabled = editorDisabled,
                         libraryReady = libraryReady,
                         onSave = onSaveAction,
+                        canRun = canRunEditor,
                         onMore = { moreOpen = true },
                         onMonitor = onMonitorAction,
                         onAudio = onAudioAction,
@@ -1065,6 +1093,9 @@ private fun PresetScriptCard(
     onRun: () -> Unit,
     onStop: () -> Unit,
 ) {
+    val bundled = bundledPresetById[preset.id]
+    val title = bundled?.let { tr(it.titleRes) } ?: preset.name
+    val summary = bundled?.let { tr(it.summaryRes) } ?: preset.summary
     Card(ProgramCardModifier(compact)) {
         Row(
             Modifier.fillMaxWidth().padding(end = 10.dp),
@@ -1078,11 +1109,11 @@ private fun PresetScriptCard(
                     .padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(preset.name, Modifier.fillMaxWidth(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                Text(title, Modifier.fillMaxWidth(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                preset.summary?.takeIf { it.isNotBlank() }?.let {
+                summary?.takeIf { it.isNotBlank() }?.let {
                     Text(it, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        maxLines = 4, overflow = TextOverflow.Ellipsis)
                 }
             }
             ScriptQuickRunButton(preset.id, canRun, running, onRun, onStop)
@@ -1135,6 +1166,7 @@ private fun ScriptEditorActionButtons(
     onMore: () -> Unit,
     onCollapseCode: (() -> Unit)? = null,
     onRun: () -> Unit,
+    canRun: Boolean,
     onStop: () -> Unit,
 ) {
     val canSave = libraryReady && !disabled && (document.scriptId == null || document.dirty)
@@ -1194,7 +1226,7 @@ private fun ScriptEditorActionButtons(
             label = tr(Res.string.run_script),
             glyph = WorkbenchGlyph.PLAY,
             onClick = onRun,
-            enabled = robotState.canRun(document.source),
+            enabled = canRun,
             primary = true,
             tag = "script-run",
         )
@@ -1210,6 +1242,7 @@ private fun ScriptEditor(
     disabled: Boolean,
     libraryReady: Boolean,
     onSave: () -> Unit,
+    canRun: Boolean,
     onMore: () -> Unit,
     onMonitor: (() -> Unit)?,
     onAudio: () -> Unit,
@@ -1304,7 +1337,7 @@ private fun ScriptEditor(
                         label = tr(Res.string.run_script),
                         glyph = WorkbenchGlyph.PLAY,
                         onClick = onRun,
-                        enabled = robotState.canRun(document.value.source),
+                        enabled = canRun,
                         primary = true,
                         tag = "script-run",
                     )

@@ -178,7 +178,7 @@ class ScriptAudioLibraryTest {
         val library = ScriptAudioLibrary(repository, StubImporter(failure = "无法解码该音频文件"))
         library.open(script.id)
         assertFailsWith<IllegalStateException> { library.import("broken.bin", byteArrayOf(1)) }
-        assertContains(library.state.value.error?.resolve().orEmpty(), "无法解码")
+        assertEquals(Res.string.script_audio_operation_failed, library.state.value.error?.resource)
         assertTrue(library.state.value.clips.isEmpty())
     }
 
@@ -259,7 +259,7 @@ class ScriptAudioLibraryTest {
         assertTrue(repository.audio(script.id).isEmpty())
     }
 
-    @Test fun rawStorageFailureGetsALiveLocalizedContextAndRetainsItsDetails() = runBlocking {
+    @Test fun rawStorageFailureGetsALiveLocalizedMessageWithoutLeakingDetails() = runBlocking {
         val (repository, script) = repository()
         var failing = true
         val broken = object : ScriptRepository by repository {
@@ -269,14 +269,15 @@ class ScriptAudioLibraryTest {
         val library = ScriptAudioLibrary(broken, StubImporter())
         library.open(script.id)
         val feedback = checkNotNull(library.state.value.error)
-        assertEquals(Res.string.script_audio_load_failed_value, feedback.resource)
-        assertEquals(listOf("synthetic disk I/O: EACCES"), feedback.arguments)
+        assertEquals(Res.string.script_audio_load_failed, feedback.resource)
+        assertTrue(feedback.arguments.isEmpty())
         try {
             Localization.initialize("en", "en")
-            assertContains(feedback.resolve(), "Could not load audio")
+            assertEquals(tr(Res.string.script_audio_load_failed), feedback.resolve())
+            assertFalse(feedback.resolve().contains("EACCES"))
             Localization.select("zh")
-            assertEquals(tr(Res.string.script_audio_load_failed_value, "synthetic disk I/O: EACCES"), feedback.resolve())
-            assertContains(feedback.resolve(), "synthetic disk I/O: EACCES")
+            assertEquals(tr(Res.string.script_audio_load_failed), feedback.resolve())
+            assertFalse(feedback.resolve().contains("EACCES"))
         } finally { Localization.initialize("zh", null) }
         assertTrue(library.state.value.clips.isEmpty())
         assertTrue(!library.state.value.loading)

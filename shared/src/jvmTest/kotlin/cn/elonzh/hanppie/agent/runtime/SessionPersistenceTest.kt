@@ -24,7 +24,7 @@ class SessionPersistenceTest {
     private val model = ModelSettings(apiKey = "unused").llModel
 
     @Test
-    fun sessionChurnAndLegacyCleanupKeepOneStableLock() = runBlocking {
+    fun sessionChurnKeepsOneStableLockAndLeavesUnrelatedFilesIntact() = runBlocking {
         val directory = Files.createTempDirectory("hanppie-session-locks-")
         val existingId = "11111111-1111-1111-1111-111111111111"
         try {
@@ -34,8 +34,6 @@ class SessionPersistenceTest {
             val identity =
                 Files.readAttributes(lock, java.nio.file.attribute.BasicFileAttributes::class.java)
                     .fileKey()
-            Files.createFile(directory.resolve("$existingId.lock"))
-            Files.createFile(directory.resolve("22222222-2222-2222-2222-222222222222.lock"))
             val unrelated = directory.resolve("unrelated.lock")
             Files.writeString(unrelated, "keep")
             val store = JsonlSessionEventStore(JvmJournalDirectory(directory))
@@ -59,6 +57,25 @@ class SessionPersistenceTest {
                     .fileKey()
             )
         } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun corruptSessionJournalDoesNotBlockHealthySessionsDuringInitialize() = runBlocking {
+        val directory = Files.createTempDirectory("hanppie-session-corrupt-iso-")
+        val db = openRuntime(directory.resolve("runtime.db"))
+        try {
+            val eventStore = JsonlSessionEventStore(JvmJournalDirectory(directory.resolve("events")))
+            val repository = SessionRepository(eventStore, db.sessionProjectionDao(), db)
+            val healthy = repository.create("健康会话")
+            val brokenId = "55555555-5555-5555-5555-555555555555"
+            Files.writeString(directory.resolve("events/$brokenId.jsonl"), "{not-json}\n")
+
+            repository.initialize()
+            assertEquals(listOf(healthy.id), repository.list().map { it.id })
+        } finally {
+            db.close()
             directory.toFile().deleteRecursively()
         }
     }

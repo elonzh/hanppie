@@ -53,7 +53,6 @@ internal interface ConsoleController : AutoCloseable {
     val robotCamera: cn.elonzh.hanppie.ui.robot.camera.RobotCameraController
     val robotAlbum: cn.elonzh.hanppie.ui.robot.album.RobotAlbumController
     val robotWifi: RobotWifiController
-    val robotSdr: cn.elonzh.hanppie.ui.robot.network.RobotSdrController
     val robotPower: cn.elonzh.hanppie.ui.robot.device.RobotPowerController
     val robotMotion: cn.elonzh.hanppie.ui.robot.remote.RobotMotionController
     val robotInformation: cn.elonzh.hanppie.ui.robot.device.RobotInformationController

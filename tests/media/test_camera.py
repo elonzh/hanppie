@@ -4,6 +4,8 @@ from collections.abc import Callable
 
 import pytest
 
+from hanppie.connection import AppConnection
+from hanppie.media.audio import OpusDecoder
 from hanppie.media.camera import Camera
 
 __all__: list[str] = []
@@ -14,15 +16,33 @@ def test_camera_emits_app_stream_commands_and_queue_strategy(
 ) -> None:
     calls: list[tuple[object, ...]] = []
 
-    class Connection:
+    class Connection(AppConnection):
         def __init__(self) -> None:
+            super().__init__("192.0.2.10", "b6359877")
             self.callbacks: dict[str, Callable[[object], None]] = {}
 
-        def on(self, event: str, callback: Callable[[object], None]) -> None:
+        def on(self, event: str, callback: Callable[[object], None]) -> Callable[[object], None]:
             self.callbacks[event] = callback
+            return callback
 
-        def send_duss(self, *args: object) -> None:
-            calls.append(args)
+        def send_duss(
+            self,
+            sender: int,
+            receiver: int,
+            attr: int,
+            cmdset: int,
+            cmdid: int,
+            payload: bytes = b"",
+            *,
+            flags: bytes | None = None,
+        ) -> int:
+            del flags
+            calls.append((sender, receiver, attr, cmdset, cmdid, payload))
+            return len(calls)
+
+    class StubOpusDecoder(OpusDecoder):
+        def decode(self, payload: bytes) -> bytes | None:
+            return b"pcm"
 
     class Thread:
         def __init__(self, **_kwargs: object) -> None:
@@ -39,7 +59,7 @@ def test_camera_emits_app_stream_commands_and_queue_strategy(
 
     monkeypatch.setattr("hanppie.media.camera.threading.Thread", Thread)
     connection = Connection()
-    camera = Camera(connection)  # type: ignore[arg-type]
+    camera = Camera(connection)
 
     camera._accept_chunk("not-bytes")
     camera._accept_chunk(b"h264")
@@ -57,7 +77,7 @@ def test_camera_emits_app_stream_commands_and_queue_strategy(
     with pytest.raises(ValueError, match="resolution"):
         camera.start_video_stream(resolution="4k")
     assert camera.stop_video_stream()
-    camera._audio_decoder = type("Decoder", (), {"decode": lambda _self, _packet: b"pcm"})()
+    camera._audio_decoder = StubOpusDecoder()
     assert camera.start_audio_stream()
     assert calls[-1][3:6] == (0x3F, 0x1E, b"\x01")
     connection.callbacks["audio"](b"opus")

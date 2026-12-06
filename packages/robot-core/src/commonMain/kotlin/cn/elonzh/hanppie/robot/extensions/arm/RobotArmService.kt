@@ -230,10 +230,13 @@ internal class ArmCommands(
         NativeArmControlLease(leaseOwner, inputRevision)
     }
     override fun move(lease: ArmControlLease, x: Double, y: Double, claw: Double) = lock.withLock {
+        ensureOpen(generation)
+        if (lease is NativeArmControlLease && lease.owner === leaseOwner && lease.revision != inputRevision) {
+            fail(ArmProblem.LEASE_EXPIRED)
+        }
         try {
-            ensureOpen(generation)
             require(listOf(x, y, claw).all { it.isFinite() && it in -1.0..1.0 })
-            if (lease !is NativeArmControlLease || lease.owner !== leaseOwner || lease.revision != inputRevision || !state.value.controlArmed || nowMillis() >= inputDeadline) fail(ArmProblem.LEASE_EXPIRED)
+            if (lease !is NativeArmControlLease || lease.owner !== leaseOwner || !state.value.controlArmed || nowMillis() >= inputDeadline) fail(ArmProblem.LEASE_EXPIRED)
             updateOnline(); updateAge()
             if (x != 0.0 || y != 0.0) {
                 checkArm()

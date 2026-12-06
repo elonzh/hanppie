@@ -11,13 +11,9 @@ interface LabChannel {
     fun setLabRun(runId: String?)
     fun labMode(running: Boolean = false)
     /** Reserves exclusive Lab session ownership across upload/start/stop so remote control or a second controller cannot interleave. */
-    suspend fun <T> withLabAccess(owner: Any = this, action: suspend () -> T): T = action()
+    suspend fun <T> withLabAccess(owner: Any, action: suspend () -> T): T
     /** Returns true when no other controller currently owns the session Lab channel. */
-    fun isLabOwner(owner: Any): Boolean = true
+    fun isLabOwner(owner: Any): Boolean
     /** Atomically retires run-scoped subscriptions only when [owner] still owns (or nobody owns) Lab access. */
-    fun clearLabRunIfOwner(owner: Any): Boolean {
-        if (!isLabOwner(owner)) return false
-        setLabRun(null)
-        return true
-    }
+    fun clearLabRunIfOwner(owner: Any): Boolean
 }

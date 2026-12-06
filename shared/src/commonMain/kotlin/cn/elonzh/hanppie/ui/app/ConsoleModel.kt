@@ -5,8 +5,6 @@ package cn.elonzh.hanppie.ui.app
 import cn.elonzh.hanppie.robot.network.RobotWifiService
 import cn.elonzh.hanppie.robot.network.RobotWifiProfile
 import cn.elonzh.hanppie.ui.robot.network.RobotWifiController
-import cn.elonzh.hanppie.ui.robot.network.WifiVerification
-import cn.elonzh.hanppie.robot.network.WifiRadioTarget
 
 import ai.koog.agents.core.tools.ToolRegistry
 import cn.elonzh.hanppie.agent.provider.ModelConfigurationTester
@@ -42,7 +40,6 @@ import cn.elonzh.hanppie.resources.addressing_target_changed
 import cn.elonzh.hanppie.resources.Res
 import cn.elonzh.hanppie.resources.specify_a_robot_ipv4_address
 import cn.elonzh.hanppie.resources.appid_must_contain_8_hex_characters
-import cn.elonzh.hanppie.resources.sdr_verification_failed
 import cn.elonzh.hanppie.resources.wifi_verification_failed
 import cn.elonzh.hanppie.resources.wifi_target_changed
 import cn.elonzh.hanppie.resources.wifi_task_active
@@ -255,11 +252,11 @@ internal class ConsoleModel(
             !tracking.value.blocksManualControl && !vision.value.ownsPipeline && videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision) })
     override val robotExtensions = cn.elonzh.hanppie.ui.robot.extensions.RobotExtensionController(connectionScope, ::changeExtensions, ::canObserveExtensions)
     override val robotDisplay = cn.elonzh.hanppie.ui.robot.display.RobotDisplayController(connectionScope) { source, action ->
-        check(robotWifi.state.value.recovery == null && robotSdr.state.value.recovery == null) { tr(Res.string.display_task_active) }
+        check(robotWifi.state.value.recovery == null) { tr(Res.string.display_task_active) }
         changeDevice({ it.display === source }, Res.string.display_task_active, Res.string.display_target_changed, action)
     }
     override val robotMotion = cn.elonzh.hanppie.ui.robot.remote.RobotMotionController(connectionScope) { source, action ->
-        check(robotWifi.state.value.recovery == null && robotSdr.state.value.recovery == null) { tr(Res.string.motion_task_active) }
+        check(robotWifi.state.value.recovery == null) { tr(Res.string.motion_task_active) }
         changeDevice({ it.motion === source }, Res.string.motion_task_active, Res.string.motion_target_changed, action)
     }
     override val robotFirmware: RobotFirmwareController = RobotFirmwareController(connectionScope, ::changeFirmware,
@@ -274,13 +271,6 @@ internal class ConsoleModel(
         { source -> isForeground && session.load()?.addressing === source && !state.value.busy && !chat.state.value.running })
     override val robotWifi = RobotWifiController(connectionScope,
         ::changeWifi, ::retireWifiSession, ::reconnectWifi)
-    override val robotSdr = cn.elonzh.hanppie.ui.robot.network.RobotSdrController(connectionScope,
-        { source, action ->
-            check(robotWifi.state.value.recovery == null) { tr(Res.string.wifi_task_active) }
-            changeNetwork({ it.sdr === source }, action)
-        },
-        { source -> if (session.load()?.sdr === source) closeConnectionSyncOrLaunch(preserveNetworkRecovery = true) },
-        ::reconnectSdr)
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { scriptLibrary.load() }
         scope.launch {
@@ -845,7 +835,6 @@ internal class ConsoleModel(
         robotMotion.clear()
         robotDisplay.clear()
         robotWifi.detach(preserveNetworkRecovery)
-        robotSdr.detach(preserveNetworkRecovery)
     }
 
     private fun resolveRobotIdentity(target: RobotTarget, robot: DiscoveredRobot?): RobotIdentity {
@@ -918,7 +907,7 @@ internal class ConsoleModel(
                 connectionPreferences.value = loaded
                 settingsStore.saveConnection(loaded)
             } catch (error: Exception) {
-                log(tr(Res.string.connection_preferences_load_failed_value, error.message))
+                log(tr(Res.string.connection_preferences_load_failed_value, error::class.simpleName ?: "Exception"))
             }
             connectionPreferencesLoaded.store(true)
             if (autoConnectOnStart) discover()
@@ -1146,9 +1135,7 @@ internal class ConsoleModel(
         robot: DiscoveredRobot? = null,
         automaticProbe: Boolean = false,
         expectedWifi: RobotWifiProfile? = null,
-        expectedRadio: WifiRadioTarget? = null,
-        expectedSdr: cn.elonzh.hanppie.robot.network.SdrChange? = null,
-    ): WifiVerification? {
+    ): RobotWifiProfile? {
         robotPower.clear()
         val identity = resolveRobotIdentity(target, robot)
         val inheritedRun = findPendingScriptRun(identity)
@@ -1178,18 +1165,11 @@ internal class ConsoleModel(
             candidate.connect()
             candidate.safetyStop()
             val verifiedWifi = expectedWifi?.let { expected ->
-                val actual = candidate.wifi.read().also { actual ->
+                candidate.wifi.read().also { actual ->
                     check(actual.modeCode == expected.modeCode && actual.ssid == expected.ssid &&
                         (expected.password == null || actual.password == expected.password)) { tr(Res.string.wifi_verification_failed) }
                 }
-                val radio = expectedRadio?.let { target -> candidate.wifi.readRadio().also {
-                    check(target.matches(it)) { tr(Res.string.wifi_verification_failed) }
-                } }
-                WifiVerification(actual, radio)
             }
-            val verifiedSdr = expectedSdr?.let { target -> checkNotNull(candidate.sdr.read()).also {
-                check(target.matches(it)) { tr(Res.string.sdr_verification_failed) }
-            } }
             runCatching { candidate.setSpeakerVolume(mediaSettings.value.speakerVolume) }
             currentCoroutineContext().ensureActive()
             val active = SessionSlot.Active(revision, identity, candidate, lostFlag)
@@ -1224,7 +1204,6 @@ internal class ConsoleModel(
                 robotCalibration.attach(candidate.calibration, target)
                 robotAddressing.attach(candidate.addressing, target)
                 robotWifi.attach(candidate.wifi, target)
-                robotSdr.attach(candidate.sdr, target, verifiedSdr)
                 state.update { it.copy(connected = true, connectedAddress = target.ip, connecting = false,
                     statusMessage = uiText(Res.string.connected_to_value,target.ip), error = null,
                     robotProduct = candidate.product, devices = emptyList()) }
@@ -1497,7 +1476,7 @@ internal class ConsoleModel(
     }
 
     private suspend fun changePower(source: cn.elonzh.hanppie.robot.product.RobotPowerService, action: suspend () -> Unit) {
-        check(robotWifi.state.value.recovery == null && robotSdr.state.value.recovery == null) { tr(Res.string.robot_power_task_active) }
+        check(robotWifi.state.value.recovery == null) { tr(Res.string.robot_power_task_active) }
         changeDevice({ it.power === source }, Res.string.robot_power_task_active, Res.string.robot_power_target_changed, action)
     }
     private fun canObserveArm(source: cn.elonzh.hanppie.robot.extensions.arm.RobotArmService): Boolean {
@@ -1595,7 +1574,7 @@ internal class ConsoleModel(
             (maintenanceOwner != MaintenanceOwner.FIRMWARE || !robotFiles.state.value.busy) &&
             (maintenanceOwner == MaintenanceOwner.ARM || !robotArm.state.value.changing && !current.arm.state.value.busy) &&
             (maintenanceOwner == MaintenanceOwner.EXTENSIONS || !robotExtensions.state.value.changing && !current.extensions.state.value.busy) &&
-            acceptingWork.load() && current.connected && matches(current) && robotSdr.state.value.recovery == null && !chat.state.value.running &&
+            acceptingWork.load() && current.connected && matches(current) && !chat.state.value.running &&
             !snapshot.scriptRunPhase.mayBeExecuting && !robotAlbum.state.value.nativeBusy && !robotCamera.state.value.storageBusy &&
             robotCamera.state.value.storage?.recording != true && !pushToTalk.state.value.active) { tr(activeMessage) }
         val token = tryAcquireOperation() ?: error(tr(activeMessage))
@@ -1620,10 +1599,6 @@ internal class ConsoleModel(
         if (session.load()?.wifi === source) closeConnectionSyncOrLaunch(preserveNetworkRecovery = true)
     }
 
-    private suspend fun reconnectSdr(origin: RobotTarget, change: cn.elonzh.hanppie.robot.network.SdrChange) {
-        reconnectNetwork { revision -> connectTarget(origin, revision, ConnectionMode.UNKNOWN, expectedSdr = change) }
-    }
-
     private suspend fun <T> reconnectNetwork(action: suspend (Long) -> T): T {
         check(acceptingWork.load() && session.load() == null && !chat.state.value.running) { tr(Res.string.wifi_task_active) }
         val token = tryAcquireOperation(connecting = true, clearError = true) ?: error(tr(Res.string.wifi_task_active))
@@ -1634,11 +1609,11 @@ internal class ConsoleModel(
         }
     }
 
-    private suspend fun reconnectWifi(origin: RobotTarget, expected: RobotWifiProfile, radio: WifiRadioTarget?): WifiVerification {
+    private suspend fun reconnectWifi(origin: RobotTarget, expected: RobotWifiProfile): RobotWifiProfile {
         return reconnectNetwork { revision ->
             checkNotNull(connectTarget(origin, revision, when (expected.modeCode) {
                 0 -> ConnectionMode.DIRECT; 2 -> ConnectionMode.ROUTER; else -> ConnectionMode.UNKNOWN
-            }, expectedWifi = expected, expectedRadio = radio))
+            }, expectedWifi = expected))
         }
     }
 
@@ -1995,7 +1970,7 @@ internal class ConsoleModel(
         clearLabUiBinding()
         robotFiles.close(); robotAudio.clear(); cameraZoom.clear(); robotCamera.clear(); robotAlbum.clear(); robotHealth.clear(); robotInformation.clear()
         robotFirmware.clear(); robotArm.clear(); robotExtensions.clear(); robotCalibration.clear(); robotAddressing.clear(); robotPower.clear()
-        robotMotion.clear(); robotDisplay.clear(); robotWifi.close(); robotSdr.close()
+        robotMotion.clear(); robotDisplay.clear(); robotWifi.close()
         pushToTalk.close(); audioImporter.close(); modelTester.close(); chat.close()
         val slotSession = when (previous) {
             is SessionSlot.Active -> previous.session

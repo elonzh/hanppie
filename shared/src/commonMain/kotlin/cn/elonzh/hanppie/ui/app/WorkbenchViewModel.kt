@@ -424,7 +424,6 @@ internal class WorkbenchViewModel(
 
     private fun hasManagedRecoveryFlow(): Boolean =
         model.robotWifi.state.value.recovery != null ||
-            model.robotSdr.state.value.recovery != null ||
             model.robotFirmware.state.value.recovery != null
 
     fun shutdown(onComplete: () -> Unit = {}) {

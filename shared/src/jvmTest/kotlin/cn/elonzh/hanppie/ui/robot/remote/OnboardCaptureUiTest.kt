@@ -71,7 +71,7 @@ class OnboardCaptureUiTest {
             rule.setContent { TestWorkbenchTheme { RemotePage(controller, videoContent = {}, mediaControls = localMedia, manageSession = false, onAlbum = { albumOpens++ }) } }
             rule.onNodeWithTag("onboard-capture-open").assertDoesNotExist()
             rule.onNodeWithTag("remote-photo").performClick()
-            notice("照片已保存到 SD 卡")
+            notice("已触发 SD 卡拍照")
             rule.onNodeWithTag("remote-record").performClick()
             notice("开始录像（SD 卡）")
             rule.onNodeWithTag("remote-photo").assertIsNotEnabled()

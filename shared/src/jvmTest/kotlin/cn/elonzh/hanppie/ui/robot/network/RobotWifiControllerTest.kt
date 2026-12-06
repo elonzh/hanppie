@@ -8,28 +8,22 @@ import kotlin.test.*
 class RobotWifiControllerTest {
     private val origin = RobotTarget("127.0.0.1", "12345678")
 
-    @Test fun changingLinkModeRetiresApDraftAndRadioAndNonWifiModesRemainQueryable(): Unit = runBlocking {
+    @Test fun changingLinkModeRetiresApDraftAndNonWifiModesRemainQueryable(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
-            val service = WifiFixture().apply { radio = radio.copy(selectionCode = 1) }
-            val controller = RobotWifiController(scope, { _, action -> action() }, {}, { _, _, _ -> error("unused") })
-            controller.attach(service, origin); controller.refresh(); controller.refreshRadio()
-            controller.showChannels(true)
-            withTimeout(2_000) { while (service.reportWrites.lastOrNull() != true) delay(1) }
+            val service = WifiFixture()
+            val controller = RobotWifiController(scope, { _, action -> action() }, {}, { _, _ -> error("unused") })
+            controller.attach(service, origin); controller.refresh()
             controller.edit("unsaved", "secret_password")
-            assertNotNull(controller.state.value.radio)
             for (code in listOf(1, 4, 255)) {
                 service.profile = RobotWifiProfile(code, null, null)
                 controller.refresh()
                 assertEquals(code, controller.state.value.profile?.modeCode)
-                assertNull(controller.state.value.draft); assertNull(controller.state.value.radio)
-                controller.edit("not_ap", "secret_password"); controller.refreshRadio(); controller.apply(); controller.reboot()
                 assertNull(controller.state.value.draft)
-                assertEquals(1, service.radioReads)
+                controller.edit("not_ap", "secret_password"); controller.apply(); controller.reboot()
+                assertNull(controller.state.value.draft)
                 assertTrue(service.writes.isEmpty()); assertEquals(0, service.reboots)
                 assertNull(controller.state.value.recovery)
-                withTimeout(2_000) { while (service.reportWrites.lastOrNull() != false) delay(1) }
-                assertFalse(controller.state.value.monitoring)
             }
             service.readError = RobotRequestException(RequestProblem.TIMED_OUT)
             controller.refresh(); assertNull(controller.state.value.profile); assertNotNull(controller.state.value.error)
@@ -49,10 +43,10 @@ class RobotWifiControllerTest {
             val service = WifiFixture()
             var reconnects = 0
             lateinit var controller: RobotWifiController
-            controller = RobotWifiController(scope, { _, action -> action() }, { controller.detach() }, { target, expected, _ ->
+            controller = RobotWifiController(scope, { _, action -> action() }, { controller.detach() }, { target, expected ->
                 reconnects++; assertEquals(origin, target); assertEquals(service.profile, expected)
                 controller.attach(service, target)
-                WifiVerification(service.read())
+                service.read()
             })
             controller.attach(service, origin)
             assertEquals(0, service.reads)
@@ -79,7 +73,7 @@ class RobotWifiControllerTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val service = WifiFixture().apply { saveError = RobotRequestException(RequestProblem.TIMED_OUT) }
-            val controller = RobotWifiController(scope, { _, action -> action() }, {}, { _, _, _ -> error("not connected") })
+            val controller = RobotWifiController(scope, { _, action -> action() }, {}, { _, _ -> error("not connected") })
             controller.attach(service, origin); controller.refresh()
             controller.edit("RMS1_New", "new_pass"); controller.apply()
             assertEquals(WifiPhase.EDITING, controller.state.value.phase)
@@ -102,7 +96,7 @@ class RobotWifiControllerTest {
         try {
             val service = WifiFixture()
             var retires = 0
-            val controller = RobotWifiController(scope, { _, action -> action() }, { retires++ }, { _, _, _ -> error("unused") })
+            val controller = RobotWifiController(scope, { _, action -> action() }, { retires++ }, { _, _ -> error("unused") })
             controller.attach(service, origin); controller.refresh()
             service.rebootError = RobotRequestException(RequestProblem.REJECTED, 2)
             controller.reboot(); assertEquals(WifiPhase.EDITING, controller.state.value.phase)
@@ -123,8 +117,8 @@ class RobotWifiControllerTest {
         val restoreGate = CompletableDeferred<Unit>()
         try {
             val service = WifiFixture().apply { readGate = gate }
-            val controller = RobotWifiController(scope, { _, action -> action() }, {}, { _, expected, _ ->
-                withContext(NonCancellable) { restoreGate.await() }; WifiVerification(expected)
+            val controller = RobotWifiController(scope, { _, action -> action() }, {}, { _, expected ->
+                withContext(NonCancellable) { restoreGate.await() }; expected
             })
             val observers = scope.coroutineContext[Job]!!.children.toSet()
             controller.attach(service, origin); controller.refresh(); controller.refresh()

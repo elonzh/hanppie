@@ -22,7 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
-internal actual fun LocalVideoSurface(path: String, playing: Boolean, startAt: Double, modifier: Modifier,
+internal actual fun LocalVideoSurface(path: String, playing: Boolean, startAt: Double, seekNonce: Int, modifier: Modifier,
     onPosition: (Double) -> Unit, onDuration: (Double) -> Unit, onEnded: () -> Unit, onError: () -> Unit) {
     val context = LocalContext.current
     val position by rememberUpdatedState(onPosition)
@@ -54,7 +54,7 @@ internal actual fun LocalVideoSurface(path: String, playing: Boolean, startAt: D
         setVideoPath(path)
     } }
     DisposableEffect(view) { onDispose { view.stopPlayback() } }
-    LaunchedEffect(view, prepared, playing, startAt) {
+    LaunchedEffect(view, prepared, playing, startAt, seekNonce) {
         if (prepared) {
             if (playing) {
                 playbackStarted = true

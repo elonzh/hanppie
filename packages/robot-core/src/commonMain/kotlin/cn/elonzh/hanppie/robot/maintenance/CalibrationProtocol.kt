@@ -18,7 +18,6 @@ internal enum class GimbalCalibrationStatus { IDLE, IN_PROGRESS, FAILED, UNKNOWN
 internal data class ImuCalibrationReport(
     val statusRaw: Int,
     val progressRaw: Int,
-    val uninterpretedByte: Int,
     val sideRaw: Int,
     val finishedMaskRaw: Int,
 ) {
@@ -55,7 +54,7 @@ internal fun imuCalibrationReport(frame: DussFrame): ImuCalibrationReport? {
     val p = frame.payload
     if (!frame.valid || frame.sender != 9 || frame.receiver != 2 || frame.attr != 0 || frame.set != 0x48 || frame.id != 8 ||
         p.size != 62 || p.u8(0) != 0 || p.u8(1) != 1) return null
-    return ImuCalibrationReport(p.u8(12), p.u8(13), p.u8(14), p.u8(15), p.u8(16))
+    return ImuCalibrationReport(p.u8(12), p.u8(13), p.u8(15), p.u8(16))
 }
 
 internal fun gimbalCalibrationReport(frame: DussFrame): GimbalCalibrationReport? {

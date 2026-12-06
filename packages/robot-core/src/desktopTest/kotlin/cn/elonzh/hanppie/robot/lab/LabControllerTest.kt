@@ -25,6 +25,9 @@ class LabControllerTest {
         var respond: (suspend (Int, ByteArray) -> ByteArray)? = null
         override fun labMode(running: Boolean) { this.running = running }
         override fun setLabRun(runId: String?) {}
+        override suspend fun <T> withLabAccess(owner: Any, action: suspend () -> T): T = action()
+        override fun isLabOwner(owner: Any): Boolean = true
+        override fun clearLabRunIfOwner(owner: Any): Boolean { setLabRun(null); return true }
         override fun send(receiver: Int, attr: Int, set: Int, id: Int, payload: ByteArray,
                           sender: Int, flags: ByteArray): Int {
             check(connected)

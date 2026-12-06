@@ -46,11 +46,10 @@ internal fun RobotCalibrationPage(model: ConsoleController, modifier: Modifier =
     val talk by model.pushToTalk.state.collectAsState()
     val addressing by model.robotAddressing.state.collectAsState()
     val wifi by model.robotWifi.state.collectAsState()
-    val sdr by model.robotSdr.state.collectAsState()
     val task = ui.task
     val canChange = ui.connected && console.connected && !console.busy && !console.scriptRunPhase.mayBeExecuting &&
         !camera.storageBusy && camera.storage?.recording != true && !album.nativeBusy && !chat.running && !talk.active &&
-        !addressing.blocksControl && wifi.recovery == null && sdr.recovery == null
+        !addressing.blocksControl && wifi.recovery == null
     val gimbalOnline = health.modules?.any { it.deviceId == RobotComponent.GIMBAL.deviceId } == true
     val armOnline = health.modules?.any { it.deviceId == RobotComponent.ARM.deviceId } == true
     fun available(kind: CalibrationKind): Boolean = health.modules != null && when (kind) {

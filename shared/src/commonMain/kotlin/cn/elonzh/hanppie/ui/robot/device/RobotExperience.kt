@@ -146,6 +146,19 @@ internal fun RobotExperience(
             }
             hud.animateTo(1f, tween(ENTRY_HUD_MILLIS, easing = FastOutSlowInEasing))
             interactive = true
+            // Keep watching for mid-session video failures so Retry and Exit stay reachable and
+            // driving input remains locked until a fresh frame arrives after recovery.
+            while (true) {
+                snapshotFlow { ready.videoFailed }.first { it }
+                interactive = false
+                model.haltRemote()
+                showWaitingOverlay = true
+                entryIssue = ready.notice ?: uiText(Res.string.media_video_failed)
+                snapshotFlow { currentReady && !ready.videoFailed }.first { it }
+                showWaitingOverlay = false
+                entryIssue = null
+                interactive = true
+            }
         } else if (active) {
             requested = false
             interactive = false

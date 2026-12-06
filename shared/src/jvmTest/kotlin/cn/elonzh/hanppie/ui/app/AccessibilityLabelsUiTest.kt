@@ -155,7 +155,8 @@ class AccessibilityLabelsUiTest {
                 onNodeWithTag("script-card-${saved.id}").performScrollTo().assertTextContains(saved.name)
                     .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
                 val preset = model.scriptLibrary.state.value.presets.first()
-                onNodeWithTag("script-preset-${preset.id}").performScrollTo().assertTextContains(preset.name)
+                val presetTitle = bundledPresetById[preset.id]?.let { tr(it.titleRes) } ?: preset.name
+                onNodeWithTag("script-preset-${preset.id}").performScrollTo().assertTextContains(presetTitle)
                     .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
                 cleanDescriptions(); picture("library", "script-library")
                 onNodeWithTag("script-card-${saved.id}").performScrollTo()

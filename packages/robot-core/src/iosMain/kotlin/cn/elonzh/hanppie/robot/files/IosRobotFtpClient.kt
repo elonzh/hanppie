@@ -22,7 +22,17 @@ internal class IosRobotFtpClient : RobotFtpClient {
     override var transferredBytes = 0L; private set
     override fun connect(ip: String, port: Int) {
         val socket = IosSocket(SOCK_STREAM)
-        lock.withLock { check(!closed); control = socket }
+        val registered = try {
+            lock.withLock {
+                check(!closed) { "FTP client is closed" }
+                control = socket
+                true
+            }
+        } catch (error: Throwable) {
+            socket.close()
+            throw error
+        }
+        check(registered)
         peer = ip
         socket.timeout(10_000)
         socket.connect(ip, port)
@@ -81,8 +91,8 @@ internal class IosRobotFtpClient : RobotFtpClient {
         val parts = replyText.substringAfter('(').substringBefore(')').split(',').map { it.trim().toInt() }
         require(parts.size == 6 && parts.all { it in 0..255 }) { "Invalid FTP passive response" }
         val socket = IosSocket(SOCK_STREAM)
-        lock.withLock { check(!closed); data = socket }
         try {
+            lock.withLock { check(!closed) { "FTP client is closed" }; data = socket }
             socket.timeout(30_000)
             socket.connect(peer, parts[4] * 256 + parts[5])
             if (command(request) !in 100..199) return false
@@ -91,7 +101,7 @@ internal class IosRobotFtpClient : RobotFtpClient {
             return response() in 200..299
         } finally {
             socket.close()
-            lock.withLock { data = null }
+            lock.withLock { if (data === socket) data = null }
         }
     }
     private fun safe(value: String): String {

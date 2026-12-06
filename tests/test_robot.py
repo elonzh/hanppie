@@ -1,16 +1,20 @@
 from __future__ import annotations
 
+import socket
 import struct
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from typing import cast
 
 import pytest
 
 from hanppie import protocol
-from hanppie.connection import AppConnectionInfo
+from hanppie.connection import AppConnection, AppConnectionInfo
 from hanppie.robot import (
     Robot,
+    _SetupEntry,
+    _SetupEntryWithFlags,
     build_chassis_control_payload,
     build_gimbal_speed_payload,
     build_led_payload,
@@ -20,16 +24,16 @@ from hanppie.robot import (
 __all__: list[str] = []
 
 
-class FakeConnection:
+class FakeConnection(AppConnection):
     def __init__(self, *, return_code: int = 0) -> None:
-        self.robot_ip = "192.0.2.10"
+        super().__init__("192.0.2.10", "b6359877")
         self.connected = True
-        self.socket: object | None = object()
+        self.socket = cast("socket.socket", object())
         self.info = AppConnectionInfo(self.robot_ip, "b6359877", "idle")
         self.return_code = return_code
         self.sequence = 100
         self._tx_lock = threading.RLock()
-        self.control_generation = 0
+        self._control_generation = 0
         self.fail_ack = False
         self.fail_next_send = False
         self.rx_fresh = True
@@ -41,7 +45,8 @@ class FakeConnection:
         self.duss: list[tuple[object, ...]] = []
         self._sync_hooks: list[Callable[[str], None]] = []
 
-    def is_rx_fresh(self, _now: float | None = None) -> bool:
+    def is_rx_fresh(self, now: float | None = None) -> bool:
+        del now
         return self.connected and self.rx_fresh
 
     def _add_sync_disconnect_hook(self, hook: Callable[[str], None]) -> None:
@@ -50,7 +55,7 @@ class FakeConnection:
     def register_stop_obligation(
         self,
         name: str,
-        stop_command: object,
+        stop_command: tuple[int, int, int, int, int, bytes],
         *,
         expected_generation: int | None = None,
     ) -> None:
@@ -76,7 +81,7 @@ class FakeConnection:
         extra_stops: Sequence[tuple[int, int, int, int, int, bytes]] = (),
     ) -> int:
         with self._tx_lock:
-            self.control_generation += 1
+            self._control_generation += 1
             self.controls.append((protocol.NEUTRAL_CONTROL, None))
             self.periodic.append(("revoked", None, None))
             for sender, receiver, attr, cmdset, cmdid, payload in extra_stops:
@@ -97,10 +102,10 @@ class FakeConnection:
     def set_periodic_duss(
         self,
         name: str,
-        command: object,
+        command: tuple[int, int, int, int, int, bytes] | None,
         *,
         lease_seconds: float | None = None,
-        on_expire: object = None,
+        on_expire: tuple[int, int, int, int, int, bytes] | None = None,
         expected_generation: int | None = None,
     ) -> None:
         if expected_generation is not None and expected_generation != self.control_generation:
@@ -138,12 +143,12 @@ class FakeConnection:
         self,
         sequence: int,
         *,
-        cmdset: int,
-        cmdid: int,
-        ack: bool,
+        cmdset: int | None = None,
+        cmdid: int | None = None,
+        ack: bool | None = None,
         sender: int | None = None,
         receiver: int | None = None,
-        timeout: float,
+        timeout: float = 1.0,
     ) -> protocol.DussFrame | None:
         del ack, timeout
         if self.fail_ack:
@@ -154,8 +159,8 @@ class FakeConnection:
             receiver if receiver is not None else 0x02,
             sequence,
             0xC0,
-            cmdset,
-            cmdid,
+            cmdset if cmdset is not None else 0,
+            cmdid if cmdid is not None else 0,
             bytes((self.return_code,)),
             True,
         )
@@ -167,8 +172,8 @@ class FakeConnection:
 def make_robot(*, return_code: int = 0) -> tuple[Robot, FakeConnection]:
     robot = Robot(robot_ip="192.0.2.10", appid="b6359877")
     connection = FakeConnection(return_code=return_code)
-    robot.connection = connection  # type: ignore[assignment]
-    robot.base = connection  # type: ignore[assignment]
+    robot.connection = connection
+    robot.base = connection
     return robot, connection
 
 
@@ -402,12 +407,21 @@ def test_wave8_python_safety_invariants(monkeypatch: pytest.MonkeyPatch) -> None
     arm_error_during_exit: list[Exception] = []
     original_send_setup = robot._send_setup
 
-    def intercept_exit(entries: object, *, include_flags: bool) -> list[int]:
+    def intercept_exit(
+        entries: Sequence[_SetupEntry | _SetupEntryWithFlags],
+        *,
+        include_flags: bool,
+        expected_mode_generation: int | None = None,
+    ) -> list[int]:
         try:
             robot.arm()
         except Exception as exc:
             arm_error_during_exit.append(exc)
-        return original_send_setup(entries, include_flags=include_flags)  # type: ignore[arg-type]
+        return original_send_setup(
+            entries,
+            include_flags=include_flags,
+            expected_mode_generation=expected_mode_generation,
+        )
 
     monkeypatch.setattr(robot, "_send_setup", intercept_exit)
     robot.exit_control_mode()

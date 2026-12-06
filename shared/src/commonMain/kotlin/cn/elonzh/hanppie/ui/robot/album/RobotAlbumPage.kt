@@ -91,19 +91,9 @@ internal fun RobotAlbumPage(
     var removeBatch by remember { mutableStateOf<List<LocalRobotMedia>>(emptyList()) }
     val storageReady = cameraState.storage?.let { it.inserted && !it.formatting && !it.hasError } == true
 
-    LaunchedEffect(state.connection) {
-        if (state.connected) controller.refresh()
-        controller.loadLocal()
-    }
-    LaunchedEffect(state.connection, storageReady) {
-        if (state.connected && storageReady && !state.listed && !state.busy && !state.nativeBusy) {
-            controller.refresh()
-        }
-    }
-    LaunchedEffect(pagerState.currentPage, state.connected, storageReady) {
-        if (pagerState.currentPage == 1) {
-            controller.loadLocal()
-        } else if (state.connected && !state.listed && !state.busy && !state.nativeBusy &&
+    LaunchedEffect(state.connection) { controller.loadLocal() }
+    LaunchedEffect(state.connection, localTab, storageReady) {
+        if (state.connected && !state.listed && !state.busy && !state.nativeBusy &&
             (cameraState.storage == null || storageReady)
         ) {
             controller.refresh()

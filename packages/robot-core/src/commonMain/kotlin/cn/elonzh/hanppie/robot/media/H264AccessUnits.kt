@@ -55,13 +55,13 @@ class H264FrameAssembler {
     private var pps: ByteArray? = null
     private var waitingForKeyFrame = true
     private var configChanged = true
-    private var pendingRefreshFrames = 0
+    private var refreshedSlices: BooleanArray? = null
 
     fun reset(clearParameterSets: Boolean = false) {
         parser.reset()
         units.reset()
         waitingForKeyFrame = true
-        pendingRefreshFrames = 0
+        refreshedSlices = null
         if (clearParameterSets) {
             sps = null
             pps = null
@@ -80,19 +80,29 @@ class H264FrameAssembler {
                 val activeSps = sps
                 val activePps = pps
                 if (activeSps != null && activePps != null) {
-                    val fullIntra = isAnnexBFullIntraFrame(frame)
-                    val keyFrame = fullIntra || isAnnexBRecoveryFrame(frame)
+                    val sliceIntraFlags = annexBSliceIntraFlags(frame)
+                    val fullIntra = sliceIntraFlags.isNotEmpty() && sliceIntraFlags.all { it }
+                    val keyFrame = fullIntra || (sliceIntraFlags.firstOrNull() == true)
                     if (!waitingForKeyFrame || keyFrame) {
                         val openedRecovery = waitingForKeyFrame
                         waitingForKeyFrame = false
                         if (fullIntra) {
-                            pendingRefreshFrames = 0
+                            refreshedSlices = null
                         } else if (openedRecovery) {
                             // Rolling GDR waves (e.g. S1's 5-slice IPPPP..PPPPI cycle) need every slice
                             // to intra-refresh before the decoded picture is free of unrefreshed bands.
-                            pendingRefreshFrames = (countAnnexBSlices(frame) - 1).coerceAtLeast(1)
-                        } else if (pendingRefreshFrames > 0) {
-                            pendingRefreshFrames--
+                            val wave = BooleanArray(sliceIntraFlags.size) { sliceIntraFlags[it] }
+                            refreshedSlices = if (wave.all { it }) null else wave
+                        } else {
+                            val activeWave = refreshedSlices
+                            if (activeWave != null) {
+                                if (sliceIntraFlags.size == activeWave.size) {
+                                    for (index in sliceIntraFlags.indices) {
+                                        if (sliceIntraFlags[index]) activeWave[index] = true
+                                    }
+                                    if (activeWave.all { it }) refreshedSlices = null
+                                }
+                            }
                         }
                         add(
                             H264VideoFrame(
@@ -101,7 +111,7 @@ class H264FrameAssembler {
                                 pps = activePps,
                                 keyFrame = keyFrame,
                                 configChanged = configChanged,
-                                refreshComplete = pendingRefreshFrames == 0,
+                                refreshComplete = refreshedSlices == null,
                             ),
                         )
                         configChanged = false
@@ -113,12 +123,24 @@ class H264FrameAssembler {
                 pps = null
                 configChanged = true
                 waitingForKeyFrame = true
-                pendingRefreshFrames = 0
+                refreshedSlices = null
             } else if (type == 8 && !pps.contentEquals(nal)) {
                 pps = nal
                 configChanged = true
                 waitingForKeyFrame = true
-                pendingRefreshFrames = 0
+                refreshedSlices = null
+            }
+        }
+    }
+}
+
+private fun annexBSliceIntraFlags(bytes: ByteArray): List<Boolean> = buildList {
+    forEachAnnexBNalUnit(bytes) { header, end ->
+        when (bytes[header].toInt() and 31) {
+            5 -> add(true)
+            in 1..4 -> {
+                val sliceType = readH264SliceType(bytes, header + 1, end)
+                add(sliceType == 2 || sliceType == 4 || sliceType == 7 || sliceType == 9)
             }
         }
     }

@@ -28,7 +28,14 @@ internal class IosSocket(type: Int) : AutoCloseable {
             }
         }
     }
-    init { option(SO_NOSIGPIPE, 1) }
+    init {
+        try {
+            option(SO_NOSIGPIPE, 1)
+        } catch (error: Throwable) {
+            close()
+            throw error
+        }
+    }
     fun option(option: Int, value: Int) = withDescriptor { fd -> memScoped {
         val number = alloc<IntVar>(); number.value = value
         check(setsockopt(fd, SOL_SOCKET, option, number.ptr, sizeOf<IntVar>().toUInt()) == 0) { "Socket option failed: $errno" }

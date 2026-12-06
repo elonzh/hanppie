@@ -352,8 +352,7 @@ private fun rememberPowerCanChange(model: ConsoleController, state: RobotPowerSt
     val chat by model.chat.state.collectAsState()
     val talk by model.pushToTalk.state.collectAsState()
     val wifi by model.robotWifi.state.collectAsState()
-    val sdr by model.robotSdr.state.collectAsState()
     return !console.busy && !state.busy && state.connected && !console.scriptRunPhase.mayBeExecuting &&
         !camera.storageBusy && camera.storage?.recording != true && !album.nativeBusy && !chat.running && !talk.active &&
-        wifi.recovery == null && sdr.recovery == null
+        wifi.recovery == null
 }

@@ -31,8 +31,11 @@ class RobotLiveUiTest {
         rule.onNodeWithTag("manual-connect").performClick()
         rule.onNodeWithText("机器人 IPv4").performTextReplacement(ip!!)
         rule.onNodeWithText("AppID · 8 位十六进制").performTextReplacement(appId!!)
-        rule.onNodeWithText("连接", substring = false).performClick()
-        rule.onNodeWithContentDescription("设备").performClick()
+        rule.onNodeWithTag("manual-connect-submit").performClick()
+        rule.waitUntil(10000) { rule.onAllNodesWithTag("debug-back").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("debug-back").performClick()
+        rule.waitUntil(5000) { rule.onAllNodesWithTag("navigate-0").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("navigate-0").performClick()
         try {
             rule.waitUntil(20000) { rule.onAllNodesWithText("开始操控").fetchSemanticsNodes().isNotEmpty() }
         } catch (failure: Throwable) {
@@ -40,8 +43,10 @@ class RobotLiveUiTest {
             throw failure
         }
         rule.onNodeWithText("开始操控").performClick()
-        rule.onNodeWithContentDescription("关闭视频").assertIsDisplayed()
-        rule.waitUntil(15000) { rule.onAllNodesWithText("视频已解码", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(15000) {
+            rule.onAllNodesWithTag("remote-surface").fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodesWithTag("cockpit-entry-transition").fetchSemanticsNodes().isEmpty()
+        }
         var videoView: android.view.SurfaceView? = null
         inst.runOnMainSync {
             fun find(view: android.view.View): android.view.SurfaceView? {
@@ -86,8 +91,7 @@ class RobotLiveUiTest {
             rule.onNodeWithContentDescription("静音").performClick()
         }
         captureActivityScreenshot("robot-video")
-        rule.onNodeWithContentDescription("关闭视频").performClick()
-        rule.onNodeWithContentDescription("返回控制台").performClick()
+        rule.onNodeWithContentDescription("返回设备").performClick()
         if (args.getString("agent") == "1") {
             val keyFile = File(inst.targetContext.filesDir, "live-test-key")
             val apiKey = keyFile.readText().trim()

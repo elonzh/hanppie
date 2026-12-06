@@ -12,7 +12,6 @@ internal val LocalVideoPreview = androidx.compose.runtime.staticCompositionLocal
 
 
 internal data class RemoteMediaRequests(
-    val video: Long = 0,
     val retryVideo: Long = 0,
     val photo: Long = 0,
     val recording: Long = 0,
@@ -36,7 +35,6 @@ internal data class RemoteMediaState(
 internal class RemoteMediaController {
     val requests = MutableStateFlow(RemoteMediaRequests())
     val state = MutableStateFlow(RemoteMediaState())
-    fun toggleVideo() = requests.update { it.copy(video = it.video + 1) }
     fun retryVideo() {
         state.update { it.copy(videoFailed = false, notice = null, noticeDanger = false) }
         requests.update { it.copy(retryVideo = it.retryVideo + 1) }

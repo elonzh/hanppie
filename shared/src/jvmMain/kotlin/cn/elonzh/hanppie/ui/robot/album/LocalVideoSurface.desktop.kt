@@ -16,14 +16,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal actual fun LocalVideoSurface(path: String, playing: Boolean, startAt: Double, modifier: Modifier,
+internal actual fun LocalVideoSurface(path: String, playing: Boolean, startAt: Double, seekNonce: Int, modifier: Modifier,
     onPosition: (Double) -> Unit, onDuration: (Double) -> Unit, onEnded: () -> Unit, onError: () -> Unit) {
     var image by remember(path) { mutableStateOf<ImageBitmap?>(null) }
     val position by rememberUpdatedState(onPosition)
     val duration by rememberUpdatedState(onDuration)
     val ended by rememberUpdatedState(onEnded)
     val error by rememberUpdatedState(onError)
-    LaunchedEffect(path, playing, startAt) {
+    LaunchedEffect(path, playing, startAt, seekNonce) {
         var active = true
         var player: DesktopFilePlayback? = null
         val frames = kotlinx.coroutines.channels.Channel<ByteArray>(kotlinx.coroutines.channels.Channel.CONFLATED)

@@ -23,11 +23,11 @@ class FakeFTP:
     def __exit__(self, *_args: object) -> None:
         self.calls.append("close")
 
-    def connect(self, host: str, port: int, timeout: float) -> None:
+    def connect(self, host: str = "", port: int = 0, timeout: float = 0.0) -> None:
         self.calls.append(("connect", host, port, timeout))
 
-    def login(self, username: str, password: str) -> None:
-        self.calls.append(("login", username, password))
+    def login(self, user: str = "", passwd: str = "") -> None:
+        self.calls.append(("login", user, passwd))
 
     def cwd(self, path: str) -> None:
         self.calls.append(("cwd", path))
@@ -66,7 +66,7 @@ def test_upload_lab_program_uses_anonymous_binary_ftp() -> None:
         "192.0.2.10",
         payload,
         timeout=4.5,
-        ftp_factory=FakeFTP,  # type: ignore[arg-type]
+        ftp_factory=FakeFTP,
     )
 
     ftp = FakeFTP.instances[-1]

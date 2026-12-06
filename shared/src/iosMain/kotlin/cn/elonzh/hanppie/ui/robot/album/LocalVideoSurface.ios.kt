@@ -13,7 +13,7 @@ import platform.CoreMedia.CMTimeMakeWithSeconds
 import platform.Foundation.NSURL
 
 @Composable
-internal actual fun LocalVideoSurface(path: String, playing: Boolean, startAt: Double, modifier: Modifier,
+internal actual fun LocalVideoSurface(path: String, playing: Boolean, startAt: Double, seekNonce: Int, modifier: Modifier,
     onPosition: (Double) -> Unit, onDuration: (Double) -> Unit, onEnded: () -> Unit, onError: () -> Unit) {
     val player = remember(path) { AVPlayer.playerWithURL(NSURL.fileURLWithPath(path)) }
     val controller = remember(player) { AVPlayerViewController().apply { this.player = player; showsPlaybackControls = false } }
@@ -22,7 +22,7 @@ internal actual fun LocalVideoSurface(path: String, playing: Boolean, startAt: D
     val ended by rememberUpdatedState(onEnded)
     val error by rememberUpdatedState(onError)
     DisposableEffect(player) { onDispose { player.pause(); player.replaceCurrentItemWithPlayerItem(null) } }
-    LaunchedEffect(player, playing, startAt) {
+    LaunchedEffect(player, playing, startAt, seekNonce) {
         player.seekToTime(CMTimeMakeWithSeconds(startAt, 600))
         if (playing) player.play() else player.pause()
         while (true) {

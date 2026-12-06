@@ -12,6 +12,8 @@ import sys
 import types
 from typing import TYPE_CHECKING, cast
 
+from .audio import MICROPHONE_SAMPLE_RATE, _resample_frames_to_mono_s16
+
 __all__ = ["H264Decoder", "OpusDecoder", "install_media_codec_compat"]
 
 if TYPE_CHECKING:
@@ -39,17 +41,24 @@ class H264Decoder:
 class OpusDecoder:
     def __init__(self) -> None:
         self._codec: av.AudioCodecContext | None = None
+        self._resampler: av.AudioResampler | None = None
 
     def decode(self, data: bytes) -> bytes:
-        if self._codec is None:
+        if self._codec is None or self._resampler is None:
             import av
 
-            self._codec = cast("av.AudioCodecContext", av.CodecContext.create("opus", "r"))
+            codec = cast("av.AudioCodecContext", av.CodecContext.create("opus", "r"))
+            codec.sample_rate = MICROPHONE_SAMPLE_RATE
+            codec.layout = "mono"
+            self._codec = codec
+            self._resampler = av.AudioResampler(
+                format="s16",
+                layout="mono",
+                rate=MICROPHONE_SAMPLE_RATE,
+            )
         pcm = bytearray()
         for packet in self._codec.parse(data):
-            for frame in self._codec.decode(packet):
-                array = frame.to_ndarray()
-                pcm.extend(array.tobytes())
+            pcm.extend(_resample_frames_to_mono_s16(self._codec.decode(packet), self._resampler))
         return bytes(pcm)
 
 
@@ -60,6 +69,8 @@ def install_media_codec_compat() -> bool:
     when a native ``libmedia_codec`` implementation is already importable.
     """
 
+    if "libmedia_codec" in sys.modules:
+        return False
     if importlib.util.find_spec("libmedia_codec") is not None:
         return False
     module = types.ModuleType("libmedia_codec")

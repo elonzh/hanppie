@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.elonzh.hanppie.resources.*
+import cn.elonzh.hanppie.ui.app.PlatformBackHandler
 import cn.elonzh.hanppie.ui.design.*
 import cn.elonzh.hanppie.ui.i18n.tr
 import top.yukonga.miuix.kmp.basic.Button
@@ -47,6 +48,7 @@ internal fun UsageGuidePage(
         val activeTopic = topic ?: if (wide) GuideTopic.entries.first() else null
         val narrowTopic = if (!wide) topic else null
         val narrowChapter = narrowTopic != null
+        PlatformBackHandler(narrowChapter) { onSelect(null) }
 
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             WorkbenchTopBar(

@@ -1,3 +1,5 @@
+__all__ = ["start"]
+
 REPEAT_COUNT = 3
 BEAT = 0.28
 NOTES = (

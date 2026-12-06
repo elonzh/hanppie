@@ -34,9 +34,13 @@ internal actual fun applyAppLocale(languageTag: String) { catalogs.getValue(lang
 internal actual fun localizedResource(resource: StringResource, languageTag: String, args: Array<out Any?>): String {
     val template = catalogs.getValue(languageTag).getValue(resource)
     var nextArgument = 0
-    return Regex("%(?:(\\d+)\\$)?[sd]").replace(template) { match ->
-        val index = match.groupValues[1].toIntOrNull()?.minus(1) ?: nextArgument++
-        args.getOrNull(index)?.toString().orEmpty()
+    return Regex("%%|%(?:(\\d+)\\$)?[sd]").replace(template) { match ->
+        if (match.value == "%%") {
+            "%"
+        } else {
+            val index = match.groupValues[1].toIntOrNull()?.minus(1) ?: nextArgument++
+            args.getOrNull(index)?.toString().orEmpty()
+        }
     }
 }
 

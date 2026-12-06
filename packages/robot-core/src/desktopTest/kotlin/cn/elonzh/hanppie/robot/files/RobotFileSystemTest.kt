@@ -72,9 +72,25 @@ class RobotFileSystemTest {
             val target = RobotTarget("127.0.0.1", "01020304")
             val storage = RobotFileSystem(target, port = 1)
             val slot = RobotFileEntry("/python/python_raw.dsp", "python_raw.dsp", RobotFileKind.FILE)
+            val pythonDir = RobotFileEntry("/python", "python", RobotFileKind.DIRECTORY)
             assertFailsWith<IllegalStateException> { storage.delete(slot) }
             assertFailsWith<IllegalStateException> { storage.rename(slot.path, "old.dsp") }
+            assertFailsWith<IllegalStateException> { storage.delete(pythonDir) }
+            assertFailsWith<IllegalStateException> { storage.rename(pythonDir.path, "py_backup") }
         }
+    }
+
+    @Test fun uploadTruncatesStemWhenUniqueSuffixWouldExceedMaxLength() = runBlocking {
+        val server = FtpFileFixture().also { fixture = it }
+        server.directories += "/audio"
+        val longName = "${"a".repeat(124)}.wav"
+        assertEquals(128, longName.length)
+        server.files["/audio/$longName"] = byteArrayOf(1)
+        val storage = RobotFileSystem(RobotTarget("127.0.0.1", "01020304"), port = server.port)
+        val uploaded = storage.upload("/audio", longName, Buffer().apply { write(byteArrayOf(2)) })
+        assertTrue(uploaded.name.length <= 128, "Expected length <= 128, got ${uploaded.name.length}")
+        assertTrue(uploaded.name.endsWith("-2.wav"))
+        assertContentEquals(byteArrayOf(2), server.files.getValue(uploaded.path))
     }
 
     @Test fun uploadNeverClaimsTheReservedLabSlot() = runBlocking {

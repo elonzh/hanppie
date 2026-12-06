@@ -1286,14 +1286,14 @@ log_ctrl.print_msg("Beck: Because it's Friday night!")"""
             rule.onNodeWithText("切换为直连模式").assertIsDisplayed()
             rule.onNodeWithText("连接机器人 Wi-Fi").assertIsDisplayed()
             snapshot("connection-direct-phone")
-            rule.onNodeWithText("S1 出厂热点通常为 RMS1-XXXXXX", substring = true).performScrollTo().assertIsDisplayed()
+            rule.onNodeWithText("连接机身标签上标注的 Wi-Fi 热点", substring = true).performScrollTo().assertIsDisplayed()
             rule.onNodeWithTag("open-wifi-settings").performScrollTo().performClick()
             rule.runOnIdle { assertEquals(1, wifiSettingsOpenCount) }
             rule.onNodeWithTag("connection-guide-back").performClick()
             rule.runOnIdle { width.value = 1040.dp }
             rule.waitForIdle()
             rule.onNodeWithTag("router-mode").performClick()
-            rule.onNodeWithText("生成路由器配网二维码").assertIsDisplayed()
+            rule.onNodeWithText("生成配网二维码").assertIsDisplayed()
             rule.onNodeWithTag("router-qr-placeholder").assertIsDisplayed()
             snapshot("connection-router-desktop")
             rule.onNodeWithTag("router-ssid").performTextReplacement("HanppieLab")
@@ -1305,7 +1305,7 @@ log_ctrl.print_msg("Beck: Because it's Friday night!")"""
             rule.waitForIdle()
             rule.onNodeWithTag("router-qr-code").performScrollTo()
             snapshot("connection-router-qr-phone")
-            rule.onNodeWithText("整个流程无需 RoboMaster 官方 App", substring = true).performScrollTo().assertIsDisplayed()
+            rule.onNodeWithText("短按连接按键并将摄像头对准二维码", substring = true).performScrollTo().assertIsDisplayed()
             rule.onNodeWithTag("manual-connect-from-guide").assertDoesNotExist()
         } finally { model.close() }
     }
@@ -1740,8 +1740,8 @@ log_ctrl.print_msg("Beck: Because it's Friday night!")"""
             rule.waitUntil(3_000) { model.scriptLibrary.state.value.scripts.singleOrNull()?.name == "电量检查" }
             rule.onNodeWithTag("script-back").performClick()
             rule.onNodeWithTag("script-card-$id").performTouchInput { longClick() }
-            // The menu row is the confirmation: no second dialog is stacked on top of it.
             rule.onNodeWithTag("script-delete-$id").performClick()
+            rule.onNodeWithTag("script-delete-confirm").performClick()
             rule.waitUntil(3_000) { model.scriptLibrary.state.value.scripts.isEmpty() }
             rule.onNodeWithText("删除脚本").assertDoesNotExist()
             rule.onNodeWithTag("script-library").assertIsDisplayed()

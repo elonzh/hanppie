@@ -167,7 +167,7 @@ class RobotFirmwareUiTest {
             setContent { TestWorkbenchTheme { Console(model, remember { mutableStateOf(EditorDocument()) },
                 onImportRobotFirmware = { selected++; chooseFirmware(model) }) } }
             model.connect("127.0.0.1", "12345678"); waitUntil(timeoutMillis = 5000) { model.state.value.connected && firmwareIdle(model) }
-            onNodeWithTag("navigate-4").performClick(); onNodeWithTag("settings-category-robot").performClick()
+            onNodeWithTag("navigate-4").performClick(); onNodeWithTag("settings-category-robot").performScrollTo().performClick()
             onNodeWithTag("settings-firmware-open").performScrollTo()
             saveFirmware("firmware-entry-1024-600-zh", onRoot())
             onNodeWithTag("settings-firmware-open").performClick()

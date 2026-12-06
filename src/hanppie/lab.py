@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from ftplib import FTP
 from io import BytesIO
+from types import TracebackType
+from typing import Protocol
 from xml.sax.saxutils import escape
 
 from . import protocol
@@ -17,6 +20,23 @@ __all__ = [
     "build_lab_program",
     "upload_lab_program",
 ]
+
+
+class _FtpClient(Protocol):
+    def __enter__(self) -> _FtpClient: ...
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+        /,
+    ) -> object: ...
+    def connect(self, host: str, port: int, /, *, timeout: float) -> object: ...
+    def login(self, user: str, passwd: str, /) -> object: ...
+    def cwd(self, dirname: str, /) -> object: ...
+    def voidcmd(self, cmd: str, /) -> object: ...
+    def storbinary(self, cmd: str, fp: BytesIO, /) -> object: ...
+
 
 DEFAULT_UPLOAD_NAME = "python_raw.dsp"
 
@@ -64,7 +84,7 @@ def upload_lab_program(
     *,
     filename: str = DEFAULT_UPLOAD_NAME,
     timeout: float = 10.0,
-    ftp_factory: type[FTP] = FTP,
+    ftp_factory: Callable[[], _FtpClient] = FTP,
 ) -> str:
     """Upload a packaged DSP container to the robot's onboard FTP server."""
     payload = dsp.encode("utf-8") if isinstance(dsp, str) else dsp

@@ -1,7 +1,9 @@
 package cn.elonzh.hanppie.ui.scripts
 
+import cn.elonzh.hanppie.resources.*
 import cn.elonzh.hanppie.robot.lab.LabAudioClip
 import kotlinx.serialization.Serializable
+import org.jetbrains.compose.resources.StringResource
 
 @Serializable
 internal data class StoredScript(
@@ -23,6 +25,8 @@ internal data class StoredScript(
 
 internal data class BundledPreset(
     val id: String,
+    val titleRes: StringResource,
+    val summaryRes: StringResource,
     val folderName: String = id.replace('-', '_'),
     val files: List<String> = listOf("manifest.json", "script.py"),
 )
@@ -30,24 +34,28 @@ internal data class BundledPreset(
 internal val bundledPresets = listOf(
     BundledPreset(
         "friday-disco",
+        Res.string.preset_friday_disco,
+        Res.string.preset_friday_disco_summary,
         files = listOf(
             "manifest.json",
             "script.py",
             "audio/0_friday_night.opus",
         ),
     ),
-    BundledPreset("music-sprinkler"),
-    BundledPreset("space-launch"),
-    BundledPreset("firefly-garden"),
-    BundledPreset("lucky-cat"),
-    BundledPreset("moonlight-waltz"),
-    BundledPreset("station-train"),
-    BundledPreset("street-chef"),
-    BundledPreset("penalty-keeper"),
-    BundledPreset("traffic-officer"),
-    BundledPreset("bomb-squad"),
-    BundledPreset("curious-sentry"),
+    BundledPreset("music-sprinkler", Res.string.preset_music_sprinkler, Res.string.preset_music_sprinkler_summary),
+    BundledPreset("space-launch", Res.string.preset_space_launch, Res.string.preset_space_launch_summary),
+    BundledPreset("firefly-garden", Res.string.preset_firefly_garden, Res.string.preset_firefly_garden_summary),
+    BundledPreset("lucky-cat", Res.string.preset_lucky_cat, Res.string.preset_lucky_cat_summary),
+    BundledPreset("moonlight-waltz", Res.string.preset_moonlight_waltz, Res.string.preset_moonlight_waltz_summary),
+    BundledPreset("station-train", Res.string.preset_station_train, Res.string.preset_station_train_summary),
+    BundledPreset("street-chef", Res.string.preset_street_chef, Res.string.preset_street_chef_summary),
+    BundledPreset("penalty-keeper", Res.string.preset_penalty_keeper, Res.string.preset_penalty_keeper_summary),
+    BundledPreset("traffic-officer", Res.string.preset_traffic_officer, Res.string.preset_traffic_officer_summary),
+    BundledPreset("bomb-squad", Res.string.preset_bomb_squad, Res.string.preset_bomb_squad_summary),
+    BundledPreset("curious-sentry", Res.string.preset_curious_sentry, Res.string.preset_curious_sentry_summary),
 )
+
+internal val bundledPresetById: Map<String, BundledPreset> = bundledPresets.associateBy { it.id }
 
 private val presetJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 

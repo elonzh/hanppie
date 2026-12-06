@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hanppie.connection import AppConnectionInfo
+from hanppie.connection import AppConnection, AppConnectionInfo
 from hanppie.media.audio import (
     AUDIO_PLAY_PAYLOAD,
     Audio,
@@ -19,9 +19,9 @@ from hanppie.media.audio import (
 __all__: list[str] = []
 
 
-class FakeConnection:
+class FakeConnection(AppConnection):
     def __init__(self) -> None:
-        self.robot_ip = "192.0.2.10"
+        super().__init__("192.0.2.10", "b6359877")
         self.connected = True
         self.info = AppConnectionInfo(self.robot_ip, "b6359877", "idle")
         self.calls: list[tuple[object, ...] | str] = []
@@ -34,7 +34,10 @@ class FakeConnection:
         cmdset: int,
         cmdid: int,
         payload: bytes = b"",
+        *,
+        flags: bytes | None = None,
     ) -> int:
+        del flags
         self.calls.append(("duss", sender, receiver, attr, cmdset, cmdid, payload.hex()))
         return len(self.calls)
 
@@ -73,7 +76,7 @@ def test_audio_uploads_encoded_clip_with_captured_sequence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection = FakeConnection()
-    audio = Audio(connection)  # type: ignore[arg-type]
+    audio = Audio(connection)
     delays: list[float] = []
     monkeypatch.setattr("hanppie.media.audio.time.sleep", delays.append)
     encoded = b"e" * 1000

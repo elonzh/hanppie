@@ -14,13 +14,9 @@ import kotlin.concurrent.withLock
 internal class JvmJournalDirectory(private val directory: Path) : JournalDirectory {
     init {
         Files.createDirectories(directory)
-        locked {
-            names().filter { it.endsWith(".lock") && Regex("[0-9a-fA-F-]{36}").matches(it.removeSuffix(".lock")) }
-                .forEach(::delete)
-        }
     }
-    override fun names(): List<String> = Files.list(directory).use { paths ->
-        paths.filter { Files.isRegularFile(it) }.map { it.fileName.toString() }.toList()
+    override fun names(): List<String> = Files.newDirectoryStream(directory).use { stream ->
+        stream.filter { Files.isRegularFile(it) }.map { it.fileName.toString() }
     }
     override fun read(name: String): ByteArray? = directory.resolve(name).takeIf { Files.exists(it) }?.let(Files::readAllBytes)
     override fun append(name: String, bytes: ByteArray) {

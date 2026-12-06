@@ -74,17 +74,26 @@ private class AndroidNetworkResources(app: Application) : AutoCloseable {
     fun network(): RobotNetwork {
         val network = wifiNetwork()
         return object : RobotNetwork {
-            override fun datagram() = DatagramSocket(null).apply { network.bindSocket(this) }
+            override fun datagram(): DatagramSocket {
+                val socket = DatagramSocket(null)
+                try {
+                    network.bindSocket(socket)
+                    return socket
+                } catch (error: Exception) {
+                    runCatching { socket.close() }
+                    throw error
+                }
+            }
             override val socketFactory get() = network.socketFactory
         }
     }
 
-    fun prepare() {
+    @Synchronized fun prepare() {
         wifiNetwork()
         if (!multicast.isHeld) multicast.acquire()
     }
 
-    fun releaseMulticast() {
+    @Synchronized fun releaseMulticast() {
         if (multicast.isHeld) multicast.release()
     }
 
@@ -102,11 +111,12 @@ private fun createAndroidWorkbenchViewModel(
 ): WorkbenchViewModel {
     val storage = WorkbenchStorage.create()
     val network = AndroidNetworkResources(app)
+    val audioPlayer = AndroidLabAudioPlayer()
     return try {
         val model = ConsoleModel(
             speakerInput = AndroidSpeakerInput(app),
             audioImporter = AndroidLabAudioImporter(),
-            audioPlayer = AndroidLabAudioPlayer(),
+            audioPlayer = audioPlayer,
             robotRuntime = PlatformRobotRuntime(network::network, { cn.elonzh.hanppie.ui.platform.AndroidMobileSensors(app) }),
             settingsStore = storage.settings,
             scriptRepository = storage.scripts,
@@ -120,10 +130,17 @@ private fun createAndroidWorkbenchViewModel(
             model = model,
             storage = storage,
             systemLanguage = systemLanguage,
-            pausePlatformResources = network::releaseMulticast,
-            releasePlatformResources = network::close,
+            pausePlatformResources = {
+                audioPlayer.stop()
+                network.releaseMulticast()
+            },
+            releasePlatformResources = {
+                audioPlayer.close()
+                network.close()
+            },
         )
     } catch (error: Exception) {
+        audioPlayer.close()
         network.close()
         storage.close()
         throw error

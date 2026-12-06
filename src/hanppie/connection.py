@@ -387,9 +387,6 @@ class AppConnection:
                         pass
             return generation
 
-    def _send_failsafe_zeroes(self) -> None:
-        self.revoke_control_and_stop()
-
     def _teardown_transport(
         self,
         *,
@@ -646,14 +643,11 @@ class AppConnection:
     def _prepare_control_tick(
         self,
         now: float,
-        *,
-        consume_stops: bool,
-        enforce_rx_fresh: bool,
     ) -> tuple[bytes, tuple[_PeriodicCommand, ...], tuple[tuple[str, _PeriodicCommand], ...]]:
         """Expire command leases and stale links, returning active commands and stop obligations."""
 
         with self._tx_lock:
-            stale_rx = enforce_rx_fresh and not self.is_rx_fresh(now)
+            stale_rx = not self.is_rx_fresh(now)
             if stale_rx or (self._control_deadline is not None and now >= self._control_deadline):
                 self._control_payload = protocol.NEUTRAL_CONTROL
                 self._control_deadline = None
@@ -668,19 +662,7 @@ class AppConnection:
                     self._queue_stop_obligation_locked(name, on_expire)
             active = tuple(command for command, _, _ in self._periodic_duss.values())
             stops = tuple(self._pending_stops.items())
-            if consume_stops:
-                self._pending_stops.clear()
             return self._control_payload, active, stops
-
-    def _control_tick_state(self, now: float) -> tuple[bytes, tuple[_PeriodicCommand, ...]]:
-        """Expire command leases, emit any expiry zero commands once, and snapshot a 50 Hz tick."""
-
-        control_payload, active, stops = self._prepare_control_tick(
-            now,
-            consume_stops=True,
-            enforce_rx_fresh=False,
-        )
-        return control_payload, active + tuple(command for _, command in stops)
 
     def _run_control_tick(self, now: float | None = None) -> None:
         """Atomically snapshot leases and transmit control/periodic/stop packets under _tx_lock."""
@@ -690,11 +672,7 @@ class AppConnection:
                 return
             current_now = time.monotonic()
             tick_now = current_now if now is None else max(now, current_now)
-            control_payload, active, stops = self._prepare_control_tick(
-                tick_now,
-                consume_stops=False,
-                enforce_rx_fresh=True,
-            )
+            control_payload, active, stops = self._prepare_control_tick(tick_now)
             self.send_control(control_payload)
             for sender, receiver, attr, cmdset, cmdid, payload in active:
                 self.send_duss(sender, receiver, attr, cmdset, cmdid, payload)

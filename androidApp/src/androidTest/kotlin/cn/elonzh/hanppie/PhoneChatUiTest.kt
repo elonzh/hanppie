@@ -19,18 +19,25 @@ class PhoneChatUiTest {
     @After fun closeActivity() { activity?.close(); activity = null }
 
     @Test fun chatPageAndKeyboard() {
-        rule.onNodeWithContentDescription("对话").performClick()
+        rule.onNodeWithTag("navigate-3").performClick()
+        if (rule.onAllNodesWithTag("chat-index-start").fetchSemanticsNodes().isNotEmpty()) {
+            rule.onNodeWithTag("chat-index-start").performClick()
+        }
         rule.onNodeWithText("语音", substring = false).assertDoesNotExist()
         rule.onNodeWithContentDescription("语音输入").assertDoesNotExist()
         rule.onNodeWithTag("chat-input").assertIsDisplayed().performTextReplacement("你好，憨皮")
         rule.onNodeWithContentDescription("发送").assertIsDisplayed()
         screenshot("chat-keyboard")
-        rule.onNodeWithContentDescription("设置").performClick()
-        rule.onNodeWithTag("settings-category-model").performClick()
+        if (rule.onAllNodesWithTag("chat-back").fetchSemanticsNodes().isNotEmpty()) {
+            rule.onNodeWithTag("chat-back").performClick()
+        }
+        rule.waitUntil(5000) { rule.onAllNodesWithTag("navigate-4").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("navigate-4").performClick()
+        rule.onNodeWithTag("settings-category-model").performScrollTo().performClick()
         rule.onNodeWithText("API Key").performScrollTo().assertIsDisplayed()
         screenshot("chat-settings")
         rule.onNodeWithTag("settings-back").performClick()
-        rule.onNodeWithTag("settings-category-general").performClick()
+        rule.onNodeWithTag("settings-category-general").performScrollTo().performClick()
         rule.onNodeWithText("语音服务").assertDoesNotExist()
         rule.onNodeWithText("系统朗读设置").assertDoesNotExist()
     }

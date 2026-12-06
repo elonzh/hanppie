@@ -101,6 +101,18 @@ class CameraCaptureProtocolTest {
         assertFalse(assertNotNull(camera.state.value.storage).recording)
     }
 
+    @Test fun stopRecordingFromUnknownPriorStateReconcilesWithFreshPushAfterAckTimeout(): Unit = runBlocking {
+        lateinit var camera: CameraCommands
+        camera = CameraCommands({ _, _, id, p ->
+            assertEquals(2, id); assertContentEquals(byteArrayOf(0), p)
+            camera.receive(frame(mode = 1, recording = false))
+            throw RobotRequestException(RequestProblem.TIMED_OUT)
+        }, captureStatusTimeoutMillis = 500) { 1 }
+        assertNull(camera.state.value.storage)
+        camera.setRecording(false)
+        assertFalse(assertNotNull(camera.state.value.storage).recording)
+    }
+
     @Test fun storageTasksShareOneLockAndFailuresNeverReplayOrLeakIt(): Unit = runBlocking {
         val gate = CompletableDeferred<Unit>()
         var failure: RequestProblem? = null

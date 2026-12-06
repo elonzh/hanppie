@@ -339,13 +339,12 @@ internal class CameraCommands(
                 }
             } finally { storageAccess.unlock() }
         } else {
-            val wasRecording = state.value.storage?.recording == true
             val before = state.value.revision
             var timedOut: RobotRequestException? = null
             try {
                 command(0x02, byteArrayOf(0))
             } catch (error: RobotRequestException) {
-                if (wasRecording && error.problem == RequestProblem.TIMED_OUT) timedOut = error
+                if (error.problem == RequestProblem.TIMED_OUT) timedOut = error
                 else throw error
             }
             val confirmed = withTimeoutOrNull(captureStatusTimeoutMillis) {

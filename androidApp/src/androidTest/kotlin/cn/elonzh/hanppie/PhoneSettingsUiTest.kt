@@ -30,19 +30,19 @@ class PhoneSettingsUiTest {
         var scenario: ActivityScenario<MainActivity>? = null
         try {
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            rule.onNodeWithContentDescription("设置").performClick()
-            rule.onNodeWithTag("settings-category-model").performClick()
+            rule.onNodeWithTag("navigate-4").performClick()
+            rule.onNodeWithTag("settings-category-model").performScrollTo().performClick()
             rule.waitUntil(5000) {
                 rule.onNodeWithText("API Key").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled) == null
             }
             rule.onNodeWithText("API Key").performTextReplacement(key)
-            rule.onNodeWithText("保存设置").performClick()
-            rule.waitUntil(10000) { rule.onAllNodesWithText("已保存").fetchSemanticsNodes().isNotEmpty() }
-            check(settingsFile.readBytes().toString(Charsets.ISO_8859_1).contains(key)) { "API key was not stored in DataStore" }
+            rule.waitUntil(10000) {
+                settingsFile.exists() && settingsFile.readBytes().toString(Charsets.ISO_8859_1).contains(key)
+            }
             scenario.close()
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            rule.onNodeWithContentDescription("设置").performClick()
-            rule.onNodeWithTag("settings-category-model").performClick()
+            rule.onNodeWithTag("navigate-4").performClick()
+            rule.onNodeWithTag("settings-category-model").performScrollTo().performClick()
             rule.waitUntil(5000) {
                 rule.onNodeWithText("API Key").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled) == null
             }

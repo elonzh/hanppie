@@ -7,7 +7,8 @@ import platform.Foundation.NSData
 interface IosPlatformServices {
     fun videoView(): UIView
     fun configureVideo(onFrame: (NSData, Long) -> Unit, onError: (String) -> Unit)
-    fun videoPacket(bytes: NSData)
+    fun videoPacket(bytes: NSData, refreshComplete: Boolean)
+    fun videoDiscontinuity()
     fun audioPacket(bytes: NSData)
     fun stopVideo()
     fun takePhoto(destinationPath: String, completion: (String?, String?) -> Unit)

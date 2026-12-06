@@ -160,13 +160,19 @@ internal val settingsJson = Json {
     ignoreUnknownKeys = true
 }
 
+private inline fun <reified T> decodeSanitized(raw: String, label: String): T = try {
+    settingsJson.decodeFromString<T>(raw)
+} catch (error: Exception) {
+    throw IllegalStateException("Failed to decode $label (${error::class.simpleName})")
+}
+
 internal class DataStoreSettingsStore(
     private val dataStore: DataStore<Preferences>,
 ) : SettingsStore {
     override suspend fun load(): SavedSettings {
         val preferences = dataStore.data.first()
         return preferences[Keys.settings]
-            ?.let { settingsJson.decodeFromString<SavedSettings>(it) }
+            ?.let { decodeSanitized<SavedSettings>(it, "settings") }
             ?: SavedSettings()
     }
 
@@ -202,7 +208,7 @@ internal class DataStoreSettingsStore(
     override suspend fun loadConnection(): ConnectionPreferences {
         val preferences = dataStore.data.first()
         return preferences[Keys.connection]
-            ?.let { settingsJson.decodeFromString<ConnectionPreferences>(it) }
+            ?.let { decodeSanitized<ConnectionPreferences>(it, "connection") }
             ?.normalized()
             ?: ConnectionPreferences.fresh()
     }

@@ -11,13 +11,13 @@ final class VideoPipeline {
     private var format: CMVideoFormatDescription?
     private var sps: Data?, pps: Data?
     private var waitingForKey = true
+    private var refreshReady = false
     private let lifecycleLock = NSLock()
     private var lifecycleGeneration = 0
     private var generation: Int {
         get { lifecycleLock.lock(); defer { lifecycleLock.unlock() }; return lifecycleGeneration }
         set { lifecycleLock.lock(); lifecycleGeneration = newValue; lifecycleLock.unlock() }
     }
-    private var recordingGeneration = 0
     private var frameCallback: ((Data, Int64) -> Void)?
     private var errorCallback: ((String) -> Void)?
     private let context = CIContext()
@@ -43,15 +43,29 @@ final class VideoPipeline {
             lifecycleLock.unlock()
         }
     }
-    func receive(_ bytes: Data) {
-        guard slots.wait(timeout: .now()) == .success else { queue.async { [weak self] in self?.waitingForKey = true }; return }
+    func noteDiscontinuity() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.waitingForKey = true
+            self.refreshReady = false
+        }
+    }
+    func receive(_ bytes: Data, refreshComplete: Bool) {
+        guard slots.wait(timeout: .now()) == .success else {
+            queue.async { [weak self] in
+                guard let self else { return }
+                self.waitingForKey = true
+                self.refreshReady = false
+            }
+            return
+        }
         queue.async { [weak self] in
             guard let self else { return }
             defer { self.slots.signal() }
-            do { try self.decode(bytes) } catch { self.report(error) }
+            do { try self.decode(bytes, refreshComplete: refreshComplete) } catch { self.report(error) }
         }
     }
-    private func decode(_ bytes: Data) throws {
+    private func decode(_ bytes: Data, refreshComplete: Bool) throws {
         var starts = [(Int, Int)]()
         let array = [UInt8](bytes)
         var index = 0
@@ -101,8 +115,15 @@ final class VideoPipeline {
                 // so queue wait time is included in freshness age (R3-ARCH P1-1 / R3-UI P1-4).
                 let decodedAt = CACurrentMediaTime()
                 let pipeline = Unmanaged<VideoPipeline>.fromOpaque(ref).takeUnretainedValue()
-                let token = Int(bitPattern: frameToken) - 1
-                pipeline.queue.async { guard pipeline.generation == token else { return }; pipeline.display(pixel, decodedAt: decodedAt) }
+                let encoded = Int(bitPattern: frameToken) - 1
+                let token = encoded >> 1
+                let frameRefreshComplete = (encoded & 1) != 0
+                pipeline.queue.async {
+                    guard pipeline.generation == token else { return }
+                    if frameRefreshComplete { pipeline.refreshReady = true }
+                    guard pipeline.refreshReady else { return }
+                    pipeline.display(pixel, decodedAt: decodedAt)
+                }
             }, decompressionOutputRefCon: Unmanaged.passUnretained(self).toOpaque())
             let decoderStatus = VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: format,
                 decoderSpecification: nil, imageBufferAttributes: [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA] as CFDictionary,
@@ -121,7 +142,8 @@ final class VideoPipeline {
         guard CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
             sampleCount: 1, sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1,
             sampleSizeArray: &length, sampleBufferOut: &sample) == noErr, let sample, let session else { throw MediaError.noFrame }
-        let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], frameRefcon: UnsafeMutableRawPointer(bitPattern: generation + 1), infoFlagsOut: nil)
+        let frameToken = (generation << 1) | (refreshComplete ? 1 : 0)
+        let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], frameRefcon: UnsafeMutableRawPointer(bitPattern: frameToken + 1), infoFlagsOut: nil)
         if status != noErr { resetDecoder(); throw NSError(domain: "H264", code: Int(status)) }
     }
     private func display(_ pixel: CVPixelBuffer, decodedAt: CFTimeInterval) {
@@ -239,7 +261,6 @@ final class VideoPipeline {
     func record(_ enabled: Bool, destinationPath: String?, completion: @escaping (String?, String?) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
-            self.recordingGeneration += 1
             if enabled {
                 guard let destinationPath, !destinationPath.isEmpty else {
                     DispatchQueue.main.async { completion(nil, MediaError.noFrame.localizedDescription) }
@@ -307,7 +328,7 @@ final class VideoPipeline {
     }
     private func resetDecoder() {
         if let session { VTDecompressionSessionInvalidate(session) }
-        session = nil; format = nil; waitingForKey = true
+        session = nil; format = nil; waitingForKey = true; refreshReady = false
     }
     private func reset() {
         resetDecoder(); sps = nil; pps = nil
@@ -317,7 +338,7 @@ final class VideoPipeline {
         displayLock.unlock()
     }
     func stop() { queue.sync {
-        generation += 1; recordingGeneration += 1; reset()
+        generation += 1; reset()
         lifecycleLock.lock()
         frameCallback = nil; errorCallback = nil
         lifecycleLock.unlock()

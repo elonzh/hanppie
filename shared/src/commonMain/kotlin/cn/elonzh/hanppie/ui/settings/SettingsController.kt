@@ -41,6 +41,7 @@ internal class SettingsController(
     private val commands = Channel<Command>(Channel.UNLIMITED)
     private val closed = AtomicBoolean(false)
     private val blockingCommands = AtomicInt(0)
+    private var lastPersistedModel = runtimeDefaults()
 
     init {
         scope.launch {
@@ -84,9 +85,10 @@ internal class SettingsController(
         when (command) {
             Command.Load -> try {
                 val saved = store.load()
+                lastPersistedModel = saved.model
                 apply(saved.copy(model = applyEnvironmentOverrides(saved.model)))
             } catch (error: Exception) {
-                settingsLogger.error(error) { "Could not load settings" }
+                settingsLogger.error { "Could not load settings: ${error::class.simpleName}" }
                 message.value = uiText(Res.string.settings_load_failed)
             }
             is Command.Save -> persist(command.settings, command.success, command.silentValidation)
@@ -100,14 +102,22 @@ internal class SettingsController(
     private suspend fun persist(settings: SavedSettings, success: StringResource?, silentValidation: Boolean) {
         try {
             // Saving a blank key intentionally clears the previously stored credential.
-            if (settings.model.apiKey.isNotBlank()) {
-                if (silentValidation && settings.model.validationError() != null) return
-                settings.model.validate()
+            val toPersist = if (settings.model.apiKey.isNotBlank() && settings.model.validationError() != null) {
+                if (silentValidation) {
+                    // Keep persisting unrelated settings domains while an incomplete model draft is being edited.
+                    settings.copy(model = lastPersistedModel)
+                } else {
+                    settings.model.validate()
+                    settings
+                }
+            } else {
+                settings
             }
-            store.save(settings)
+            store.save(toPersist)
+            lastPersistedModel = toPersist.model
             if (success != null) message.value = uiText(success)
         } catch (error: Exception) {
-            settingsLogger.error(error) { "Could not save settings" }
+            settingsLogger.error { "Could not save settings: ${error::class.simpleName}" }
             message.value = uiText(Res.string.settings_save_failed)
         }
     }

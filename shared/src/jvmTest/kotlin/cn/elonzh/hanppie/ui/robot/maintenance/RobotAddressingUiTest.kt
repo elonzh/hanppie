@@ -82,7 +82,7 @@ class RobotAddressingUiTest {
                 onNodeWithTag("addressing-end").performClick(); onNodeWithTag("addressing-confirm").performClick()
                 waitUntil(timeoutMillis = 3000) { onAllNodesWithTag("addressing-confirm").fetchSemanticsNodes().isEmpty() }
                 waitUntil(timeoutMillis = 3000) { !model.robotAddressing.state.value.busy && !model.state.value.busy }
-                onNodeWithTag("addressing-result").assertTextEquals("设备已应答结束请求")
+                onNodeWithTag("addressing-result").assertTextEquals("已结束编址")
             } finally { model.close() }
         }
 
@@ -206,7 +206,7 @@ class RobotAddressingUiTest {
                 model.connect("127.0.0.1", "12345678")
                 waitUntil(timeoutMillis = 5000) { model.state.value.connected && !model.state.value.busy }
                 onNodeWithTag("navigate-4").performClick()
-                onNodeWithTag("settings-category-robot").performClick()
+                onNodeWithTag("settings-category-robot").performScrollTo().performClick()
                 onNodeWithTag("settings-addressing-open").performScrollTo().performClick()
                 onNodeWithTag("robot-addressing-page").assertIsDisplayed()
                 onNodeWithTag("navigate-0").assertDoesNotExist(); onNodeWithTag("bottom-navigation").assertDoesNotExist()

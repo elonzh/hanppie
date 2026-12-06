@@ -30,8 +30,10 @@ interface RobotFileService : AutoCloseable {
 object RobotFilePath {
     private val protectedPaths = setOf("/python/python_raw.dsp")
 
-    fun isProtected(path: String): Boolean =
-        runCatching { normalize(path) in protectedPaths }.getOrDefault(false)
+    fun isProtected(path: String): Boolean = runCatching {
+        val normalized = normalize(path)
+        normalized in protectedPaths || protectedPaths.any { it.startsWith("$normalized/") }
+    }.getOrDefault(false)
 
     fun normalize(path: String): String {
         require(path.startsWith('/')) { "机内路径必须从 / 开始" }

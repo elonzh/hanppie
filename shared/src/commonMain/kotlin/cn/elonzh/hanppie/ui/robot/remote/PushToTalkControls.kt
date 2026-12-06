@@ -24,6 +24,7 @@ internal fun PushToTalkButton(
     state: PushToTalkState,
     enabled: Boolean,
     onPress: (Boolean) -> Unit,
+    onCancel: () -> Unit,
     onToggle: () -> Unit,
 ) {
     if (!controller.available) return
@@ -39,6 +40,7 @@ internal fun PushToTalkButton(
         selected = state.recording,
         modifier = Modifier.testTag("push-to-talk-button"),
         onPressChange = onPress,
+        onPressCancel = onCancel,
         onAccessibilityClick = onToggle,
     )
 }

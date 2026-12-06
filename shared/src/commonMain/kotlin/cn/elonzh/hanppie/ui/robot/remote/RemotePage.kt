@@ -235,8 +235,11 @@ internal fun RemotePage(
             CameraRequest.Idle, CameraRequest.Loading -> Unit
         }
     }
-    LaunchedEffect(onboardRecording) {
-        if (onboardRecording) {
+    LaunchedEffect(onboardRecording, cameraState.lastCaptureAction) {
+        if (onboardRecording && cameraState.lastCaptureAction != CaptureAction.STOP_RECORDING) {
+            sdAllowForceStop = false
+            if (sdNoticeDanger) sdNotice = null
+        } else if (!onboardRecording && cameraState.lastCaptureAction == CaptureAction.STOP_RECORDING) {
             sdAllowForceStop = false
             if (sdNoticeDanger) sdNotice = null
         }
@@ -335,6 +338,11 @@ internal fun RemotePage(
         talkPresses = if (pressed) previous + source else previous - source
         if (previous.isEmpty() && talkPresses.isNotEmpty()) (onPushToTalkStart ?: model::beginPushToTalk)()
         else if (previous.isNotEmpty() && talkPresses.isEmpty()) (onPushToTalkStop ?: model::endPushToTalk)()
+    }
+    fun cancelTalk(source: String) {
+        val previous = talkPresses
+        talkPresses = previous - source
+        if (previous.isNotEmpty() && talkPresses.isEmpty()) model.pushToTalk.cancel()
     }
     fun releaseTalk() { talkPresses = emptySet(); (onPushToTalkStop ?: model::endPushToTalk)() }
     val mediaState by mediaControls.state.collectAsState()
@@ -927,6 +935,7 @@ internal fun RemotePage(
                     if (pressed) { keyboardHints = false; focus.requestFocus() }
                     talkPress("pointer", pressed)
                 },
+                onCancel = { cancelTalk("pointer") },
                 onToggle = {
                     focus.requestFocus()
                     if (talk.recording) releaseTalk()
@@ -1239,7 +1248,7 @@ private fun SignalIndicator(quality: Int?) {
 
 @Composable internal fun HudIconButton(label: String, symbol: WorkbenchGlyph, enabled: Boolean = true,
     selected: Boolean = false, stateLabel: String? = null, artwork: DrawableResource? = null, modifier: Modifier = Modifier,
-    onPressChange: ((Boolean) -> Unit)? = null, onAccessibilityClick: (() -> Unit)? = null, action: () -> Unit = {}) {
+    onPressChange: ((Boolean) -> Unit)? = null, onPressCancel: (() -> Unit)? = null, onAccessibilityClick: (() -> Unit)? = null, action: () -> Unit = {}) {
     val colors = MiuixTheme.colorScheme
     val danger = cn.elonzh.hanppie.ui.design.HanppieTheme.colors.hudDanger
     val surface = when {
@@ -1254,6 +1263,7 @@ private fun SignalIndicator(quality: Int?) {
         else -> HanppieDesignTokens.RemoteHudContent
     }
     val currentOnPressChange by rememberUpdatedState(onPressChange)
+    val currentOnPressCancel by rememberUpdatedState(onPressCancel)
     val consumePress = onAccessibilityClick != null
     val holdModifier = if (onPressChange != null) {
         Modifier.pointerInput(enabled, consumePress) {
@@ -1262,15 +1272,20 @@ private fun SignalIndicator(quality: Int?) {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
                 if (consumePress) down.consume()
                 currentOnPressChange?.invoke(true)
+                var releasedNormally = false
                 try {
                     while (true) {
                         val event = awaitPointerEvent(pass)
                         val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (consumePress) pointer.consume()
-                        if (!pointer.pressed) break
+                        if (!pointer.pressed) {
+                            releasedNormally = true
+                            break
+                        }
                     }
                 } finally {
-                    currentOnPressChange?.invoke(false)
+                    if (releasedNormally) currentOnPressChange?.invoke(false)
+                    else (currentOnPressCancel ?: { currentOnPressChange?.invoke(false) })()
                 }
             }
         }

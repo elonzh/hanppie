@@ -104,7 +104,6 @@ import org.jetbrains.skia.Image
     LaunchedEffect(controls) {
         var previous = controls.requests.value
         controls.requests.collect { request ->
-            if (request.video != previous.video) playing = !playing
             if (request.retryVideo != previous.retryVideo) { playing = true; retryEpoch += 1 }
             if (request.photo != previous.photo) takePhoto()
             if (request.recording != previous.recording) toggleRecording()
@@ -124,9 +123,7 @@ import org.jetbrains.skia.Image
         val connectedAddress = state.connectedAddress
         val connectedRevision = connectionRevision
         if (state.connected && playing && streamEnabled && foreground) {
-            val refreshReady = kotlin.concurrent.atomics.AtomicBoolean(false)
             platform.configureVideo({ data, ageMillis ->
-                if (!refreshReady.load()) return@configureVideo
                 val decodedAt = kotlin.time.TimeSource.Monotonic.markNow() - ageMillis.coerceAtLeast(0L).milliseconds
                 val png = data.toByteArray()
                 scope.launch {
@@ -138,12 +135,11 @@ import org.jetbrains.skia.Image
                 }
             } }, { error -> scope.launch { if (active) { playing = false; controls.videoFailed(cn.elonzh.hanppie.ui.i18n.uiText(Res.string.media_video_failed)) } } })
             val assembler = cn.elonzh.hanppie.robot.media.H264FrameAssembler()
-            model.videoDiscontinuitySink = { refreshReady.store(false); assembler.reset() }
+            model.videoDiscontinuitySink = { assembler.reset(); platform.videoDiscontinuity() }
             model.videoSink = { bytes ->
                 assembler.accept(bytes).forEach { frame ->
                     val packet = if (frame.keyFrame) frame.withParameterSets() else frame.bytes
-                    platform.videoPacket(packet.toPlatformData())
-                    if (frame.refreshComplete) refreshReady.store(true)
+                    platform.videoPacket(packet.toPlatformData(), frame.refreshComplete)
                 }
             }
             model.audioSink = if (sound) { bytes -> platform.audioPacket(bytes.toPlatformData()) } else null

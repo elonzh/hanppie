@@ -38,16 +38,26 @@ class PhoneUiTest {
         rule.onNodeWithText("新脚本 · 未保存").assertExists()
         screenshot("script-keyboard")
         rule.runOnUiThread { rule.activity.window.insetsController?.hide(android.view.WindowInsets.Type.ime()) }
-        rule.onNodeWithContentDescription("设置").performClick()
+        rule.waitUntil(5000) { rule.onAllNodesWithTag("navigate-4").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("navigate-4").performClick()
         rule.onNodeWithTag("settings-category-about").performScrollTo().performClick()
         rule.onNodeWithTag("about-diagnostics").performClick()
         rule.onNodeWithText("暂无记录").assertIsDisplayed()
         screenshot("diagnostics")
-        rule.onNodeWithContentDescription("对话").performClick()
+        rule.onNodeWithTag("debug-back").performClick()
+        rule.waitUntil(5000) { rule.onAllNodesWithTag("navigate-3").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("navigate-3").performClick()
+        if (rule.onAllNodesWithTag("chat-index-start").fetchSemanticsNodes().isNotEmpty()) {
+            rule.onNodeWithTag("chat-index-start").performClick()
+        }
         rule.onNodeWithTag("chat-input").assertIsDisplayed()
         rule.onNodeWithContentDescription("语音输入").assertDoesNotExist()
         screenshot("chat")
-        rule.onNodeWithContentDescription("脚本").performClick()
+        if (rule.onAllNodesWithTag("chat-back").fetchSemanticsNodes().isNotEmpty()) {
+            rule.onNodeWithTag("chat-back").performClick()
+        }
+        rule.waitUntil(5000) { rule.onAllNodesWithTag("navigate-1").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("navigate-1").performClick()
         rule.runOnUiThread { rule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         rule.waitUntil(5000) { rule.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
         rule.onNodeWithText("新脚本 · 未保存").assertExists()

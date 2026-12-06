@@ -86,10 +86,11 @@ internal class ScriptAudioLibrary(
         try {
             state.value = state.value.copy(clips = repository.audio(scriptId).distinctBy { it.id }.sortedBy { it.id }, loading = false)
         } catch (error: CancellationException) {
+            state.value = ScriptAudioState()
             throw error
         } catch (error: Exception) {
             audioLogger.error(error) { "Could not load script audio" }
-            state.value = state.value.copy(loading = false, error = uiText(Res.string.script_audio_load_failed_value, error.message ?: error::class.simpleName.orEmpty()))
+            state.value = state.value.copy(loading = false, error = uiText(Res.string.script_audio_load_failed))
         }
     }
 
@@ -219,7 +220,7 @@ internal class ScriptAudioLibrary(
         } catch (error: Exception) {
             audioLogger.error(error) { "Script audio operation failed" }
             state.value = state.value.copy(error = if (error is ScriptAudioFailure) error.feedback
-                else uiText(Res.string.script_audio_operation_failed_value, error.message ?: error::class.simpleName.orEmpty()))
+                else uiText(Res.string.script_audio_operation_failed))
             throw error
         } finally {
             state.value = state.value.copy(busy = false)

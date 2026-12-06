@@ -120,7 +120,9 @@ class RobotCalibrationUiTest {
                 model.connect("127.0.0.2", "12345678")
                 waitUntil(timeoutMillis = 5000) { model.state.value.connected && !model.state.value.busy }
                 onNodeWithTag("calibration-observe").assertDoesNotExist(); assertTrue(wrong.calls.isEmpty())
-                model.disconnect(); onNodeWithTag("calibration-reconnect").performClick()
+                model.disconnect()
+                waitUntil(timeoutMillis = 3000) { !model.state.value.connected && onAllNodesWithTag("calibration-reconnect").fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithTag("calibration-reconnect").performClick()
                 waitUntil(timeoutMillis = 5000) { model.state.value.connected && !model.state.value.busy }
                 assertEquals(runtime.targets[0], runtime.targets[2]); assertTrue(fresh.calls.isEmpty())
                 onNodeWithTag("calibration-observe").performClick(); onNodeWithTag("calibration-confirm-cancel").performClick()
@@ -174,7 +176,7 @@ class RobotCalibrationUiTest {
                 setContent { TestWorkbenchTheme { Console(model, remember { mutableStateOf(EditorDocument()) }) } }
                 model.connect("127.0.0.1", "12345678")
                 waitUntil(timeoutMillis = 5000) { model.state.value.connected && !model.state.value.busy }
-                onNodeWithTag("navigate-4").performClick(); onNodeWithTag("settings-category-robot").performClick()
+                onNodeWithTag("navigate-4").performClick(); onNodeWithTag("settings-category-robot").performScrollTo().performClick()
                 onNodeWithTag("settings-calibration-open").performScrollTo().performClick()
                 onNodeWithTag("robot-calibration-page").assertIsDisplayed(); onNodeWithTag("navigate-0").assertDoesNotExist()
                 model.robotCalibration.begin(CalibrationKind.GIMBAL)

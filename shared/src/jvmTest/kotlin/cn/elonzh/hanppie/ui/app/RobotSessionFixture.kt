@@ -187,12 +187,14 @@ internal class RobotSessionFixture : RobotSession {
         override fun invalidateMode() { labUiState.value = cn.elonzh.hanppie.robot.lab.ui.LabUiState() }
         override suspend fun upload(source: String, title: String, audio: List<LabAudioClip>): LabUpload =
             LabUpload("hash", "0123456789abcdef0123456789abcdef", "0123456789abcdef", 0L)
-        override suspend fun start(): String {
+        override suspend fun start(): String = start(0L)
+        override suspend fun start(expectedStopFence: Long): String {
             labStartCount.incrementAndGet()
             labStartError?.let { throw it }
             return "0123456789abcdef0123456789abcdef"
         }
         override suspend fun stop() { labStopCount.incrementAndGet(); labUiState.value = cn.elonzh.hanppie.robot.lab.ui.LabUiState() }
+        override suspend fun stopRun(runId: String, sign: String): Boolean { stop(); return true }
         override suspend fun complete(runId: String): Boolean = true
     }
     override val files: RobotFileService = object : RobotFileService {

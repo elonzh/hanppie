@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import socket
 import threading
 import time
+from typing import cast
 
 import pytest
 
@@ -68,11 +70,12 @@ def test_app_connection_builds_setup_and_dispatches_video_and_battery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection = AppConnection("192.0.2.10", "b6359877")
-    connection.socket = FakeSocket()  # type: ignore[assignment]
+    fake_sock = FakeSocket()
+    connection.socket = cast("socket.socket", fake_sock)
     monkeypatch.setattr("hanppie.connection.time.sleep", lambda _seconds: None)
 
     connection._send_connection_setup()
-    assert len(connection.socket.sent) == 19  # type: ignore[union-attr]
+    assert len(fake_sock.sent) == 19
     assert connection._sequence == 10091
 
     videos: list[object] = []
@@ -197,6 +200,9 @@ def test_app_connection_waits_for_early_ack_and_expires_control_leases() -> None
         is None
     )
 
+    tick_sock = FakeSocket()
+    connection.socket = cast("socket.socket", tick_sock)
+    connection.connected = True
     connection.set_control_payload(b"motion", lease_seconds=1)
     zero_cmd = (2, 4, 0, 4, 0x69, b"zero")
     connection.set_periodic_duss(
@@ -207,15 +213,31 @@ def test_app_connection_waits_for_early_ack_and_expires_control_leases() -> None
     )
     assert connection._control_deadline is not None
     deadline = connection._control_deadline
-    active_payload, periodic = connection._control_tick_state(deadline - 0.1)
-    assert active_payload == b"motion"
-    assert periodic
+    connection._last_rx = deadline
 
-    neutral_payload, periodic = connection._control_tick_state(deadline + 0.1)
-    assert neutral_payload == protocol.NEUTRAL_CONTROL
-    assert periodic == (zero_cmd,)
-    _, after_expire = connection._control_tick_state(deadline + 0.2)
-    assert after_expire == ()
+    tick_sock.sent.clear()
+    connection._run_control_tick(deadline - 0.1)
+    active_frames = [
+        f for raw, _ in tick_sock.sent for f in protocol.parse_duss_frames(raw) if f.valid
+    ]
+    assert any(f.payload == b"motion" for f in active_frames)
+    assert any(f.cmdset == 4 and f.cmdid == 0x69 and f.payload == b"moving" for f in active_frames)
+
+    tick_sock.sent.clear()
+    connection._run_control_tick(deadline + 0.1)
+    expired_frames = [
+        f for raw, _ in tick_sock.sent for f in protocol.parse_duss_frames(raw) if f.valid
+    ]
+    assert any(f.payload == protocol.NEUTRAL_CONTROL for f in expired_frames)
+    assert any(f.cmdset == 4 and f.cmdid == 0x69 and f.payload == b"zero" for f in expired_frames)
+    assert not connection._pending_stops
+
+    tick_sock.sent.clear()
+    connection._run_control_tick(deadline + 0.2)
+    after_frames = [
+        f for raw, _ in tick_sock.sent for f in protocol.parse_duss_frames(raw) if f.valid
+    ]
+    assert not any(f.cmdset == 4 and f.cmdid == 0x69 for f in after_frames)
 
     # Public scheduling API must reject unbounded or unstopped mechanical leases.
     with pytest.raises(ValueError, match="lease_seconds"):
@@ -228,7 +250,7 @@ def test_app_connection_waits_for_early_ack_and_expires_control_leases() -> None
 
 def test_open_outer_session_raises_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     connection = AppConnection("192.0.2.10", "b6359877")
-    connection.socket = FakeSocket()  # type: ignore[assignment]
+    connection.socket = cast("socket.socket", FakeSocket())
     monkeypatch.setattr("hanppie.connection.select.select", lambda *_args: ([], [], []))
     with pytest.raises(TimeoutError, match="preconnect timed out"):
         connection._open_outer_session(timeout=0.02)
@@ -264,6 +286,9 @@ def test_pinned_ip_ignores_unrelated_broadcast_and_periodic_on_expire_emits_zero
     assert connection.info.mac == ""
 
     # Expiry stop command must be emitted once when a periodic lease expires.
+    tick_sock = FakeSocket()
+    connection.socket = cast("socket.socket", tick_sock)
+    connection.connected = True
     zero_cmd = (2, 4, 0, 4, 0x69, b"zero")
     connection.set_periodic_duss(
         "gimbal",
@@ -273,10 +298,20 @@ def test_pinned_ip_ignores_unrelated_broadcast_and_periodic_on_expire_emits_zero
     )
     deadline = connection._periodic_duss["gimbal"][1]
     assert deadline is not None
-    _, first_expired = connection._control_tick_state(deadline + 0.01)
-    assert first_expired == (zero_cmd,)
-    _, after_expired = connection._control_tick_state(deadline + 0.05)
-    assert after_expired == ()
+    connection._last_rx = deadline
+    connection._run_control_tick(deadline + 0.01)
+    first_frames = [
+        f for raw, _ in tick_sock.sent for f in protocol.parse_duss_frames(raw) if f.valid
+    ]
+    assert any(f.cmdset == 4 and f.cmdid == 0x69 and f.payload == b"zero" for f in first_frames)
+    assert not connection._pending_stops
+
+    tick_sock.sent.clear()
+    connection._run_control_tick(deadline + 0.05)
+    after_frames = [
+        f for raw, _ in tick_sock.sent for f in protocol.parse_duss_frames(raw) if f.valid
+    ]
+    assert not any(f.cmdset == 4 and f.cmdid == 0x69 for f in after_frames)
 
 
 def test_blocking_user_callback_does_not_deadlock_ack_delivery() -> None:
@@ -313,7 +348,7 @@ def test_rx_timeout_disconnects_sends_failsafe_zeroes_and_wakes_waiters(
 ) -> None:
     connection = AppConnection("192.0.2.10", "b6359877", rx_timeout=0.05)
     fake_sock = FakeSocket()
-    connection.socket = fake_sock  # type: ignore[assignment]
+    connection.socket = cast("socket.socket", fake_sock)
     connection.connected = True
     connection._last_rx = time.monotonic() - 1.0
     zero_cmd = (2, 4, 0, 4, 0x69, b"zero")
@@ -351,7 +386,7 @@ def test_expired_stop_obligation_survives_first_send_failure_and_truncated_outer
             super().sendto(payload, target)
 
     sock = FlakySocket()
-    connection.socket = sock  # type: ignore[assignment]
+    connection.socket = cast("socket.socket", sock)
     connection.connected = True
     connection._last_rx = time.monotonic()
 
@@ -401,7 +436,7 @@ def test_expired_stop_obligation_survives_first_send_failure_and_truncated_outer
 def test_unidirectional_rx_staleness_zeroes_control_tick() -> None:
     connection = AppConnection("192.0.2.10", "b6359877", rx_timeout=5.0)
     sock = FakeSocket()
-    connection.socket = sock  # type: ignore[assignment]
+    connection.socket = cast("socket.socket", sock)
     connection.connected = True
     now = time.monotonic()
     connection._last_rx = now - 0.6  # > 0.5s freshness threshold, < 5.0s hard timeout

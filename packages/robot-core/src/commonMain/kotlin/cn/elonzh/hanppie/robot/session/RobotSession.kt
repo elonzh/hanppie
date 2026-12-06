@@ -58,13 +58,10 @@ interface RobotLabSession {
     fun invalidateMode()
     suspend fun upload(source: String, title: String, audio: List<LabAudioClip> = emptyList()): LabUpload
     suspend fun start(): String
-    suspend fun start(expectedStopFence: Long): String = start()
+    suspend fun start(expectedStopFence: Long): String
     suspend fun stop()
     /** Stops a preserved remote run using saved program metadata after reconnect; returns true only if a stop frame was dispatched. */
-    suspend fun stopRun(runId: String, sign: String): Boolean {
-        stop()
-        return true
-    }
+    suspend fun stopRun(runId: String, sign: String): Boolean
     suspend fun complete(runId: String): Boolean
 }
 

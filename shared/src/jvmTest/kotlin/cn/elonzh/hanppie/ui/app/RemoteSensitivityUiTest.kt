@@ -29,7 +29,7 @@ class RemoteSensitivityUiTest {
             waitUntil(timeoutMillis = 5_000) { model.remoteEnabled.value }
             onNodeWithTag("remote-surface").requestFocus()
             onNodeWithTag("remote-surface").performKeyInput { keyDown(Key.W); keyDown(Key.DirectionUp) }
-            waitUntil(timeoutMillis = 5_000) { abs(model.remoteInput.value[0] - .325) < 1e-6 && model.remoteInput.value[3] == 45.0 }
+            waitUntil(timeoutMillis = 5_000) { abs(model.remoteInput.value[0] - .325) < 1e-6 && model.remoteInput.value[3] == 30.0 }
             runOnIdle { model.controlSettings.value = model.controlSettings.value.copy(inputSensitivities = InputSensitivities()) }
             waitUntil(timeoutMillis = 5_000) { model.remoteInput.value.all { it == 0.0 } }
             mainClock.advanceTimeBy(200); waitForIdle()

@@ -244,6 +244,9 @@ class CoreReviewRegressionTest {
                     override suspend fun requestLab(id: Int, payload: ByteArray): ByteArray = byteArrayOf(0)
                     override fun setLabRun(runId: String?) = Unit
                     override fun labMode(running: Boolean) = Unit
+                    override suspend fun <T> withLabAccess(owner: Any, action: suspend () -> T): T = action()
+                    override fun isLabOwner(owner: Any): Boolean = true
+                    override fun clearLabRunIfOwner(owner: Any): Boolean { setLabRun(null); return true }
                 }
                 val controller = LabController(fakeChannel, { })
                 val uploaded = controller.upload("def start():\n    pass\n", "Local")

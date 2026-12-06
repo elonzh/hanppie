@@ -1,3 +1,5 @@
+__all__ = ["start"]
+
 REPEAT_COUNT = 2
 NOTES = (
     rm_define.media_sound_solmization_1C,

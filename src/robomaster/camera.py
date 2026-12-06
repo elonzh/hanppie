@@ -15,9 +15,11 @@
 
 
 import numpy
-import audioop
 import wave
 import time
+# Modified by Hanppie: Python 3.13 removed stdlib ``audioop``; resample mono
+# 16-bit PCM with PyAV instead so the bundled SDK remains importable on 3.10+.
+import av
 from . import module
 from . import conn
 from . import protocol
@@ -30,6 +32,26 @@ __all__ = ['Camera', 'EPCamera', 'TelloCamera', 'STREAM_360P', 'STREAM_540P', 'S
 STREAM_360P = "360p"
 STREAM_540P = "540p"
 STREAM_720P = "720p"
+
+
+def _resample_mono_s16(data, input_rate, output_rate):
+    if not data:
+        return b""
+    samples = len(data) // 2
+    if samples == 0:
+        return b""
+    frame = av.AudioFrame(format="s16", layout="mono", samples=samples)
+    frame.sample_rate = input_rate
+    frame.planes[0].update(data[: samples * 2])
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=output_rate)
+    chunks = []
+    for converted in (resampler.resample(frame), resampler.resample(None)):
+        outputs = converted if isinstance(converted, list) else ([converted] if converted else [])
+        for output in outputs:
+            if output is None or not output.planes:
+                continue
+            chunks.append(bytes(output.planes[0])[: int(output.samples) * 2])
+    return b"".join(chunks)
 
 
 class Camera(object):
@@ -373,8 +395,8 @@ class EPCamera(module.Module, Camera):
 
             if sample_rate != 48000:
                 data = b''.join(frames)
-                converted = audioop.ratecv(data, 2, 1, 48000, sample_rate, None)
-                wf.writeframes(converted[0])
+                # Modified by Hanppie: replace removed audioop.ratecv with PyAV resampling.
+                wf.writeframes(_resample_mono_s16(data, 48000, sample_rate))
             wf.close()
         except Exception as e:
             logger.error("Camera: record_audio, exception {0}".format(e))

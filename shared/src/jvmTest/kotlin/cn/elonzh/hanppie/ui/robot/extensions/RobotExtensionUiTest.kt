@@ -109,7 +109,7 @@ class RobotExtensionUiTest {
         try {
             setContent { TestWorkbenchTheme { Console(model, remember { mutableStateOf(EditorDocument()) }) } }
             model.connect("127.0.0.1", "12345678"); waitUntil(timeoutMillis = 5000) { model.state.value.connected && extensionIdle(model) }
-            onNodeWithTag("navigate-4").performClick(); onNodeWithTag("settings-category-robot").performClick()
+            onNodeWithTag("navigate-4").performClick(); onNodeWithTag("settings-category-robot").performScrollTo().performClick()
             onNodeWithTag("settings-extensions-open").performScrollTo()
             saveExtension("extensions-entry-settings", onNode(isRoot() and hasAnyDescendant(hasTestTag("settings-extensions-open"))))
             onNodeWithTag("settings-extensions-open").performClick()

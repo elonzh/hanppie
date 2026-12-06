@@ -38,6 +38,7 @@ internal data class RobotCameraUiState(
     val storage: CameraStorageStatus? = null,
     val formatRequest: CameraRequest<Unit> = CameraRequest.Idle,
     val capture: CameraRequest<CaptureAction> = CameraRequest.Idle,
+    val lastCaptureAction: CaptureAction? = null,
     val imaging: CameraImagingStatus? = null,
     val photoSize: CameraRequest<CameraPhotoSize> = CameraRequest.Idle,
     val cameraSwitch: CameraRequest<Int> = CameraRequest.Idle,
@@ -77,9 +78,15 @@ internal class RobotCameraController(private val scope: CoroutineScope) {
                         formatRequest = if (previous.formatRequest is CameraRequest.Failed && status.storage?.formatting == true) {
                             CameraRequest.Idle
                         } else previous.formatRequest,
-                        capture = if (previous.capture is CameraRequest.Failed && status.storage?.recording == true) {
-                            CameraRequest.Idle
-                        } else previous.capture,
+                        capture = when {
+                            previous.capture is CameraRequest.Failed &&
+                                previous.lastCaptureAction == CaptureAction.START_RECORDING &&
+                                status.storage?.recording == true -> CameraRequest.Idle
+                            previous.capture is CameraRequest.Failed &&
+                                previous.lastCaptureAction == CaptureAction.STOP_RECORDING &&
+                                status.storage?.recording == false -> CameraRequest.Idle
+                            else -> previous.capture
+                        },
                     )
                 }
                 if (status.timeSynced == false && !current.autoSyncAttempted)
@@ -135,7 +142,7 @@ internal class RobotCameraController(private val scope: CoroutineScope) {
 
     fun capture(action: CaptureAction) {
         val current = binding ?: return
-        work(current, current.storage, { old, value -> old.copy(capture = value) },
+        work(current, current.storage, { old, value -> old.copy(capture = value, lastCaptureAction = action) },
             errorMessage = { error -> uiText(when {
                 error is IllegalStateException -> Res.string.camera_capture_unavailable
                 error is RobotRequestException && error.problem == RequestProblem.REJECTED -> Res.string.camera_capture_rejected

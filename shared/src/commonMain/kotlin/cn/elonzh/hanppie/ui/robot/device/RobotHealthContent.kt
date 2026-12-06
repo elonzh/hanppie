@@ -96,11 +96,19 @@ internal fun RobotHealthContent(
                 } else {
                     val modules = health.modules
                     val alerts = health.issues.count { it.severity >= 2 }
+                    var waitTimedOut by remember(connected, modules != null) { mutableStateOf(false) }
+                    LaunchedEffect(connected, modules == null) {
+                        waitTimedOut = false
+                        if (connected && modules == null) {
+                            kotlinx.coroutines.delay(5_000)
+                            waitTimedOut = true
+                        }
+                    }
                     val statusText = tr(
                         when {
-                            modules == null -> Res.string.health_waiting
-                            modules.isEmpty() -> Res.string.health_empty_modules
                             alerts > 0 -> Res.string.health_alerts
+                            modules == null && !waitTimedOut -> Res.string.health_waiting
+                            modules.isNullOrEmpty() -> Res.string.health_empty_modules
                             else -> Res.string.health_no_alerts
                         },
                         alerts,
@@ -140,9 +148,8 @@ internal fun RobotHealthContent(
                         }
                     }
 
-                    if (modules != null) {
-                        val visibleIssues = health.issues.filter { allMessages || it.severity >= 2 }
-                        if (visibleIssues.isNotEmpty()) {
+                    val visibleIssues = health.issues.filter { allMessages || it.severity >= 2 }
+                    if (visibleIssues.isNotEmpty()) {
                             SettingsDivider(horizontalPadding = 0.dp)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 visibleIssues.forEach { issue ->
@@ -182,7 +189,6 @@ internal fun RobotHealthContent(
                                 Text(tr(if (allMessages) Res.string.health_hide_information else Res.string.health_show_information))
                             }
                         }
-                    }
                 }
             }
         }

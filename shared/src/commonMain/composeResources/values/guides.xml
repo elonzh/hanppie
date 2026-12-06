@@ -16,16 +16,16 @@
     <string name="guide_connection_title">Connecting</string>
     <string name="guide_connection_summary">Direct mode, router setup, and connection status</string>
     <string name="guide_connection_direct_title">Direct mode</string>
-    <string name="guide_connection_direct_body">Set the robot mode switch to Direct, join the hotspot on its label (default RMS1-XXXXXX, password 12341234) in system Wi-Fi settings, then tap Connect automatically on Home.</string>
+    <string name="guide_connection_direct_body">Set the robot mode switch to Direct, join the hotspot shown on its label in system Wi-Fi settings, then tap Connect automatically on Home.</string>
     <string name="guide_connection_router_title">Router mode</string>
     <string name="guide_connection_router_body">Set the mode switch to Router, enter your Wi-Fi name and password in Connection guide → Router mode to generate a QR code, tap Start waiting for scan, and press the robot Connect button to scan.</string>
     <string name="guide_connection_status_title">Status pill and switching</string>
     <string name="guide_connection_status_body">The connection pill in the top-right corner of every screen shows the link mode and battery. Tap it for address, signal, disconnecting, switching robots, or diagnostics.</string>
 
     <string name="guide_driving_title">Driving &amp; controls</string>
-    <string name="guide_driving_summary">Sticks, keyboard, gamepad, gears, and firing</string>
+    <string name="guide_driving_summary">Sticks, keyboard, gyroscope aiming, gears, and firing</string>
     <string name="guide_driving_controls_title">Chassis and gimbal</string>
-    <string name="guide_driving_controls_body">Tap Start control on Home to enter the fullscreen cockpit. Use dual touch sticks on mobile, WASD + Q/E + arrow keys on desktop, or a controller / gyroscope aiming. Customize keys in Settings → Shortcuts.</string>
+    <string name="guide_driving_controls_body">Tap Start control on Home to enter the fullscreen cockpit. Use dual touch sticks on mobile, WASD + Q/E + arrow keys on desktop, or gyroscope aiming where supported. Customize keys in Settings → Shortcuts.</string>
     <string name="guide_driving_gear_fire_title">Gears, firing, and zoom</string>
     <string name="guide_driving_gear_fire_body">Switch gears 1–5, toggle infrared or gel beads, and adjust camera zoom. Tap the top heading indicator to recenter the gimbal; press Esc to stop gyroscope aiming or exit the cockpit.</string>
     <string name="guide_driving_media_title">Capture and intercom</string>

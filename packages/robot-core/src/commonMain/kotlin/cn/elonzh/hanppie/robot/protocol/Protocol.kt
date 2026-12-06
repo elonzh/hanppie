@@ -7,9 +7,13 @@ fun String.hexBytes(): ByteArray {
 fun ByteArray.hex(): String = joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
 internal fun ByteArray.u8(index: Int) = this[index].toInt() and 255
 internal fun ByteArray.u16(index: Int) = u8(index) or (u8(index + 1) shl 8)
+internal fun ByteArray.u32(index: Int): Long = (0..3).fold(0L) { bits, i -> bits or (u8(index + i).toLong() shl (i * 8)) }
 internal fun ByteArray.put16(index: Int, value: Int) {
     this[index] = value.toByte()
     this[index + 1] = (value ushr 8).toByte()
+}
+internal fun ByteArray.put32(index: Int, value: Long) {
+    repeat(4) { this[index + it] = (value ushr (it * 8)).toByte() }
 }
 
 /** App wire format, ported from the packet-tested Hanppie Python implementation. */
@@ -35,7 +39,6 @@ object Protocol {
 
     // DUSS packet attributes (attr)
     const val ATTR_NO_ACK = 0x00
-    const val ATTR_NEED_ACK_NO_FINISH = 0x20
     const val ATTR_NEED_ACK = 0x40
     const val ATTR_ACK = 0x80
     const val ATTR_RESP_NEED_ACK = 0xc0
@@ -59,7 +62,6 @@ object Protocol {
     const val CMDSET_COMMON = 0x00
     const val CMDSET_SPECIAL = 0x01
     const val CMDSET_CAMERA = 0x02
-    const val CMDSET_FC = 0x03
     const val CMDSET_GIMBAL = 0x04
     const val CMDSET_WIFI = 0x07
     const val CMDSET_DM368 = 0x08
@@ -101,7 +103,6 @@ object Protocol {
     const val CMD_RM_GAMECTRL_CMD = 0x0a
     const val CMD_RM_MODULE_STATUS_PUSH = 0x12
     const val CMD_RM_WORK_MODE_SET = 0x19
-    const val CMD_RM_PLAY_SOUND = 0x1a
     const val CMD_RM_SET_SPEAKER_VOLUME = 0x1b
     const val CMD_RM_GET_SPEAKER_VOLUME = 0x1c
     const val CMD_RM_AUDIO_TO_APP = 0x1d
@@ -134,7 +135,6 @@ object Protocol {
 
     // Virtual Bus command IDs (cmdset 0x48)
     const val CMD_VBUS_ADD_NODE = 0x01
-    const val CMD_VBUS_NODE_RESET = 0x02
     const val CMD_VBUS_ADD_MSG = 0x03
     const val CMD_VBUS_DEL_MSG = 0x04
     const val CMD_VBUS_DATA_ANALYSIS = 0x08
@@ -146,7 +146,6 @@ object Protocol {
     const val MODE_NORMAL = "000300"
     const val MODE_LAB = "020302"
     const val MODE_REMOTE = "0b0300"
-    const val MODE_EXIT_PREF = "010300"
 
     // Official RoboMaster App ActionPlaySound / RecordAudioPanel.StopSoundFile(soundId) stop frame
     // (HDVT_UAV, cmdset 0x3f, cmdid 0xb3):

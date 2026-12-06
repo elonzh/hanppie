@@ -114,7 +114,6 @@ import kotlinx.coroutines.withContext
     LaunchedEffect(controls) {
         var previous = controls.requests.value
         controls.requests.collect { request ->
-            if (request.video != previous.video) playing = !playing
             if (request.retryVideo != previous.retryVideo) { playing = true; retryEpoch += 1 }
             if (request.photo != previous.photo) takePhoto()
             if (request.recording != previous.recording) toggleRecording()

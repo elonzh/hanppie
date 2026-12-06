@@ -19,7 +19,8 @@ final class ApplePlatformServices: NSObject, IosPlatformServices {
     func configureVideo(onFrame: @escaping (Data, KotlinLong) -> Void, onError: @escaping (String) -> Void) {
         video.configure(frame: { onFrame($0, KotlinLong(value: $1)) }, error: onError)
     }
-    func videoPacket(bytes: Data) { video.receive(bytes) }
+    func videoPacket(bytes: Data, refreshComplete: Bool) { video.receive(bytes, refreshComplete: refreshComplete) }
+    func videoDiscontinuity() { video.noteDiscontinuity() }
     func audioPacket(bytes: Data) {
         let data = bytes
         DispatchQueue.main.async { [weak self] in

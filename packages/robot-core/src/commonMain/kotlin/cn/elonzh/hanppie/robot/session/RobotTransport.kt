@@ -25,7 +25,6 @@ interface RobotDatagram : AutoCloseable {
 }
 
 class RobotRouteException(message: String, cause: Throwable? = null) : Exception(message, cause)
-internal class RobotReceiveTimeout : Exception()
 
 data class RobotFtpEntry(val name: String, val kind: RobotFileKind, val size: Long, val modifiedAtEpochMillis: Long? = null)
 

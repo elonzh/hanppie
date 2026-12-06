@@ -16,16 +16,16 @@
     <string name="guide_connection_title">连接机器人</string>
     <string name="guide_connection_summary">直连模式、路由器配网与状态查看</string>
     <string name="guide_connection_direct_title">直连模式</string>
-    <string name="guide_connection_direct_body">将机器人模式开关拨至直连，在系统 Wi-Fi 中连接机身热点（默认 RMS1-XXXXXX，初始密码 12341234），返回首页点击“自动连接”即可。</string>
+    <string name="guide_connection_direct_body">将机器人模式开关拨至直连，在系统 Wi-Fi 中连接机身标签上标注的热点，返回首页点击“自动连接”即可。</string>
     <string name="guide_connection_router_title">路由器模式</string>
     <string name="guide_connection_router_body">将模式开关拨至路由器，在“连接引导 → 路由器模式”输入当前 Wi-Fi 名称和密码生成二维码，点击“开始等待扫码”后短按机器人连接按键扫码，完成后自动连接。</string>
     <string name="guide_connection_status_title">顶栏状态与切换</string>
     <string name="guide_connection_status_body">任意页面右上角的连接状态胶囊都会显示当前连接方式与电量。点击可查看地址、信号、断开连接、添加或更换机器人，或进入诊断页。</string>
 
     <string name="guide_driving_title">驾驶与操控</string>
-    <string name="guide_driving_summary">摇杆、键盘、手柄、档位与发射</string>
+    <string name="guide_driving_summary">摇杆、键盘、体感瞄准、档位与发射</string>
     <string name="guide_driving_controls_title">底盘与云台控制</string>
-    <string name="guide_driving_controls_body">连接后点击首页“开始操控”进入全屏驾驶舱。触摸屏使用左摇杆移动底盘、右摇杆转动云台；桌面端使用 WASD 移动、Q/E 转向、方向键瞄准；也支持外接手柄与体感瞄准，按键可在“设置 → 快捷键”自定义。</string>
+    <string name="guide_driving_controls_body">连接后点击首页“开始操控”进入全屏驾驶舱。触摸屏使用左摇杆移动底盘、右摇杆转动云台；桌面端使用 WASD 移动、Q/E 转向、方向键瞄准；移动端也支持体感瞄准，按键可在“设置 → 快捷键”自定义。</string>
     <string name="guide_driving_gear_fire_title">档位、发射与变焦</string>
     <string name="guide_driving_gear_fire_body">支持 1–5 档速度切换、红外与水弹模式切换以及画面变焦。点击顶部角度指示器可使云台回中；按 Esc 可退出体感瞄准或离开驾驶舱。</string>
     <string name="guide_driving_media_title">拍录与语音对讲</string>

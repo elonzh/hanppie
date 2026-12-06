@@ -109,7 +109,7 @@ class RobotArmUiTest {
             setContent { TestWorkbenchTheme { Console(model, remember { mutableStateOf(EditorDocument()) }) } }
             model.connect("127.0.0.1", "12345678"); waitUntil(timeoutMillis = 5000) { model.state.value.connected && armIdle(model) }
             assertTrue(service.calls.none { it == "observe:true" })
-            onNodeWithTag("navigate-4").performClick(); onNodeWithTag("settings-category-robot").performClick()
+            onNodeWithTag("navigate-4").performClick(); onNodeWithTag("settings-category-robot").performScrollTo().performClick()
             onNodeWithTag("settings-arm-open").performScrollTo().performClick()
             waitUntil(timeoutMillis = 3000) { service.state.value.observation == ArmObservation.ACTIVE && armIdle(model) }
             onNodeWithTag("arm-page").assertIsDisplayed(); onNodeWithTag("navigate-0").assertDoesNotExist()

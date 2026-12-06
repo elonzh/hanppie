@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from .. import protocol
 from ..connection import AppConnection
@@ -110,7 +110,7 @@ def encode_speaker_pcm(pcm: bytes) -> bytes:
     return bytes(encoded)
 
 
-def _append_encoded_packets(encoded: bytearray, packets: Iterable[Any]) -> None:
+def _append_encoded_packets(encoded: bytearray, packets: Iterable[av.Packet]) -> None:
     for packet in packets:
         payload = bytes(packet)
         encoded.extend(len(payload).to_bytes(2, "little"))
@@ -123,6 +123,25 @@ def build_audio_block(payload: bytes, index: int) -> bytes:
     if not 0 <= index <= 0xFFFF:
         raise ValueError("audio block index must be between 0 and 65535")
     return index.to_bytes(2, "big") + b"\x00\x00\x00" + len(payload).to_bytes(2, "little") + payload
+
+
+def _resample_frames_to_mono_s16(
+    frames: Iterable[av.AudioFrame],
+    resampler: av.AudioResampler,
+) -> bytes:
+    chunks: list[bytes] = []
+    for frame in frames:
+        try:
+            converted = resampler.resample(frame)
+        except Exception:
+            continue
+        outputs = converted if isinstance(converted, list) else [converted]
+        for output in outputs:
+            if output is None or not output.planes:
+                continue
+            byte_count = int(output.samples) * MICROPHONE_CHANNELS * MICROPHONE_SAMPLE_WIDTH
+            chunks.append(bytes(output.planes[0])[:byte_count])
+    return b"".join(chunks)
 
 
 class OpusDecoder:
@@ -154,19 +173,7 @@ class OpusDecoder:
             decoded = self._codec.decode(av.Packet(payload))
         except Exception:
             return None
-        chunks: list[bytes] = []
-        for frame in decoded:
-            try:
-                converted = self._resampler.resample(frame)
-            except Exception:
-                continue
-            frames = converted if isinstance(converted, list) else [converted]
-            for output in frames:
-                if output is None or not output.planes:
-                    continue
-                byte_count = int(output.samples) * MICROPHONE_CHANNELS * MICROPHONE_SAMPLE_WIDTH
-                chunks.append(bytes(output.planes[0])[:byte_count])
-        return b"".join(chunks) or None
+        return _resample_frames_to_mono_s16(decoded, self._resampler) or None
 
 
 class Audio:

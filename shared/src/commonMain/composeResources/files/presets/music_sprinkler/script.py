@@ -1,8 +1,9 @@
+__all__ = ["start"]
+
 REPEAT_COUNT = 1
 BEAT_SECONDS = 0.55
 TRANS_SPEED = 0.12
 
-__all__ = ["start"]
 
 # 经典民歌《兰花草》（胡适词，陈贤德/张弼曲，1=C 4/4 拍）
 # 共 4 个大乐句（8 小节，每句 8 拍 / 4.4 秒），全曲 32 拍约 17.6 秒。

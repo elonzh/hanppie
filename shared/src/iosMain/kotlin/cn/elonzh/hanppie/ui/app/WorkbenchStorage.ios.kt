@@ -47,7 +47,7 @@ internal actual fun createPlatformWorkbenchStorage(): WorkbenchStorage {
         owner = lease
         val sessions = SessionRepository(
             JsonlSessionEventStore(IosJournalDirectory(directory.toString())),
-            database.sessionProjectionDao(), database, recoverActiveRuns = lease != null, allowWrites = lease != null,
+            database.sessionProjectionDao(), database, ownsRuntime = lease != null,
         )
         return WorkbenchStorage(
             DataStoreSettingsStore(preferences),

@@ -19,7 +19,5 @@
 <key>NSMotionUsageDescription</key><string>Use device motion for gyroscope aiming and share motion readings with your robot when your Python program requests them.</string>
 <key>NSPhotoLibraryAddUsageDescription</key><string>Save photos and recordings from your robot camera when you choose.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-<key>UIFileSharingEnabled</key><true/>
-<key>LSSupportsOpeningDocumentsInPlace</key><true/>
 <key>ITSAppUsesNonExemptEncryption</key><false/>
 </dict></plist>

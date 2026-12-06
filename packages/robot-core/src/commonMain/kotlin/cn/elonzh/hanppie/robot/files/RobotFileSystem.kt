@@ -7,6 +7,8 @@ import cn.elonzh.hanppie.robot.session.RobotTransport
 import cn.elonzh.hanppie.robot.session.RobotTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.Sink
 import kotlinx.io.Source
@@ -22,6 +24,7 @@ class RobotFileSystem(
 ) : RobotFileService {
     private val clientsLock = RobotLock()
     private val activeClients = mutableSetOf<RobotFtpClient>()
+    private val mutationMutex = Mutex()
     @Volatile private var closed = false
 
     init { require(port in 1..65535) }
@@ -49,19 +52,21 @@ class RobotFileSystem(
 
     /** Uploads without overwriting: an occupied name becomes `name-2.ext`, `name-3.ext`, and so on. */
     override suspend fun upload(directory: String, preferredName: String, source: Source): RobotFileEntry =
-        withContext(Dispatchers.IO) {
-            val parent = RobotFilePath.normalize(directory)
-            val safeName = RobotFilePath.portableUploadName(preferredName)
-            withClient { ftp ->
-                val occupied = ftp.listFiles(parent).mapTo(mutableSetOf()) { it.name }
-                check(ftp.replyCode in 200..299) {
-                    "FTP 目录读取失败：${ftp.replyText}"
-                }
-                val name = uniqueName(parent, safeName, occupied)
-                val path = RobotFilePath.child(parent, name)
+        mutationMutex.withLock {
+            withContext(Dispatchers.IO) {
+                val parent = RobotFilePath.normalize(directory)
+                val safeName = RobotFilePath.portableUploadName(preferredName)
+                withClient { ftp ->
+                    val occupied = ftp.listFiles(parent).mapTo(mutableSetOf()) { it.name }
+                    check(ftp.replyCode in 200..299) {
+                        "FTP 目录读取失败：${ftp.replyText}"
+                    }
+                    val name = uniqueName(parent, safeName, occupied)
+                    val path = RobotFilePath.child(parent, name)
 
-                check(ftp.storeFile(path, source)) { "FTP 上传失败：${ftp.replyText}" }
-                RobotFileEntry(path, name, RobotFileKind.FILE, ftp.transferredBytes)
+                    check(ftp.storeFile(path, source)) { "FTP 上传失败：${ftp.replyText}" }
+                    RobotFileEntry(path, name, RobotFileKind.FILE, ftp.transferredBytes)
+                }
             }
         }
 
@@ -73,38 +78,44 @@ class RobotFileSystem(
         }
     }
 
-    override suspend fun createDirectory(parent: String, name: String): RobotFileEntry = withContext(Dispatchers.IO) {
-        val directory = RobotFilePath.normalize(parent)
-        val path = RobotFilePath.child(directory, RobotFilePath.requireName(name))
-        check(!RobotFilePath.isProtected(path)) { "保留路径不能由文件管理器创建" }
-        withClient { ftp ->
-            check(ftp.makeDirectory(path)) { "FTP 新建目录失败：${ftp.replyText}" }
-            RobotFileEntry(path, path.substringAfterLast('/'), RobotFileKind.DIRECTORY)
+    override suspend fun createDirectory(parent: String, name: String): RobotFileEntry = mutationMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val directory = RobotFilePath.normalize(parent)
+            val path = RobotFilePath.child(directory, RobotFilePath.requireName(name))
+            check(!RobotFilePath.isProtected(path)) { "保留路径不能由文件管理器创建" }
+            withClient { ftp ->
+                check(ftp.makeDirectory(path)) { "FTP 新建目录失败：${ftp.replyText}" }
+                RobotFileEntry(path, path.substringAfterLast('/'), RobotFileKind.DIRECTORY)
+            }
         }
     }
 
-    override suspend fun rename(path: String, newName: String): String = withContext(Dispatchers.IO) {
-        val source = RobotFilePath.normalize(path)
-        check(source != "/") { "FTP 根目录不能重命名" }
-        check(!RobotFilePath.isProtected(source)) { "Lab 当前上传槽位不能重命名" }
-        val destination = RobotFilePath.child(RobotFilePath.parent(source), RobotFilePath.requireName(newName))
-        check(!RobotFilePath.isProtected(destination)) { "不能覆盖 Lab 当前上传槽位" }
-        withClient { ftp ->
-            check(ftp.rename(source, destination)) { "FTP 重命名失败：${ftp.replyText}" }
+    override suspend fun rename(path: String, newName: String): String = mutationMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val source = RobotFilePath.normalize(path)
+            check(source != "/") { "FTP 根目录不能重命名" }
+            check(!RobotFilePath.isProtected(source)) { "Lab 当前上传槽位不能重命名" }
+            val destination = RobotFilePath.child(RobotFilePath.parent(source), RobotFilePath.requireName(newName))
+            check(!RobotFilePath.isProtected(destination)) { "不能覆盖 Lab 当前上传槽位" }
+            withClient { ftp ->
+                check(ftp.rename(source, destination)) { "FTP 重命名失败：${ftp.replyText}" }
+            }
+            destination
         }
-        destination
     }
 
     /** Directories are removed only when the server confirms they are empty; recursive deletion is intentionally absent. */
-    override suspend fun delete(entry: RobotFileEntry) = withContext(Dispatchers.IO) {
-        val path = RobotFilePath.normalize(entry.path)
-        check(path != "/") { "FTP 根目录不能删除" }
-        check(!RobotFilePath.isProtected(path)) { "Lab 当前上传槽位不能删除" }
-        withClient { ftp ->
-            val deleted = if (entry.isDirectory) ftp.removeDirectory(path) else ftp.deleteFile(path)
-            check(deleted) {
-                if (entry.isDirectory) "FTP 目录删除失败；请确认目录为空：${ftp.replyText}"
-                else "FTP 文件删除失败：${ftp.replyText}"
+    override suspend fun delete(entry: RobotFileEntry) = mutationMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val path = RobotFilePath.normalize(entry.path)
+            check(path != "/") { "FTP 根目录不能删除" }
+            check(!RobotFilePath.isProtected(path)) { "Lab 当前上传槽位不能删除" }
+            withClient { ftp ->
+                val deleted = if (entry.isDirectory) ftp.removeDirectory(path) else ftp.deleteFile(path)
+                check(deleted) {
+                    if (entry.isDirectory) "FTP 目录删除失败；请确认目录为空：${ftp.replyText}"
+                    else "FTP 文件删除失败：${ftp.replyText}"
+                }
             }
         }
     }
@@ -140,7 +151,10 @@ class RobotFileSystem(
         val stem = preferred.substring(0, dot)
         val extension = preferred.substring(dot)
         for (suffix in 2..999) {
-            val candidate = RobotFilePath.requireName("$stem-$suffix$extension")
+            val tag = "-$suffix"
+            val maxStemLength = (128 - extension.length - tag.length).coerceAtLeast(1)
+            val truncatedStem = stem.take(maxStemLength).trimEnd().ifEmpty { "u" }
+            val candidate = RobotFilePath.requireName("$truncatedStem$tag$extension")
             if (available(candidate)) return candidate
         }
         error("同名文件过多，请先整理当前目录")

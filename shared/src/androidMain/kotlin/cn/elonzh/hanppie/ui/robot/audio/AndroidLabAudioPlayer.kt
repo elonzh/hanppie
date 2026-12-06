@@ -25,15 +25,18 @@ internal class AndroidLabAudioPlayer : LabAudioPlayer {
     private var track: AudioTrack? = null
     private var codec: MediaCodec? = null
     private var playThread: Thread? = null
+    private var generation = 0L
+    private var activeCancelled: AtomicBoolean? = null
     private val isPaused = AtomicBoolean(false)
-    private val shouldStop = AtomicBoolean(false)
 
     override fun play(clip: LabAudioClip) {
         synchronized(lock) {
             stopLocked()
+            val playbackId = ++generation
+            val cancelled = AtomicBoolean(false)
+            activeCancelled = cancelled
             activeClip = clip
             isPaused.set(false)
-            shouldStop.set(false)
 
             _state.value = AudioPlaybackState(
                 playingClipId = clip.id,
@@ -69,12 +72,18 @@ internal class AndroidLabAudioPlayer : LabAudioPlayer {
                         )
                         .setBufferSizeInBytes(bufferSize)
                         .build()
-                    localTrack.play()
 
-                    synchronized(lock) {
-                        track = localTrack
-                        codec = localCodec
+                    val accepted = synchronized(lock) {
+                        if (generation != playbackId || cancelled.get()) {
+                            false
+                        } else {
+                            track = localTrack
+                            codec = localCodec
+                            true
+                        }
                     }
+                    if (!accepted) return@thread
+                    localTrack.play()
 
                     // Extract all frames
                     val packets = clip.packets
@@ -95,7 +104,7 @@ internal class AndroidLabAudioPlayer : LabAudioPlayer {
                     var presentationTimeUs = 0L
                     var totalPcmBytesWritten = 0L
 
-                    while (!outputDone && !shouldStop.get()) {
+                    while (!outputDone && !cancelled.get()) {
                         if (isPaused.get()) {
                             try {
                                 Thread.sleep(30)
@@ -124,7 +133,7 @@ internal class AndroidLabAudioPlayer : LabAudioPlayer {
 
                         var outIndex = localCodec.dequeueOutputBuffer(info, 10_000)
                         while (outIndex >= 0) {
-                            if (info.size > 0) {
+                            if (info.size > 0 && !cancelled.get()) {
                                 val outBuffer = localCodec.getOutputBuffer(outIndex)!!
                                 outBuffer.position(info.offset)
                                 outBuffer.limit(info.offset + info.size)
@@ -135,19 +144,21 @@ internal class AndroidLabAudioPlayer : LabAudioPlayer {
                                 if (written > 0) {
                                     totalPcmBytesWritten += written
                                     val elapsedMillis = (totalPcmBytesWritten * 1000L) / (48000L * 2L)
-                                    if (!isPaused.get() && !shouldStop.get()) {
-                                        _state.value = AudioPlaybackState(
-                                            playingClipId = clip.id,
-                                            isPlaying = true,
-                                            positionMillis = elapsedMillis.coerceAtMost(clip.durationMillis),
-                                            durationMillis = clip.durationMillis,
-                                        )
+                                    synchronized(lock) {
+                                        if (generation == playbackId && !isPaused.get() && !cancelled.get()) {
+                                            _state.value = AudioPlaybackState(
+                                                playingClipId = clip.id,
+                                                isPlaying = true,
+                                                positionMillis = elapsedMillis.coerceAtMost(clip.durationMillis),
+                                                durationMillis = clip.durationMillis,
+                                            )
+                                        }
                                     }
                                 }
                             }
                             outputDone = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                             localCodec.releaseOutputBuffer(outIndex, false)
-                            if (outputDone) break
+                            if (outputDone || cancelled.get()) break
                             outIndex = localCodec.dequeueOutputBuffer(info, 0)
                         }
                     }
@@ -159,7 +170,7 @@ internal class AndroidLabAudioPlayer : LabAudioPlayer {
                     runCatching { localCodec?.stop() }
                     runCatching { localCodec?.release() }
                     synchronized(lock) {
-                        if (playThread === thisThread) {
+                        if (generation == playbackId && playThread === thisThread) {
                             stopLocked()
                         }
                     }
@@ -171,7 +182,7 @@ internal class AndroidLabAudioPlayer : LabAudioPlayer {
 
     override fun pause() {
         synchronized(lock) {
-            val clip = activeClip ?: return
+            activeClip ?: return
             if (isPaused.compareAndSet(false, true)) {
                 runCatching { track?.pause() }
                 _state.value = _state.value.copy(isPlaying = false)
@@ -181,7 +192,7 @@ internal class AndroidLabAudioPlayer : LabAudioPlayer {
 
     override fun resume() {
         synchronized(lock) {
-            val clip = activeClip ?: return
+            activeClip ?: return
             if (isPaused.compareAndSet(true, false)) {
                 runCatching { track?.play() }
                 _state.value = _state.value.copy(isPlaying = true)
@@ -196,7 +207,9 @@ internal class AndroidLabAudioPlayer : LabAudioPlayer {
     }
 
     private fun stopLocked() {
-        shouldStop.set(true)
+        generation++
+        activeCancelled?.set(true)
+        activeCancelled = null
         val oldThread = playThread
         playThread = null
         oldThread?.interrupt()

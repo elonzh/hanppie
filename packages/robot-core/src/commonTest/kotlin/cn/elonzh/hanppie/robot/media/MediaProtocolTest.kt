@@ -117,6 +117,14 @@ class MediaProtocolTest {
         assertFalse(recovered[0].configChanged)
         assertFalse(recovered[0].refreshComplete)
         assertContentEquals(sps + pps + aud + iSlice0 + pSlice1, recovered[0].withParameterSets())
+
+        // A pure P-frame following GDR wave start must NOT satisfy the remaining slice refresh.
+        val pureP = assembler.accept(pFrame + aud)
+        assertEquals(1, pureP.size)
+        assertFalse(pureP[0].refreshComplete)
+        val completed = assembler.accept(gdrMid + aud)
+        assertEquals(1, completed.size)
+        assertTrue(completed[0].refreshComplete)
     }
 
     @Test

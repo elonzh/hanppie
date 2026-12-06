@@ -1099,7 +1099,7 @@ class ChatAgentTest {
         ChatAgent(ToolRegistry {}, { error("offline") }, history, fake, skillsPrompt = { "S".repeat(6000) }).use { chat ->
             chat.ready()
             chat.updateDraft("retained")
-            assertTrue(chat.send("retained", config.copy(maxOutputTokens = 999_000)))
+            assertTrue(chat.send("retained", config.copy(model = "qwen3.8-flash", maxOutputTokens = 999_000)))
             assertEquals(Res.string.context_full_start_a_new_chat, chat.finished().error?.resource)
             assertTrue(fake.prompts.isEmpty())
             assertTrue(history.list().isEmpty())

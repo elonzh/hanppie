@@ -395,6 +395,7 @@ class ConsoleArchitectureRegressionTest {
                 override suspend fun upload(source: String, title: String, audio: List<cn.elonzh.hanppie.robot.lab.LabAudioClip>) =
                     cn.elonzh.hanppie.robot.lab.LabUpload("h", "0123456789abcdef0123456789abcdef", "0123456789abcdef", 0L)
                 override suspend fun start(): String = "0123456789abcdef0123456789abcdef"
+                override suspend fun start(expectedStopFence: Long): String = start()
                 override suspend fun stop() = Unit
                 override suspend fun stopRun(runId: String, sign: String): Boolean {
                     stopRunArgs += runId to sign
@@ -487,6 +488,10 @@ class ConsoleArchitectureRegressionTest {
                 override suspend fun stop() {
                     stopFence.incrementAndGet()
                     base.labStopCount.incrementAndGet()
+                }
+                override suspend fun stopRun(runId: String, sign: String): Boolean {
+                    stop()
+                    return true
                 }
                 override suspend fun complete(runId: String): Boolean = true
             }
@@ -724,6 +729,7 @@ class ConsoleArchitectureRegressionTest {
                 override suspend fun upload(source: String, title: String, audio: List<cn.elonzh.hanppie.robot.lab.LabAudioClip>) =
                     cn.elonzh.hanppie.robot.lab.LabUpload("h", "0123456789abcdef0123456789abcdef", "0123456789abcdef", 0L)
                 override suspend fun start(): String = "0123456789abcdef0123456789abcdef"
+                override suspend fun start(expectedStopFence: Long): String = start()
                 override suspend fun stop() = Unit
                 override suspend fun stopRun(runId: String, sign: String): Boolean = true
                 override suspend fun complete(runId: String): Boolean {

@@ -107,8 +107,7 @@ internal class DirectoryScriptRepository(
             createdAtEpochMillis = script.createdAtEpochMillis,
             updatedAtEpochMillis = script.updatedAtEpochMillis,
         )
-        val clips = if (script.audioClips.isNotEmpty()) script.audioClips else existing?.audioClips ?: emptyList()
-        ScriptBundle.save(dir, manifest, script.source, clips)
+        ScriptBundle.save(dir, manifest, script.source, clips = null)
     }
 
     override suspend fun delete(script: StoredScript) {

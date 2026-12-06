@@ -262,4 +262,47 @@ class SettingsStoreTest {
         }
     }
 
+    @Test fun silentAutoSavePersistsControlAndMediaEvenWhenModelDraftIsInvalid() = runBlocking {
+        val persisted = SavedSettings(
+            model = ModelSettings(endpoint = "https://example.test/v1", model = "test", apiKey = "valid-key"),
+            control = ControlSettings(gimbalSpeed = 60),
+            media = MediaSettings(speakerVolume = 50),
+        )
+        var latestSaved = persisted
+        val store = object : TestSettingsStore() {
+            override suspend fun load(): SavedSettings = persisted
+            override suspend fun save(settings: SavedSettings) { latestSaved = settings }
+        }
+        val model = testConsoleModel(settingsStore = store)
+        try {
+            withTimeout(5_000) { model.settingsBusy.first { !it } }
+            model.modelSettings.value = model.modelSettings.value.copy(endpoint = "http://insecure.invalid")
+            model.controlSettings.value = model.controlSettings.value.copy(gimbalSpeed = 80)
+            model.mediaSettings.value = model.mediaSettings.value.copy(speakerVolume = 90)
+            model.saveSettings(silent = true)
+            withTimeout(5_000) { model.settingsBusy.first { !it } }
+            assertEquals(persisted.model, latestSaved.model)
+            assertEquals(80, latestSaved.control.gimbalSpeed)
+            assertEquals(90, latestSaved.media.speakerVolume)
+        } finally {
+            model.close()
+        }
+    }
+
+    @Test fun corruptDataStorePayloadSanitizesCredentialBearingException() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("hanppie-settings-corrupt-")
+        val file = directory.resolve("settings.preferences_pb").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val dataStore = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
+        val store = DataStoreSettingsStore(dataStore)
+        try {
+            dataStore.edit { it[stringPreferencesKey("settings")] = """{"model":{"apiKey":"super-secret-token-xyz",broken""" }
+            val error = assertFailsWith<IllegalStateException> { store.load() }
+            assertFalse(error.message.orEmpty().contains("super-secret-token-xyz"))
+        } finally {
+            scope.cancel()
+            directory.toFile().deleteRecursively()
+        }
+    }
+
 }

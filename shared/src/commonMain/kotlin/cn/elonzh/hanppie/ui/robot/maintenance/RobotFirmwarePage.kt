@@ -56,7 +56,6 @@ internal fun RobotFirmwarePage(model: ConsoleController, modifier: Modifier = Mo
     val addressing by model.robotAddressing.state.collectAsState()
     val calibration by model.robotCalibration.state.collectAsState()
     val wifi by model.robotWifi.state.collectAsState()
-    val sdr by model.robotSdr.state.collectAsState()
     val scope = rememberCoroutineScope()
     val task = ui.task
     val readiness = firmwareReadiness(health)
@@ -65,7 +64,7 @@ internal fun RobotFirmwarePage(model: ConsoleController, modifier: Modifier = Mo
     val comparison = if (configuration != null && file != null) file.inspection.manifest.compatibilityWith(configuration) else null
     val canChange = ui.connected && console.connected && !console.busy && !console.scriptRunPhase.mayBeExecuting &&
         !camera.storageBusy && camera.storage?.recording != true && !album.nativeBusy && !files.busy && !chat.running && !talk.active &&
-        !addressing.blocksControl && !calibration.blocksControl && wifi.recovery == null && sdr.recovery == null
+        !addressing.blocksControl && !calibration.blocksControl && wifi.recovery == null
     val preparing = !ui.blocksControl || task.phase == FirmwarePhase.FAILED && ui.recovery == null
     var missingConfirmed by remember(ui.connection, file?.token, configuration, readiness.missingMotorIds) { mutableStateOf(false) }
     var powerConfirmed by remember(ui.connection, file?.token, configuration, readiness.needsPowerConfirmation) { mutableStateOf(false) }
