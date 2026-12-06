@@ -287,8 +287,15 @@ class AppSession(private val target: RobotTarget,
             }
             try {
                 cameraCommands.setZoomChecked(hundredths, smooth) { payload ->
-                    requestChecked(Protocol.HOST_CAMERA, Protocol.CMDSET_CAMERA, Protocol.CMD_SET_ZOOM_PARAM, payload) {
-                        if (!connected || cameraViewRevision != revision) throw CancellationException("Camera zoom was retired")
+                    try {
+                        requestChecked(Protocol.HOST_CAMERA, Protocol.CMDSET_CAMERA, Protocol.CMD_SET_ZOOM_PARAM, payload) {
+                            if (!connected || cameraViewRevision != revision) throw CancellationException("Camera zoom was retired")
+                        }
+                    } catch (error: RobotRequestException) {
+                        if (txLock.withLock { cameraViewRevision != revision }) {
+                            throw CancellationException("Camera zoom was retired")
+                        }
+                        throw error
                     }
                 }
                 if (hundredths == 100) txLock.withLock { if (cameraViewRevision == revision) cameraZoomMayBeActive = false }

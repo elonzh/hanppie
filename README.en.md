@@ -1,5 +1,3 @@
-<img src="./assets/brand/graphite-orange/source/app-icon-master.png" width="72" align="right" alt="Hanppie icon" />
-
 # Hanppie
 
 [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-DF6B38?style=flat&logo=googletranslate&logoColor=white)](README.md)
@@ -19,10 +17,9 @@ Download the package for your platform from [GitHub Releases](https://github.com
 
 | Platform | Installation |
 | --- | --- |
-| macOS | Open the DMG and drag Hanppie into Applications; Apple Silicon (arm64) build with bundled FFmpeg (`v1.0.0` required external FFmpeg) |
-| Windows | Run the x64 MSI installer with bundled FFmpeg (`v1.0.0` required external FFmpeg) |
+| Windows | Run the x64 MSI installer |
 | Android | Install the APK; Android 8.0 or later is required |
-| iPhone / iPad | iOS 18.5 or later; source and an unsigned archive are available. Sign and install with Xcode, following the [development guide](docs/guides/development.md#ios) (Chinese) |
+| macOS / iPhone / iPad | Prebuilt Apple packages are not published in CI; build and sign locally from source following the [development guide](docs/guides/development.md) (Chinese) |
 
 ## Connect a robot
 

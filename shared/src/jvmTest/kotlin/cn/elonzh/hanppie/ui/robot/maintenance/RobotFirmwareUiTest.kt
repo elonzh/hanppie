@@ -259,10 +259,10 @@ class RobotFirmwareLayoutTest {
             onNodeWithTag("firmware-phase").performScrollTo().assertIsDisplayed()
             onNodeWithTag("firmware-refresh").assertIsDisplayed()
             saveFirmware("$prefix-reported", onNodeWithTag("firmware-layout"))
-            model.disconnect(); waitUntil(timeoutMillis = 3000) { !model.state.value.connected && !model.state.value.busy }
+            model.disconnect(); waitUntil(timeoutMillis = 3000) { !model.state.value.connected && !model.state.value.busy && onAllNodesWithTag("firmware-reconnect").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithTag("firmware-reconnect").performScrollTo().assertIsDisplayed()
             saveFirmware("$prefix-disconnected", onNodeWithTag("firmware-layout"))
-            onNodeWithTag("firmware-reconnect").performClick(); waitUntil(timeoutMillis = 5000) { model.state.value.connected && firmwareIdle(model) }
+            onNodeWithTag("firmware-reconnect").performClick(); waitUntil(timeoutMillis = 5000) { model.state.value.connected && firmwareIdle(model) && onAllNodesWithTag("firmware-observe").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithTag("firmware-observe").performScrollTo().performClick(); onNodeWithTag("firmware-confirm").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
             saveFirmware("$prefix-observe", onNode(isRoot() and hasAnyDescendant(hasTestTag("firmware-confirm"))))
             onNodeWithTag("firmware-confirm").performClick()

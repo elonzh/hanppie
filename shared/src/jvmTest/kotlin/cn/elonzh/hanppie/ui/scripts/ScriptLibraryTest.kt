@@ -181,7 +181,7 @@ class ScriptLibraryTest {
             assertEquals("friday-disco", presets.first().id)
             assertEquals(12, presets.map { it.id }.distinct().size)
             presets.forEach {
-                assertTrue(it.source.startsWith("__all__ = [\"start\"]\n"), it.id)
+                assertEquals("__all__ = [\"start\"]", it.source.lineSequence().first(), it.id)
                 assertTrue(Regex("(?m)^def start\\(\\):$").containsMatchIn(it.source), it.id)
                 assertTrue(it.source.endsWith("\n"), it.id)
                 assertTrue(it.source.length <= MAX_SCRIPT_LENGTH, it.id)

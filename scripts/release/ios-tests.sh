@@ -9,7 +9,7 @@ runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for 
 echo "Using iOS simulator runtime: $runtime"
 core_tested=false
 for device in 'iPhone 16' 'iPad Pro 11-inch (M4)'; do
-  xcrun simctl list devicetypes -j | DEVICE="$device" python3 -c 'import json,os,sys; assert any(x["name"]==os.environ["DEVICE"] for x in json.load(sys.stdin)["devicetypes"]), f"Missing simulator device type: {os.environ[\"DEVICE\"]}"'
+  xcrun simctl list devicetypes -j | DEVICE="$device" python3 -c 'import json,os,sys; d=os.environ["DEVICE"]; assert any(x["name"]==d for x in json.load(sys.stdin)["devicetypes"]), "Missing simulator device type: " + d'
 done
 cleanup() {
   local result=$?

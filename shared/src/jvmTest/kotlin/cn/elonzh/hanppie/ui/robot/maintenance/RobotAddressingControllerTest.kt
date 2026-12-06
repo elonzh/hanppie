@@ -100,10 +100,11 @@ class RobotAddressingControllerTest {
             controller.holdWheel(AddressingWheel.FRONT_RIGHT)
             controller.holdWheel(null)
             controller.holdWheel(AddressingWheel.REAR_LEFT)
-            delay(85)
+            withTimeout(2_000) { while (service.renewals < 3) delay(10) }
             assertEquals(AddressingWheel.REAR_LEFT, service.state.value.wheelHeld)
             assertTrue(service.renewals >= 3)
-            foreground = false; delay(85)
+            foreground = false
+            withTimeout(2_000) { while (service.state.value.wheelHeld != null) delay(10) }
             assertNull(service.state.value.wheelHeld)
             val count = service.calls.count { it == "hold:FRONT_RIGHT" }
             controller.holdWheel(AddressingWheel.FRONT_RIGHT)

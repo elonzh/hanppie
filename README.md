@@ -1,5 +1,3 @@
-<img src="./assets/brand/graphite-orange/source/app-icon-master.png" width="72" align="right" alt="Hanppie 图标" />
-
 # Hanppie（憨皮）
 
 [![English](https://img.shields.io/badge/English-DF6B38?style=flat&logo=googletranslate&logoColor=white)](README.en.md)
@@ -19,10 +17,9 @@ RoboMaster 开源工作台。在电脑、手机和平板上驾驶机器人、编
 
 | 平台 | 安装方式 |
 | --- | --- |
-| macOS | 打开 DMG，将 Hanppie 拖入“应用程序”；发布包为 Apple Silicon（arm64）版本，内置 FFmpeg（`v1.0.0` 历史首版需另行安装 FFmpeg） |
-| Windows | 运行 x64 MSI 安装包，内置 FFmpeg（`v1.0.0` 历史首版需另行安装 FFmpeg） |
+| Windows | 运行 x64 MSI 安装包 |
 | Android | 安装 APK，最低 Android 8.0 |
-| iPhone / iPad | 最低 iOS 18.5；提供源码与未签名归档，需要使用 Xcode 签名安装，见[开发指南](docs/guides/development.md#ios) |
+| macOS / iPhone / iPad | 当前发布流水线不提供签名预构建包，需按[开发指南](docs/guides/development.md)本地从源码构建与签名安装 |
 
 ## 连接机器人
 
