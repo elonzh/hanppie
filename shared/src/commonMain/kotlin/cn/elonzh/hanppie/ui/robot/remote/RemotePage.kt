@@ -496,7 +496,8 @@ internal fun RemotePage(
     }
     val currentShiftHeld = Key.ShiftLeft in currentKeys || Key.ShiftRight in currentKeys
     val fireKeyHeld = currentControl.shortcuts.isHeld(ControlAction.Fire, currentKeys, currentShiftHeld)
-    val shouldFire = enabled && manualActionsEnabled && !gunCooling.ownsCooling && !connected.busy &&
+    val canFire = enabled && manualActionsEnabled && !gunCooling.ownsCooling && !connected.busy
+    val shouldFire = canFire &&
         (fireKeyHeld || firePointerHeld || (pressureAllowed && pressureInput.isHeld(model.remoteInputRevision)))
     LaunchedEffect(shouldFire) {
         if (shouldFire) model.startFiring() else model.stopFiring()
@@ -852,15 +853,18 @@ internal fun RemotePage(
                         }
                     }
                     if (!pressureMode) HudIconButton(if (gelSelected) tr(Res.string.fire_one_gel_bead) else tr(Res.string.fire_infrared),
-                        WorkbenchGlyph.CROSSHAIR, enabled = enabled && manualActionsEnabled && !gunCooling.ownsCooling && !connected.busy, selected = firePointerHeld,
+                        WorkbenchGlyph.CROSSHAIR, enabled = canFire, selected = firePointerHeld,
                         onPressChange = { held ->
                             firePointerHeld = held
                             if (held) {
                                 keyboardHints = false
                                 focus.requestFocus()
+                                if (canFire) model.startFiring()
+                            } else if (!fireKeyHeld && !(pressureAllowed && pressureInput.isHeld(model.remoteInputRevision))) {
+                                model.stopFiring()
                             }
                         },
-                        action = {
+                        onAccessibilityClick = {
                             model.fireSelected()
                             focus.requestFocus()
                         })

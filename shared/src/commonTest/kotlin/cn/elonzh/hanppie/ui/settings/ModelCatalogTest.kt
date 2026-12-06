@@ -5,16 +5,16 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class ModelCatalogTest {
-    @Test fun dashscopeIsTheDefaultProviderAndQwen38FlashTheDefaultModel() {
+    @Test fun dashscopeIsTheDefaultProviderAndDeepSeekV41Flash1017TheDefaultModel() {
         val defaults = ModelSettings()
         assertEquals(ModelProviderPreset.DASHSCOPE, defaults.provider)
-        assertEquals("qwen3.8-flash", defaults.model)
+        assertEquals("deepseek-v4.1-flash-1017", defaults.model)
         assertEquals(defaults.provider.defaultEndpoint, defaults.endpoint)
     }
 
     @Test fun theFirstMaintainedDashscopeModelMatchesTheDefaultId() {
         val catalog = ModelCatalog.models.getValue(ModelProviderPreset.DASHSCOPE)
-        assertEquals("qwen3.8-flash", catalog.first().id)
+        assertEquals("deepseek-v4.1-flash-1017", catalog.first().id)
     }
 
     @Test fun knownModelsResolveToTheirMaintainedCapabilities() {

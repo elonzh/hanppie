@@ -1724,7 +1724,7 @@
     <string name="reply_stream_interrupted">The response stream ended without a confirmed completion.</string>
     <string name="reply_unknown_finish">The provider returned an unrecognized completion status.</string>
     <string name="continue_previous_reply">Continue from where the previous answer stopped.</string>
-    <string name="output_budget_label">Output token limit (blank for model default)</string>
+    <string name="output_budget_label">Output token limit (optional)</string>
     <string name="reply_unconfirmed">The provider ended the stream without reporting how the reply finished.</string>
     <string name="chat_load_earlier">Load earlier messages</string>
     <string name="chat_continue_reply">Continue</string>

@@ -178,6 +178,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import io.github.vinceglb.filekit.filesDir
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -579,17 +580,31 @@ internal class ConsoleModel(
         firingInternal.store(true)
         firing.value = true
         if (firingJob?.isActive == true) return
+        val expectedInputRevision = remoteRevision.load()
+        val expectedConnectionRevision = currentConnectionRevision
         firingJob = connectionScope.launch {
+            var firstShot = true
             try {
-                while (firingInternal.load() && remoteEnabled.value && acceptingWork.load() && windowActive.value &&
-                    !chat.state.value.running && !state.value.busy &&
-                    videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)
+                while ((firstShot || firingInternal.load()) &&
+                    remoteRevision.load() == expectedInputRevision &&
+                    currentConnectionRevision == expectedConnectionRevision &&
+                    remoteEnabled.value && acceptingWork.load() && windowActive.value &&
+                    !chat.state.value.running && !state.value.busy && !gunCooling.value.ownsCooling &&
+                    !tracking.value.blocksManualControl && !vision.value.blocksManualControl && !challenge.value.blocksControl &&
+                    videoFrames.isFresh(state.value.connectedAddress, expectedConnectionRevision)
                 ) {
+                    val initialShot = firstShot
+                    firstShot = false
                     val s = session.load() ?: break
                     if (selectedGel) {
                         val seq = gelFireMutex.withLock {
-                            if (!firingInternal.load() || !remoteEnabled.value ||
-                                !videoFrames.isFresh(state.value.connectedAddress, currentConnectionRevision)
+                            if ((!initialShot && !firingInternal.load()) ||
+                                remoteRevision.load() != expectedInputRevision ||
+                                currentConnectionRevision != expectedConnectionRevision ||
+                                !remoteEnabled.value || !acceptingWork.load() || !windowActive.value ||
+                                chat.state.value.running || state.value.busy || gunCooling.value.ownsCooling ||
+                                tracking.value.blocksManualControl || vision.value.blocksManualControl || challenge.value.blocksControl ||
+                                !videoFrames.isFresh(state.value.connectedAddress, expectedConnectionRevision)
                             ) return@withLock null
                             runCatching { s.fireGelOnce { _fireEvents.tryEmit(AmmoType.GEL) } }.getOrNull()
                         }
@@ -605,7 +620,8 @@ internal class ConsoleModel(
                         } else {
                             break
                         }
-                        delay(200)
+                        if (!firingInternal.load()) break
+                        withTimeoutOrNull(200) { firing.first { !it } }
                     }
                 }
             } finally {
@@ -617,9 +633,6 @@ internal class ConsoleModel(
     override fun stopFiring() {
         firingInternal.store(false)
         firing.value = false
-        if (!selectedGel) {
-            firingJob?.cancel()
-        }
     }
     override fun fire() {
         if (gunCooling.value.ownsCooling) return

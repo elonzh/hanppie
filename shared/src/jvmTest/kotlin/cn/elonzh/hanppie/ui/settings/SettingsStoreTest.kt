@@ -26,7 +26,7 @@ class SettingsStoreTest {
 
     @Test fun olderSettingsUseDefaultControlSensitivity() {
         val restored = settingsJson.decodeFromString<SavedSettings>("""{"autoRead":true}""")
-        assertEquals(ControlSettings(90), restored.control)
+        assertEquals(ControlSettings(60), restored.control)
         assertEquals(KeyBinding(ControlKey.G), restored.control.shortcuts[ControlAction.SwitchAmmo])
         assertEquals(KeyBinding(ControlKey.R, shift = true), restored.control.shortcuts[ControlAction.Recording])
         assertEquals(RemoteLedSettings(), restored.control.remoteLeds)

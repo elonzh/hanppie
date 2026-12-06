@@ -24,7 +24,7 @@ import kotlinx.serialization.Serializable
 internal data class ModelSettings(
     val provider: ModelProviderPreset = ModelProviderPreset.DASHSCOPE,
     val endpoint: String = "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    val model: String = "qwen3.8-flash",
+    val model: String = "deepseek-v4.1-flash-1017",
     val thinkingDepth: ThinkingDepth = ThinkingDepth.MODEL_DEFAULT,
     val apiKey: String = "",
     val maxOutputTokens: Int? = null,
@@ -116,6 +116,7 @@ internal object ModelCatalog {
     val providers: List<ModelProviderPreset> = ModelProviderPreset.entries
     val models: Map<ModelProviderPreset, List<LLModel>> = mapOf(
         ModelProviderPreset.DASHSCOPE to listOf(
+            LLModel(LLMProvider.Alibaba, "deepseek-v4.1-flash-1017", textTools + LLMCapability.Thinking, null, null),
             LLModel(LLMProvider.Alibaba, "qwen3.8-flash", structuredVisionTools + LLMCapability.Thinking, 1_000_000, null),
             LLModel(LLMProvider.Alibaba, "qwen3.8-max", structuredVisionTools + LLMCapability.Thinking, 1_000_000, null),
             LLModel(LLMProvider.Alibaba, "qwen3.5-plus", structuredVisionTools + LLMCapability.Thinking, 1_000_000, null),

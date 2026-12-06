@@ -1724,7 +1724,7 @@
     <string name="reply_stream_interrupted">响应流中断，未确认回答完整。</string>
     <string name="reply_unknown_finish">服务商返回了未知的结束状态。</string>
     <string name="continue_previous_reply">请从上一条回答中断处继续。</string>
-    <string name="output_budget_label">输出 token 上限（留空使用模型默认值）</string>
+    <string name="output_budget_label">输出 token 上限（留空默认）</string>
     <string name="reply_unconfirmed">服务商已结束传输，但未说明回答是否完整。</string>
     <string name="chat_load_earlier">加载更早消息</string>
     <string name="chat_continue_reply">继续生成</string>

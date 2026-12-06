@@ -48,7 +48,7 @@ internal data class RemoteLedSettings(
 
 @Serializable
 internal data class ControlSettings(
-    val gimbalSpeed: Int = 90,
+    val gimbalSpeed: Int = 60,
     val translationSpeeds: List<Double> = listOf(.25, .45, .65, .85, 1.0),
     val rotationSpeeds: List<Double> = listOf(30.0, 60.0, 90.0, 120.0, 150.0),
     val joystickDeadZone: Double = .12,

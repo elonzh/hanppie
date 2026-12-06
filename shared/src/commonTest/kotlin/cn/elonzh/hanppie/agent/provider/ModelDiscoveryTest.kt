@@ -65,7 +65,7 @@ class ModelDiscoveryTest {
             assertEquals(provider, defaults.provider)
             assertEquals(provider.defaultEndpoint, defaults.endpoint)
             assertTrue(defaults.model.isNotBlank())
-            if (provider != ModelProviderPreset.DEEPSEEK) assertNotNull(defaults.llModel.contextLength)
+            if (!defaults.model.startsWith("deepseek-")) assertNotNull(defaults.llModel.contextLength)
         }
         val custom = ModelCatalog.resolve(ModelProviderPreset.CUSTOM, "private-deployment")
         assertEquals("private-deployment", custom.id)

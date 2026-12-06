@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
@@ -289,6 +290,59 @@ class RemoteFireUiTest {
             fireButton.performClick()
             rule.waitUntil(5_000) { session.infraredCount.get() == 1 }
             assertEquals(1, session.infraredCount.get())
+        } finally {
+            model.close()
+        }
+    }
+
+    @Test
+    fun remotePageGelFireButtonTapFiresSingleBead() {
+        Localization.initialize("zh", null)
+        val session = RobotSessionFixture()
+        val runtime = FakeRobotRuntime(session)
+        val model = testConsoleModel(robotRuntime = runtime)
+        try {
+            rule.setContent {
+                WorkbenchTheme {
+                    Box(Modifier.requiredSize(1040.dp, 760.dp)) {
+                        RemotePage(model, videoContent = {})
+                    }
+                }
+            }
+            model.connect("127.0.0.1", "12345678")
+            rule.waitUntil(5_000) { model.state.value.connected && !model.state.value.busy }
+            model.enableRemote()
+            rule.waitUntil(5_000) { model.remoteEnabled.value && !model.state.value.busy }
+            model.switchAmmo()
+            model.videoFrames.recordLiveFrame(model.state.value.connectedAddress)
+            rule.onNodeWithTag("remote-surface").requestFocus()
+            rule.waitForIdle()
+
+            val fireButton = rule.onNodeWithContentDescription("水弹单发")
+            fireButton.assertIsDisplayed()
+
+            // Press and release after the first shot starts (realistic tap): must fire once, never twice.
+            fireButton.performTouchInput { down(center) }
+            rule.waitUntil(5_000) { session.gelCount.get() == 1 }
+            fireButton.performTouchInput { up() }
+            rule.waitForIdle()
+            Thread.sleep(200)
+            rule.waitForIdle()
+            assertEquals(1, session.gelCount.get(), "A single gel fire button tap must not trigger a second shot on release")
+
+            // Quick click must also fire exactly one bead.
+            fireButton.performClick()
+            rule.waitUntil(5_000) { session.gelCount.get() == 2 }
+            Thread.sleep(200)
+            rule.waitForIdle()
+            assertEquals(2, session.gelCount.get(), "A quick gel fire click must fire exactly once")
+
+            // Accessibility click must still fire a single bead without pointer input.
+            fireButton.performSemanticsAction(SemanticsActions.OnClick)
+            rule.waitUntil(5_000) { session.gelCount.get() == 3 }
+            Thread.sleep(200)
+            rule.waitForIdle()
+            assertEquals(3, session.gelCount.get(), "An accessibility click must fire exactly once")
         } finally {
             model.close()
         }

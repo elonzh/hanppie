@@ -48,7 +48,7 @@ class DesktopLiveTest {
                 Box(Modifier.requiredSize(1040.dp,760.dp)) { Console(model, mutableStateOf(EditorDocument())) }
             } }
             assertEquals(3, model.driveGear.value, "Fresh console must start in the middle gear")
-            assertEquals(90, model.controlSettings.value.gimbalSpeed, "Fresh console must use the faster gimbal default")
+            assertEquals(60, model.controlSettings.value.gimbalSpeed, "Fresh console must use the 60 deg/s gimbal default")
             model.connect(ip!!,id!!)
             rule.waitUntil(15000) { model.state.value.connected && !model.state.value.busy }
             rule.waitUntil(10000) { model.state.value.signalQuality != null && model.state.value.gimbal != null }
