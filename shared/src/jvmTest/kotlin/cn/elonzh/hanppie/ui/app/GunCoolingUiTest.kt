@@ -53,7 +53,9 @@ class GunCoolingUiTest {
                     if (robot.gunCooling.value.canRetryReset) GunCoolingPhase.RESETTING else GunCoolingPhase.REQUESTING)
             }
             fun state(value: GunCoolingState) {
-                runOnIdle { robot.gunCooling.value = value }
+                // A held key keeps animating until the device reports cooling. Publish the
+                // fixture flow first, then wait for the controller and UI to consume it.
+                robot.gunCooling.value = value
                 waitUntil(timeoutMillis = 5_000) { model.gunCooling.value == value }
                 waitForIdle()
             }

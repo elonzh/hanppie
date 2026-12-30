@@ -53,9 +53,7 @@ jobs:
         shell: bash
         timeout-minutes: 25
         run: |
-          runner=()
           if [[ "$RUNNER_OS" == Linux ]]; then
-            runner=(xvfb-run -a)
             # Capture worker stacks if a UI test stops progressing, before the job times out.
             (
               while sleep 90; do
@@ -72,7 +70,7 @@ jobs:
             ) &
             trap 'kill "$!" 2>/dev/null || true' EXIT
           fi
-          "${runner[@]}" ./gradlew :packages:robot-core:desktopTest :shared:jvmTest :desktopApp:createDistributable
+          ./gradlew :packages:robot-core:desktopTest :shared:jvmTest :desktopApp:createDistributable
       - uses: actions/upload-artifact@v4
         if: always()
         with:
