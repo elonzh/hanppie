@@ -135,6 +135,9 @@ internal data class ChatState(
     val canBrowseSessions: Boolean get() = phase == ChatPhase.IDLE || phase == ChatPhase.RUNNING
 }
 
+/** Only offline executors can run without a provider endpoint and credentials. */
+internal abstract class OfflinePromptExecutor : PromptExecutor()
+
 /** Application adapter for one sequential Koog run. Durable state is owned by SessionHistory. */
 internal class ChatAgent(
     private val toolRegistry: ToolRegistry,
@@ -146,7 +149,7 @@ internal class ChatAgent(
 ) : AutoCloseable {
     private data class PendingApproval(val id: String, val deferred: CompletableDeferred<Boolean>)
 
-    val usesProvider get() = executorOverride == null
+    val usesProvider get() = executorOverride !is OfflinePromptExecutor
     val state = MutableStateFlow(ChatState())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val runJob = AtomicReference<Job?>(null)

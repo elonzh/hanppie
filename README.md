@@ -7,7 +7,7 @@
 [![下载 Hanppie](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Hanppie-DF6B38?style=flat)](https://github.com/elonzh/hanppie/releases/latest)
 [![更新记录](https://img.shields.io/badge/%E6%9B%B4%E6%96%B0%E8%AE%B0%E5%BD%95-DF6B38?style=flat)](CHANGELOG.md)
 
-RoboMaster 开源工作台。在电脑、手机和平板上驾驶机器人、编写 Python 脚本，也可以让 AI 帮你编程。
+Hanppie 是为 RoboMaster 打造的开源伙伴应用。在电脑、手机和平板上驾驶机器人、编写 Python 脚本，也可以让 AI 帮你编程。
 
 ![Hanppie](assets/brand/graphite-orange/github/social-preview.png)
 
@@ -23,7 +23,7 @@ RoboMaster 开源工作台。在电脑、手机和平板上驾驶机器人、编
 
 ## 连接机器人
 
-手边没有机器人时，运行 `task desktop:demo` 即可在桌面试驾和拍摄。在主窗口按 F8 打开或隐藏仿真控制台，可查看轨迹、模拟断线、录制和回放操控。详见[虚拟机器人](docs/guides/development.md#虚拟机器人)。
+手边没有机器人时，可以在桌面上试驾和拍摄。Windows 默认安装后，按 Win + R 并运行 `"%ProgramFiles%\Hanppie\Hanppie.exe" --simulate`。从源码启动可运行 `task desktop:demo`。在主窗口按 F8 打开或隐藏仿真控制台，可查看轨迹、模拟断线、录制和回放操控。详见[虚拟机器人](docs/guides/development.md#虚拟机器人)。
 
 1. 打开 Hanppie，进入“添加或更换机器人”。
 2. 选择直连或路由器模式：直连时加入机器人热点；路由器模式在 Hanppie 中填写 Wi-Fi 信息，让机器人扫描生成的二维码。

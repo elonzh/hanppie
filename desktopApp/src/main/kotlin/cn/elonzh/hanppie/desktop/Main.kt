@@ -6,7 +6,8 @@ import cn.elonzh.hanppie.ui.app.initializeDesktopPlatform
 import java.awt.Taskbar
 import javax.imageio.ImageIO
 
-fun main() {
+fun main(args: Array<String>) {
+    if ("--simulate" in args) System.setProperty("hanppie.demo", "showcase")
     initializeDesktopPlatform()
     // Gradle/IDE launches do not have a native bundle to supply the Dock icon.
     if (Taskbar.isTaskbarSupported()) {

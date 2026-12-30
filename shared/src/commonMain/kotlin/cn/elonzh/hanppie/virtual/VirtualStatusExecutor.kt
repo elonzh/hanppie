@@ -3,13 +3,13 @@ package cn.elonzh.hanppie.virtual
 import ai.koog.agents.core.tools.ToolDescriptor
 import ai.koog.prompt.Prompt
 import ai.koog.prompt.dsl.ModerationResult
-import ai.koog.prompt.executor.model.PromptExecutor
 import ai.koog.prompt.llm.LLModel
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.streaming.StreamFrame
 import cn.elonzh.hanppie.agent.tools.RobotStatusTool
 import cn.elonzh.hanppie.resources.*
+import cn.elonzh.hanppie.ui.chat.OfflinePromptExecutor
 import cn.elonzh.hanppie.ui.i18n.tr
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
 
 /** Offline conversation exercise. The normal agent still runs the read-only status tool and persists its result. */
-internal class VirtualStatusExecutor : PromptExecutor() {
+internal class VirtualStatusExecutor : OfflinePromptExecutor() {
     override fun executeStreaming(prompt: Prompt, model: LLModel, tools: List<ToolDescriptor>): Flow<StreamFrame> = flow {
         val parts = prompt.messages.last().parts
         val result = parts.filterIsInstance<MessagePart.Tool.Result>().firstOrNull()

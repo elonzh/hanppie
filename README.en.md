@@ -7,7 +7,7 @@
 [![Download Hanppie](https://img.shields.io/badge/Download-Hanppie-DF6B38?style=flat)](https://github.com/elonzh/hanppie/releases/latest)
 [![Changelog](https://img.shields.io/badge/Changelog-DF6B38?style=flat)](CHANGELOG.md)
 
-An open-source RoboMaster workbench. Drive your robot and write Python scripts on desktop, phone or tablet, with AI assistance when you need it.
+Hanppie is an open-source companion app for RoboMaster. Drive your robot and write Python scripts on desktop, phone or tablet, with AI assistance when you need it.
 
 ![Hanppie](assets/brand/graphite-orange/github/social-preview.png)
 
@@ -23,7 +23,7 @@ Download the package for your platform from [GitHub Releases](https://github.com
 
 ## Connect a robot
 
-Run `task desktop:demo` from the source tree to drive and take photos without hardware. Press F8 in the main window to toggle the simulation console, inspect the route, simulate a disconnect, or record and replay a drive. See the [virtual robot guide](docs/guides/development.md#虚拟机器人) (Chinese).
+To drive and take photos without hardware, press Win + R and run `"%ProgramFiles%\Hanppie\Hanppie.exe" --simulate` after a default Windows installation, or run `task desktop:demo` from the source tree. Press F8 in the main window to toggle the simulation console, inspect the route, simulate a disconnect, or record and replay a drive. See the [virtual robot guide](docs/guides/development.md#虚拟机器人) (Chinese).
 
 1. Open Hanppie and choose “Add or change robot”.
 2. Choose direct or router mode. For direct mode, join the robot's hotspot. For router mode, enter Wi-Fi details in Hanppie and let the robot scan the generated QR code.
