@@ -445,7 +445,7 @@ class AppSession(private val target: RobotTarget,
         if (challenge.value.phase == ChallengePhase.RESULT && challenge.value.stopConfirmed) challengeRound.dismissResult()
         check(!challenge.value.ownsRound) { "请先结束当前挑战" }
         clearMotionInput()
-        inputDeadline = robotNanoTime() + 250_000_000
+        inputDeadline = robotNanoTime() + RemoteControl.INPUT_TIMEOUT_NS
         challengeVisionStarted = false
         challengeRound.prepare(configuration)
         challengeSetup.prepare(configuration)
@@ -462,7 +462,7 @@ class AppSession(private val target: RobotTarget,
         requireVisionAvailable()
         check(!challenge.value.ownsRound) { "请先结束当前挑战" }
         clearMotionInput()
-        inputDeadline = robotNanoTime() + 250_000_000
+        inputDeadline = robotNanoTime() + RemoteControl.INPUT_TIMEOUT_NS
         visionControl.start(mode, color)
     }
     private fun requireVisionAvailable() {
@@ -478,7 +478,7 @@ class AppSession(private val target: RobotTarget,
         check(!vision.value.ownsPipeline && !challenge.value.ownsRound) { "请先结束当前视觉模式或挑战" }
         check(!cameraViewChanging && !cameraZoomMayBeActive) { "请先将相机恢复到 1 倍变焦" }
         armCommands.stopControl()
-        inputDeadline = robotNanoTime() + 250_000_000
+        inputDeadline = robotNanoTime() + RemoteControl.INPUT_TIMEOUT_NS
         objectTracking.start()
     }
     fun selectTrackingTarget(x: Float, y: Float) = txLock.withLock { objectTracking.select(x, y) }
@@ -548,17 +548,17 @@ class AppSession(private val target: RobotTarget,
         }
         if (tracking.value.blocksManualControl) {
             if (listOf(x, y, z, pitch, yaw).any { it != 0.0 }) objectTracking.stop()
-            inputDeadline = robotNanoTime() + 250_000_000
+            inputDeadline = robotNanoTime() + RemoteControl.INPUT_TIMEOUT_NS
             return@withLock
         }
         if (challenge.value.blocksControl) {
             clearChallengeMotion()
-            inputDeadline = robotNanoTime() + 250_000_000
+            inputDeadline = robotNanoTime() + RemoteControl.INPUT_TIMEOUT_NS
             return@withLock
         }
         if (vision.value.blocksManualControl || vision.value.ownsGimbal && (pitch != 0.0 || yaw != 0.0)) {
             if (pitch != 0.0 || yaw != 0.0) visionControl.stop()
-            inputDeadline = robotNanoTime() + 250_000_000
+            inputDeadline = robotNanoTime() + RemoteControl.INPUT_TIMEOUT_NS
             return@withLock
         }
         controlPayload = nextControl
@@ -567,7 +567,7 @@ class AppSession(private val target: RobotTarget,
         this.cameraRelative = cameraRelative
         cameraInput = x to y
         gimbalPayload = nextGimbal
-        inputDeadline = robotNanoTime() + 250_000_000
+        inputDeadline = robotNanoTime() + RemoteControl.INPUT_TIMEOUT_NS
     }
     fun halt() = txLock.withLock {
         cameraViewRevision++
@@ -1123,13 +1123,14 @@ class AppSession(private val target: RobotTarget,
             var gimbal = if (manualFresh) gimbalPayload else RemoteControl.gimbalVelocity(0.0,0.0)
             if (manualFresh && cameraRelative) {
                 val angle = cameraYaw
-                val body = angle?.let { RemoteControl.cameraVelocity(cameraInput.first, cameraInput.second, it) }
-                    ?: (0.0 to 0.0)
-                if (vision.value.ownsGimbal) velocity = RemoteControl.velocity(body.first, body.second, chassisYawInput)
-                else {
-                    val follow = RemoteControl.follow(angle, gimbalInput.second)
-                    velocity = RemoteControl.velocity(body.first, body.second, chassisYawInput + follow.chassisYaw)
-                    gimbal = RemoteControl.gimbalVelocity(gimbalInput.first, follow.gimbalYaw)
+                if (vision.value.ownsGimbal) {
+                    val body = angle?.let { RemoteControl.cameraVelocity(cameraInput.first, cameraInput.second, it) }
+                        ?: (0.0 to 0.0)
+                    velocity = RemoteControl.velocity(body.first, body.second, chassisYawInput)
+                } else {
+                    val drive = RemoteControl.cameraDrive(cameraInput.first, cameraInput.second, chassisYawInput, gimbalInput.second, angle)
+                    velocity = RemoteControl.velocity(drive.forward, drive.right, drive.turn)
+                    gimbal = RemoteControl.gimbalVelocity(gimbalInput.first, drive.pan)
                 }
             }
             // S1 ChassisCtrl.stop uses wheel RPM zero, not body velocity zero.

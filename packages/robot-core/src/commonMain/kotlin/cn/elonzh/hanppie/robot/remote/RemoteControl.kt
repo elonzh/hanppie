@@ -5,6 +5,20 @@ import cn.elonzh.hanppie.robot.protocol.put16
 import kotlin.math.roundToInt
 
 object RemoteControl {
+    const val INPUT_TIMEOUT_NS = 250_000_000L
+    const val MAX_TRANSLATION = 1.0
+    const val MAX_TURN = 150.0
+    const val MAX_GIMBAL = 120.0
+
+    data class CameraDrive(val forward: Double, val right: Double, val turn: Double, val pan: Double)
+
+    /** Resolve a manual command before encoding it on the wire or integrating the simulated chassis. */
+    fun cameraDrive(forward: Double, right: Double, turn: Double, pan: Double, angle: Double?): CameraDrive {
+        val body = angle?.let { cameraVelocity(forward, right, it) } ?: (0.0 to 0.0)
+        val follow = follow(angle, pan)
+        return CameraDrive(body.first, body.second, turn + follow.chassisYaw, follow.gimbalYaw)
+    }
+
     data class Follow(val chassisYaw: Double, val gimbalYaw: Double)
     /** Only outward user input engages follow; no autonomous centering while idle. */
     fun follow(relativeYaw: Double?, requestedYaw: Double): Follow {
@@ -26,7 +40,7 @@ object RemoteControl {
     }
     fun velocity(x: Double, y: Double, z: Double): ByteArray {
         require(listOf(x,y,z).all { it.isFinite() })
-        return listOf(x.coerceIn(-1.0,1.0),y.coerceIn(-1.0,1.0),z.coerceIn(-150.0,150.0)).flatMap { value ->
+        return listOf(x.coerceIn(-MAX_TRANSLATION, MAX_TRANSLATION),y.coerceIn(-MAX_TRANSLATION, MAX_TRANSLATION),z.coerceIn(-MAX_TURN, MAX_TURN)).flatMap { value ->
             val bits=value.toFloat().toBits(); List(4) { (bits ushr (it*8)).toByte() }
         }.toByteArray()
     }
@@ -40,8 +54,8 @@ object RemoteControl {
     fun gimbalVelocity(pitch: Double, yaw: Double): ByteArray {
         require(pitch.isFinite() && yaw.isFinite())
         return ByteArray(7).apply {
-            put16(0,(yaw.coerceIn(-120.0,120.0)*10).roundToInt())
-            put16(4,(pitch.coerceIn(-120.0,120.0)*10).roundToInt())
+            put16(0,(yaw.coerceIn(-MAX_GIMBAL, MAX_GIMBAL)*10).roundToInt())
+            put16(4,(pitch.coerceIn(-MAX_GIMBAL, MAX_GIMBAL)*10).roundToInt())
             this[6] = GIMBAL_ACCEL_CTRL_BYTE.toByte()
         }
     }

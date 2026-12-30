@@ -20,7 +20,7 @@ data class CameraDate(val year: Int, val month: Int, val day: Int, val hour: Int
         .apply { put16(0, year) }
 
     companion object {
-        internal fun localNow(): CameraDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).let {
+        fun localNow(): CameraDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).let {
             CameraDate(it.year, it.month.number, it.day, it.hour, it.minute, it.second)
         }
     }

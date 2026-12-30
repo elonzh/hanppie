@@ -201,6 +201,7 @@ internal class ConsoleModel(
     sessionHistory: SessionHistory,
     skills: suspend () -> SkillLibrary,
     createAgentHttpClient: () -> HttpClient,
+    chatExecutor: ai.koog.prompt.executor.model.PromptExecutor? = null,
     private val runtimeDefaults: () -> ModelSettings = ::ModelSettings,
     private val applyModelOverrides: (ModelSettings) -> ModelSettings = { it },
     private val prepareNetwork: () -> Unit = {},
@@ -766,6 +767,7 @@ internal class ConsoleModel(
         toolRegistry = agentTools,
         createHttpClient = createAgentHttpClient,
         sessions = sessionHistory,
+        executorOverride = chatExecutor,
         skillsPrompt = { skills().prompt() },
     )
 

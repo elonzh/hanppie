@@ -4,6 +4,16 @@ import cn.elonzh.hanppie.robot.protocol.hex
 import kotlin.test.*
 
 class RemoteControlTest {
+    @Test fun cameraDriveUsesRelativeHeadingAndWaitsForTelemetry() {
+        val drive = RemoteControl.cameraDrive(1.0, 0.0, 5.0, 30.0, 90.0)
+        assertEquals(0.0, drive.forward, 1e-9)
+        assertEquals(1.0, drive.right, 1e-9)
+        assertEquals(65.0, drive.turn)
+        assertEquals(30.0, drive.pan)
+        assertEquals(RemoteControl.CameraDrive(0.0, 0.0, 5.0, 0.0),
+            RemoteControl.cameraDrive(1.0, 0.0, 5.0, 30.0, null))
+    }
+
     @Test fun followOnlyWhileAimingOutward() {
         assertEquals(RemoteControl.Follow(0.0,0.0), RemoteControl.follow(null,30.0))
         for (angle in listOf(-240.0,-90.0,0.0,90.0,240.0))

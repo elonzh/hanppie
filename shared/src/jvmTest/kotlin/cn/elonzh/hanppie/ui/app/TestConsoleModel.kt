@@ -114,6 +114,7 @@ internal fun testConsoleModel(
     createAgentHttpClient: () -> HttpClient = {
         error("Agent HTTP client must not be created by isolated UI tests")
     },
+    chatExecutor: ai.koog.prompt.executor.model.PromptExecutor? = null,
     scriptStartConfirmationTimeoutMillis: Long = 10_000,
     albumDirectory: () -> io.github.vinceglb.filekit.PlatformFile = { error("No album directory in this test") },
 ): ConsoleModel = ConsoleModel(
@@ -125,6 +126,7 @@ internal fun testConsoleModel(
     sessionHistory = sessionHistory,
     skills = { cn.elonzh.hanppie.agent.skills.SkillLibrary(emptyList()) { _, _ -> error("No test skill") } },
     createAgentHttpClient = createAgentHttpClient,
+    chatExecutor = chatExecutor,
     prepareNetwork = prepareNetwork,
     autoConnectOnStart = false,
     scriptStartConfirmationTimeoutMillis = scriptStartConfirmationTimeoutMillis,

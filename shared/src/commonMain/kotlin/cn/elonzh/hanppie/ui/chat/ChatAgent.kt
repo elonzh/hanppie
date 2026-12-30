@@ -146,6 +146,7 @@ internal class ChatAgent(
 ) : AutoCloseable {
     private data class PendingApproval(val id: String, val deferred: CompletableDeferred<Boolean>)
 
+    val usesProvider get() = executorOverride == null
     val state = MutableStateFlow(ChatState())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val runJob = AtomicReference<Job?>(null)
@@ -200,7 +201,11 @@ internal class ChatAgent(
         if (!snapshot.ready || snapshot.sessionId != expectedSessionId || snapshot.draftGeneration != expectedDraftGeneration) {
             return rejectCommand("agent.send", reference)
         }
-        val validationError = config.validationError() ?: if (text.length > MAX_CHAT_INPUT_LENGTH) uiText(Res.string.message_too_long) else null
+        val validationError = when {
+            text.length > MAX_CHAT_INPUT_LENGTH -> uiText(Res.string.message_too_long)
+            usesProvider -> config.validationError()
+            else -> null
+        }
         if (validationError != null) {
             state.update { it.copy(error = validationError, errorSessionId = snapshot.sessionId) }
             return false

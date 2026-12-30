@@ -18,10 +18,13 @@ dependencies {
     implementation(libs.coroutines.swing)
 }
 
+val demoPackage = providers.gradleProperty("hanppieDemo").orNull == "true"
+
 compose.desktop {
     application {
         mainClass = "cn.elonzh.hanppie.desktop.MainKt"
         jvmArgs("--enable-native-access=ALL-UNNAMED")
+        if (demoPackage) jvmArgs("-Dhanppie.demo=showcase")
         if (System.getProperty("os.name").startsWith("Mac")) {
             jvmArgs("-Xdock:name=Hanppie")
         }
@@ -29,16 +32,16 @@ compose.desktop {
             appResourcesRootDir.set(rootProject.layout.buildDirectory.dir("desktop-resources"))
             modules("jdk.unsupported")
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            packageName = "Hanppie"
+            packageName = if (demoPackage) "Hanppie Demo" else "Hanppie"
             packageVersion = project.version.toString()
             description = "DJI RoboMaster Console"
             vendor = "Hanppie"
             windows { iconFile.set(project.file("src/main/resources/icons/hanppie.ico")) }
             linux { iconFile.set(project.file("src/main/resources/icons/hanppie.png")) }
             macOS {
-                bundleID = "cn.elonzh.hanppie.desktop"
+                bundleID = if (demoPackage) "cn.elonzh.hanppie.desktop.demo" else "cn.elonzh.hanppie.desktop"
                 iconFile.set(project.file("src/main/resources/icons/hanppie.icns"))
-                infoPlist {
+                if (!demoPackage) infoPlist {
                     extraKeysRawXml = """
                         <key>NSLocalNetworkUsageDescription</key>
                         <string>Hanppie uses the local network to discover and connect to RoboMaster robots.</string>

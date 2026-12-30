@@ -23,6 +23,8 @@ Download the package for your platform from [GitHub Releases](https://github.com
 
 ## Connect a robot
 
+Run `task desktop:demo` from the source tree to drive and take photos without hardware. Press F8 in the main window to toggle the simulation console, inspect the route, simulate a disconnect, or record and replay a drive. See the [virtual robot guide](docs/guides/development.md#虚拟机器人) (Chinese).
+
 1. Open Hanppie and choose “Add or change robot”.
 2. Choose direct or router mode. For direct mode, join the robot's hotspot. For router mode, enter Wi-Fi details in Hanppie and let the robot scan the generated QR code.
 3. Allow local network access when prompted. Once connected, you can start using the workbench. On subsequent launches, the app attempts to restore the previous connection.

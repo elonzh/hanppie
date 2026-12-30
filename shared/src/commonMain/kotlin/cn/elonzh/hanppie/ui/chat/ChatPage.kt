@@ -86,6 +86,7 @@ internal fun ChatPage(
 ) {
     val state by model.chat.state.collectAsState()
     val config by model.modelSettings.collectAsState()
+    val needsApiKey = model.chat.usesProvider && config.apiKey.isBlank()
     val composerState = remember(state.sessionId) { TextFieldState(state.draft) }
     LaunchedEffect(state.sessionId, state.draft) {
         // Collection can lag a local edit; never replace it with an older collected draft.
@@ -111,7 +112,7 @@ internal fun ChatPage(
         val current = model.chat.state.value
         val message = current.draft
         if (current.canSend && message.isNotBlank() && message.length <= MAX_CHAT_INPUT_LENGTH) {
-            if (config.apiKey.isBlank()) {
+            if (needsApiKey) {
                 focus.clearFocus()
                 keyboard?.hide()
                 apiKeyRequiredPrompt = true
@@ -429,9 +430,9 @@ internal fun ChatPage(
                 } }
                 state.continuationRunId?.takeIf { state.ready }?.let { runId -> item(key = "chat-continue") {
                     Button(onClick = {
-                        if (config.apiKey.isBlank()) onSettings() else model.chat.continueReply(config, runId)
+                        if (needsApiKey) onSettings() else model.chat.continueReply(config, runId)
                     }, modifier = Modifier.heightIn(min = 48.dp).testTag("chat-continue")) {
-                        Text(tr(if (config.apiKey.isBlank()) Res.string.chat_configure_to_continue else Res.string.chat_continue_reply))
+                        Text(tr(if (needsApiKey) Res.string.chat_configure_to_continue else Res.string.chat_continue_reply))
                     }
                 } }
                 item(key = "chat-bottom-anchor") {
@@ -470,7 +471,7 @@ internal fun ChatPage(
             ChatComposer(
                 state = composerState,
                 onTextChanged = model.chat::updateDraft,
-                placeholder = tr(Res.string.message),
+                placeholder = tr(if (model.chat.usesProvider) Res.string.message else Res.string.virtual_ask),
                 maxLines = if (shortWindow) 1 else 4,
                 overLimit = overLimit,
                 focusRequester = composerFocus,

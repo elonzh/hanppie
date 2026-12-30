@@ -14,6 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import cn.elonzh.hanppie.virtual.SimulationWindow
+import cn.elonzh.hanppie.resources.sim_console
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
@@ -25,6 +31,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cn.elonzh.hanppie.resources.Res
+import cn.elonzh.hanppie.resources.virtual_title
+import cn.elonzh.hanppie.virtual.DesktopStudio
+import cn.elonzh.hanppie.virtual.VirtualStatusExecutor
+import cn.elonzh.hanppie.ui.robot.remote.NoSpeakerInput
+import cn.elonzh.hanppie.virtual.VirtualRobotRuntime
+import cn.elonzh.hanppie.ui.robot.album.additionalCapturedMedia
 import cn.elonzh.hanppie.resources.back
 import cn.elonzh.hanppie.resources.could_not_open_wifi_settings
 import cn.elonzh.hanppie.resources.hanppie_app_icon
@@ -66,21 +78,26 @@ import java.awt.event.WindowEvent
 import java.io.File
 import java.util.Locale
 
-private fun createDesktopWorkbenchViewModel(): WorkbenchViewModel {
+private fun createDesktopWorkbenchViewModel(virtual: VirtualRobotRuntime?): WorkbenchViewModel {
     val storage = WorkbenchStorage.create()
     return try {
         val model = ConsoleModel(
-            speakerInput = DesktopSpeakerInput(),
+            speakerInput = if (desktopDemo == null) DesktopSpeakerInput() else NoSpeakerInput(),
+            chatExecutor = desktopDemo?.let { VirtualStatusExecutor() },
             audioImporter = DesktopLabAudioImporter(),
             audioPlayer = DesktopLabAudioPlayer(),
-            robotRuntime = PlatformRobotRuntime(),
+            robotRuntime = virtual ?: PlatformRobotRuntime(),
+            capturedMedia = { if (desktopDemo == null) additionalCapturedMedia() else emptyList() },
             settingsStore = storage.settings,
             scriptRepository = storage.scripts,
             sessionHistory = storage.sessions,
             skills = storage.skills::await,
-            createAgentHttpClient = ::createAgentHttpClient,
-            runtimeDefaults = { desktopModelOverrides(ModelSettings()) },
-            applyModelOverrides = { desktopModelOverrides(it) },
+            createAgentHttpClient = {
+                check(desktopDemo == null)
+                createAgentHttpClient()
+            },
+            runtimeDefaults = { if (desktopDemo == null) desktopModelOverrides(ModelSettings()) else ModelSettings() },
+            applyModelOverrides = { if (desktopDemo == null) desktopModelOverrides(it) else it },
         )
         WorkbenchViewModel(model, storage, Locale.getDefault().toLanguageTag())
     } catch (error: Exception) {
@@ -156,9 +173,11 @@ fun DesktopWorkbench(onExit: () -> Unit) {
 @Composable
 private fun DesktopWorkbenchWindow(onExit: () -> Unit) {
     val owner = rememberViewModelStoreOwner(parent = null, savedStateRegistryOwner = null)
+    val virtual = remember { desktopDemo?.let { VirtualRobotRuntime(DesktopStudio(), it) } }
+    var showSimulation by remember { mutableStateOf(true) }
     val holder: WorkbenchViewModel = viewModel(
         viewModelStoreOwner = owner,
-        factory = viewModelFactory { initializer { createDesktopWorkbenchViewModel() } },
+        factory = viewModelFactory { initializer { createDesktopWorkbenchViewModel(virtual) } },
     )
     val model = holder.model
     val document = holder.document
@@ -174,7 +193,7 @@ private fun DesktopWorkbenchWindow(onExit: () -> Unit) {
     }
     val windowScope = rememberCoroutineScope()
     var lastWindowPosition by remember { mutableStateOf(holder.restoredWindowPosition) }
-    val wifiSettingsCommand = remember { desktopWifiSettingsCommand() }
+    val wifiSettingsCommand = remember { if (desktopDemo == null) desktopWifiSettingsCommand() else null }
     val shutdown: () -> Unit = {
         windowScope.launch {
             lastWindowPosition?.let { holder.saveWindowPosition(it) }
@@ -191,7 +210,13 @@ private fun DesktopWorkbenchWindow(onExit: () -> Unit) {
             }
         },
         visible = windowReady,
-        title = "Hanppie",
+        title = if (virtual == null) "Hanppie" else tr(Res.string.virtual_title) + "   ·   F8 " + tr(Res.string.sim_console),
+        onPreviewKeyEvent = { event ->
+            if (virtual != null && event.key == Key.F8) {
+                if (event.type == KeyEventType.KeyUp) showSimulation = !showSimulation
+                true
+            } else false
+        },
         icon = painterResource(Res.drawable.hanppie_app_icon),
         state = desktopWindowState,
     ) {
@@ -212,8 +237,12 @@ private fun DesktopWorkbenchWindow(onExit: () -> Unit) {
             rememberPosition()
             window.minimumSize = Dimension(740, 480)
             val listener = object : WindowAdapter() {
-                override fun windowLostFocus(event: WindowEvent) = model.setForeground(false)
-                override fun windowGainedFocus(event: WindowEvent) = model.setForeground(true)
+                override fun windowLostFocus(event: WindowEvent) {
+                    if (virtual != null) model.setWindowActive(false) else model.setForeground(false)
+                }
+                override fun windowGainedFocus(event: WindowEvent) {
+                    if (virtual != null) model.setWindowActive(true) else model.setForeground(true)
+                }
             }
             window.addWindowFocusListener(listener)
             onDispose {
@@ -260,5 +289,8 @@ private fun DesktopWorkbenchWindow(onExit: () -> Unit) {
                 }
             }
         }
+    }
+    if (virtual != null) {
+        SimulationWindow(virtual.simulation, model, holder.appearance, windowReady && showSimulation) { showSimulation = false }
     }
 }

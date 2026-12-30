@@ -51,6 +51,7 @@ import cn.elonzh.hanppie.ui.design.PasswordTextField
 import cn.elonzh.hanppie.ui.design.readPlainText
 import cn.elonzh.hanppie.ui.design.adjustableValue
 import cn.elonzh.hanppie.resources.Res
+import cn.elonzh.hanppie.resources.virtual_model
 import cn.elonzh.hanppie.resources.paste
 import cn.elonzh.hanppie.resources.camera_storage
 import cn.elonzh.hanppie.resources.maintenance_service_group
@@ -228,6 +229,10 @@ internal fun GeneralSettingsContent(
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun ModelSettingsContent(model: ConsoleController) {
+    if (!model.chat.usesProvider) {
+        Text(tr(Res.string.virtual_model), Modifier.fillMaxWidth().padding(16.dp))
+        return
+    }
     val config by model.modelSettings.collectAsState()
     val modelCatalog by model.modelCatalogState.collectAsState()
     val modelTest by model.modelTestState.collectAsState()

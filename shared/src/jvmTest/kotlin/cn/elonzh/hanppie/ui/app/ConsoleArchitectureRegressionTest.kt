@@ -1,5 +1,7 @@
 package cn.elonzh.hanppie.ui.app
 
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import cn.elonzh.hanppie.agent.runtime.AgentExecutionCancelledEvent
 import cn.elonzh.hanppie.agent.runtime.MessageEvent
 import cn.elonzh.hanppie.agent.runtime.SessionEvent
@@ -114,17 +116,18 @@ class ConsoleArchitectureRegressionTest {
         }
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test
-    fun pauseConnectionPreservesLocalAlbumThumbnailWorker() = runBlocking {
+    fun pauseConnectionPreservesLocalAlbumThumbnailWorker() = runDesktopComposeUiTest {
         Localization.initialize("en", "en")
         val dir = Files.createTempDirectory("hanppie-album-pause").toFile()
         val runtime = ScriptedRuntime(ArrayDeque(listOf(RobotSessionFixture())))
         val model = testConsoleModel(robotRuntime = runtime, albumDirectory = { PlatformFile(dir) })
         try {
             model.connect("192.168.2.1", "12345678")
-            withTimeout(5_000) { while (!model.state.value.connected || model.state.value.busy) delay(10) }
+            waitUntil(timeoutMillis = 5_000) { model.state.value.connected && !model.state.value.busy }
 
-            model.pauseConnection()
+            runBlocking { model.pauseConnection() }
             model.setForeground(true)
 
             val jpeg = File(dir, "capture-1700000000000-abcd1234.jpg")
@@ -132,13 +135,11 @@ class ConsoleArchitectureRegressionTest {
             ImageIO.write(image, "jpg", jpeg)
 
             model.robotAlbum.loadLocal()
-            withTimeout(5_000) { while (model.robotAlbum.state.value.local.isEmpty()) delay(20) }
+            waitUntil(timeoutMillis = 5_000) { model.robotAlbum.state.value.local.isNotEmpty() }
             val media = model.robotAlbum.state.value.local.single()
             model.robotAlbum.showLocalPreviews(listOf(media.file.path))
-            withTimeout(5_000) {
-                while (model.robotAlbum.state.value.localThumbnails[media.file.path] !is MediaThumbnail.Ready) {
-                    delay(20)
-                }
+            waitUntil(timeoutMillis = 5_000) {
+                model.robotAlbum.state.value.localThumbnails[media.file.path] is MediaThumbnail.Ready
             }
         } finally {
             model.close()

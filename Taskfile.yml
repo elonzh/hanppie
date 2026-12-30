@@ -43,6 +43,13 @@ tasks:
     cmds:
       - '{{if eq OS "windows"}}.\gradlew.bat{{else}}./gradlew{{end}} :packages:robot-core:desktopTest :shared:jvmTest :desktopApp:classes'
 
+  desktop:demo:
+    desc: Run Hanppie with an isolated virtual robot
+    env:
+      HANPPIE_DEMO: '{{.SCENE | default "showcase"}}'
+    cmds:
+      - '{{if eq OS "windows"}}.\gradlew.bat{{else}}./gradlew{{end}} :desktopApp:run'
+
   desktop:run:
     desc: Run the Compose desktop application
     cmds:
