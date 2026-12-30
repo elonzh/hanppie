@@ -51,7 +51,28 @@ jobs:
           cache: gradle
       - name: Test and build desktop application
         shell: bash
-        run: ./gradlew :packages:robot-core:desktopTest :shared:jvmTest :desktopApp:createDistributable
+        timeout-minutes: 25
+        run: |
+          runner=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            runner=(xvfb-run -a)
+            # Capture worker stacks if a UI test stops progressing, before the job times out.
+            (
+              while sleep 90; do
+                last=$(find shared/build/reports/ui -type f -name '*.png' -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -1 || true)
+                if [[ -n "$last" && "$last" == "${previous:-}" ]]; then
+                  echo "Last UI capture: $last"
+                  for pid in $(jps -l | awk '/GradleWorkerMain$/ {print $1}'); do
+                    jcmd "$pid" Thread.print > "$RUNNER_TEMP/worker-$pid.txt" || true
+                  done
+                  break
+                fi
+                previous=$last
+              done
+            ) &
+            trap 'kill "$!" 2>/dev/null || true' EXIT
+          fi
+          "${runner[@]}" ./gradlew :packages:robot-core:desktopTest :shared:jvmTest :desktopApp:createDistributable
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -62,6 +83,14 @@ jobs:
             shared/build/reports/ui
             packages/robot-core/build/test-results/desktopTest
           if-no-files-found: warn
+
+      - name: Upload stalled test worker diagnostics
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hanppie-desktop-thread-dumps
+          path: ${{ runner.temp }}/worker-*.txt
+          if-no-files-found: ignore
 
   test:
     name: Python 3.10

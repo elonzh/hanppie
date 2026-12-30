@@ -97,7 +97,10 @@ jobs:
           java-version: '25'
           cache: gradle
       - name: Run Kotlin protocol and shared JVM tests
-        run: ./gradlew :packages:robot-core:desktopTest :shared:jvmTest
+        timeout-minutes: 25
+        run: |
+          # Give desktop keyboard and focus tests a display, as on Windows and macOS.
+          xvfb-run -a ./gradlew :packages:robot-core:desktopTest :shared:jvmTest
 
   build-android:
     name: Build Android APK
